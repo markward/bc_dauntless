@@ -1,5 +1,5 @@
 """Unit tests: ships with no AI/helm setpoints drift on a scripted
-SetVelocity / SetAngularVelocity, mirroring rocks.motion.step.
+SetVelocity / SetAngularVelocity, the drift step a rock takes too.
 
 The SDK calls SetVelocity/SetAngularVelocity with no AI and no setpoints on
 these objects (ShipScriptActions.PushObject's launched probe, E1M2's
@@ -12,7 +12,7 @@ NOT fixed by this module: E8M2's spinning Matan (and E7M2's JonKa, E8M1's
 Galor, E2M1's Karoon) already have an AI installed when their script fires
 a bare SetVelocity/SetAngularVelocity, so they take the ramp path instead
 of this drift path and their scripted velocity is still silently ignored
--- see engine/appc/ship_motion.py's module docstring "known gap" paragraph.
+-- see the last of the "Known gaps" in docs/reference/engine/motion-law.md.
 """
 import math
 
@@ -21,9 +21,10 @@ import pytest
 import App
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import PhysicsObjectClass
-from engine.appc.ship_motion import tick_all_ship_motion
+from engine.appc.native_motion import tick_all_ship_motion
 from engine.appc.ships import ShipClass
 from engine.core.game import Game, _set_current_game
+from tests.helpers import ship_members
 
 
 def setup_function(_):
@@ -128,6 +129,6 @@ def test_ship_with_setpoints_is_unaffected_by_drift_path():
     ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.0))
     dt = 1.0 / 60.0
     tick_all_ship_motion(dt)
-    assert ship._current_speed == 50.0
+    assert ship_members.get(ship, "_current_speed") == 50.0
     p = ship.GetTranslate()
     assert abs(p.y - 50.0 * dt) < 1e-9

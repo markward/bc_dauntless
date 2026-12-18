@@ -2,7 +2,8 @@
 
 `part_severance` decides WHEN a part comes off; this makes it visible. Split
 out so the decision stays testable headlessly — every function here is a no-op
-without a renderer, and `part_severance.sever` calls it best-effort.
+without a renderer, and the severance's sever (breakup_native.h) calls it
+best-effort.
 
 HOW THE CHUNK IS DRAWN. A severed wing is a second INSTANCE OF THE SAME MODEL
 with every part hidden except that one, while the ship hides only that part.
@@ -21,6 +22,8 @@ done here because the parting is usually seen in motion and at speed.
 """
 
 from __future__ import annotations
+
+import _dauntless_host as _h
 
 import engine.dev_mode as dev_mode
 from engine import host_io
@@ -103,9 +106,10 @@ def _spawn_chunk(ship, ship_iid, part_name) -> None:
     chunk = debris_chunk.spawn(chunk_iid, ship, int(max(1.0, frac * 1000.0)),
                                centre, radius, parent_mass, 1000)
     if not shown and chunk is not None:
-        # debris_chunk.tick re-shows a chunk only when this flag says it hid
-        # it; a chunk born hidden must carry it too.
-        chunk._frame_hidden = True
+        # The chunk tick (native, _dauntless_host.chunks_tick) re-shows a
+        # chunk only when this flag says it hid it; a chunk born hidden must
+        # carry it too.
+        _h.chunk_set(chunk, "frame_hidden", True)
 
 
 def _copy_render_state(ship, chunk_iid) -> None:
@@ -122,13 +126,13 @@ def _copy_render_state(ship, chunk_iid) -> None:
     matter instead:
 
       * world -- the ship's OWN world pose, not create_instance's default
-        IDENTITY. This one is CRITICAL: debris_chunk.tick (which pushes the
+        IDENTITY. This one is CRITICAL: the chunk tick (which pushes the
         chunk's real, drifting pose every frame) runs BEFORE
         collisions.tick_collisions, so a collision-triggered severance would
         otherwise draw its first frame at the world origin, in MODEL units,
         at scale 1 -- 100x too big, sitting at the centre of the map.
         It is pushed in the VIEWED set's coordinates (frames.in_view from the
-        ship's set), exactly as debris_chunk.tick pushes every later frame; a
+        ship's set), exactly as the chunk tick pushes every later frame; a
         ship outside the viewed frame (or nothing viewed) gives a chunk that
         starts hidden, and this returns False so the caller can mark it.
       * rim_eligible / rim_strength -- every ship hull is rim-eligible
@@ -160,12 +164,14 @@ def _copy_render_state(ship, chunk_iid) -> None:
     pos = frames.in_view(frames.viewing_set(), frames.containing_set(ship),
                          loc.x, loc.y, loc.z)
     if pos is None:
+        # hull-visibility-guard: severed-part chunk, not a hull
         renderer.set_visible(chunk_iid, False)
         shown = False
     else:
         world = _world_matrix_from(TGPoint3(*pos), ship.GetWorldRotation(),
                                    BC_MODEL_SCALE * py_scale)
         renderer.set_world_transform(chunk_iid, world)
+        # hull-visibility-guard: severed-part chunk, not a hull
         renderer.set_visible(chunk_iid, True)
         shown = True
     renderer.set_rim_eligible(chunk_iid, True)
@@ -192,11 +198,3 @@ def _rim_strength_for(ship) -> float:
     except Exception as _e:  # noqa: BLE001
         dev_mode.log_swallowed("severed chunk rim strength probe", _e)
     return renderer.DEFAULT_RIM_STRENGTH
-
-
-def reattach(ship, iid, part_name) -> bool:
-    """Restore a hidden part. For the dev/mission-reset path only — severance
-    itself is permanent."""
-    if iid is None:
-        return False
-    return host_io.set_instance_node_hidden(iid, part_name, False)

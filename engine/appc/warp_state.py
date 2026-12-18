@@ -7,11 +7,12 @@ ConditionInRange.py:209). Every engine read/write of that state goes through
 this module so the stub guards live in one place.
 
 THE GUARD THAT MATTERS: is_ship_warping() is isinstance(ShipClass)-checked.
-A Planet has no GetWarpEngineSubsystem, so TGObject.__getattr__ returns a
-truthy _Stub, calling it returns a _Stub, and `_Stub != WES_NOT_WARPING` is
+A Planet has no GetWarpEngineSubsystem of its own, but it is a BC name, so
+the class carries an explicit stub (engine/core/app_surface.py, Stage 4d)
+that returns a truthy _Stub when called, and `_Stub != WES_NOT_WARPING` is
 True (App.py:1955) — duck-typing here would mark every planet, moon and sun in
-the game as warping, and (via collisions._collisions_enabled) make them all
-non-collidable.
+the game as warping, and (via the collision step's warping gate) make them
+all non-collidable.
 
 Spec: docs/superpowers/specs/2026-07-13-warp-collision-suppression-design.md
 """
@@ -19,18 +20,18 @@ Spec: docs/superpowers/specs/2026-07-13-warp-collision-suppression-design.md
 from engine.appc.subsystems import WarpEngineSubsystem
 from engine.appc.ships import ShipClass
 
-# Ships the timed flythrough warp is currently flying (engine/appc/warp.py).
-# A LIST, not a single slot: the SDK's Warp AI/action can warp an NPC out
-# through the same entry point while the player's own flythrough is still
-# mid-align (WarpSequence_Create takes the flythrough branch for any ship,
-# with no player check), so more than one ship can be registered at once. A
-# single global here would let the second registration silently overwrite
-# the first, orphaning that ship at a non-WES_NOT_WARPING state forever (see
-# C-1 in docs/superpowers/sdd/final-review-findings.md). Ordered list, not a
-# set: TGObject defines no __hash__ contract to rely on. Only used to
-# guarantee the flythrough's warp state cannot leak: the host loop syncs it
-# to WES_NOT_WARPING once the warp animator goes inactive.
-_flythrough_ships = []
+# The ship-level state and the flythrough registry are C (C runtime phase 2
+# Task 15 fix round 1; native/src/host/travel_native.h): the state is the
+# warp engine's kind record, read and written by its C functions; the
+# registry -- the ships the timed flythrough warp is flying, a LIST in
+# registration order (the SDK's Warp AI/action can warp an NPC out through
+# the same entry point while the player's own flythrough is mid-align, so
+# more than one ship can be registered; C-1 in
+# docs/superpowers/sdd/final-review-findings.md) -- is a native list of the
+# ships, identity-checked. It only guarantees the flythrough's warp state
+# cannot leak: the host loop syncs it to WES_NOT_WARPING once the warp
+# animator goes inactive.
+import _dauntless_host as _h
 
 
 # Warp-in slide distance is scaled by ship radius, but ships report
@@ -61,47 +62,16 @@ def warp_in_radius(ship) -> float:
     return warp_in_dials.get("fallback_radius_gu")
 
 
-def _warp_subsystem(ship):
-    """The ship's WarpEngineSubsystem, or None. Ships can legitimately be built
-    without one, and GetWarpEngineSubsystem() then returns a real None."""
-    sub = ship.GetWarpEngineSubsystem()
-    return sub if isinstance(sub, WarpEngineSubsystem) else None
-
-
-def get_state(ship) -> int:
-    """The ship's warp state; WES_NOT_WARPING when it has no warp subsystem."""
-    sub = _warp_subsystem(ship)
-    if sub is None:
-        return WarpEngineSubsystem.WES_NOT_WARPING
-    return sub.GetWarpState()
-
-
-def set_state(ship, state) -> None:
-    """Set the ship's warp state. No-op when it has no warp subsystem."""
-    sub = _warp_subsystem(ship)
-    if sub is not None:
-        sub.SetWarpState(state)
-
-
-def is_ship_warping(obj) -> bool:
-    """True only for a ShipClass whose warp state is not WES_NOT_WARPING.
-
-    isinstance-guarded on purpose — see the module docstring. Never rewrite
-    this as a hasattr/getattr probe."""
-    if not isinstance(obj, ShipClass):
-        return False
-    sub = _warp_subsystem(obj)
-    return False if sub is None else sub.IsWarping()
-
-
-def is_arriving(ship) -> bool:
-    """True while `ship`'s warp engine is sliding it onto its warp-in
-    placement (WarpEngineSubsystem.is_dewarp_driving). isinstance-guarded for
-    the same reason as is_ship_warping."""
-    if not isinstance(ship, ShipClass):
-        return False
-    sub = _warp_subsystem(ship)
-    return False if sub is None else sub.is_dewarp_driving()
+#: The ship's warp state; WES_NOT_WARPING when it has no warp subsystem.
+get_state = _h.warp_get_state
+#: Set the ship's warp state (SetWarpState's body). No-op when it has no
+#: warp subsystem.
+set_state = _h.warp_set_state
+#: True only for a ShipClass whose warp state is not WES_NOT_WARPING.
+#: isinstance-guarded on purpose (the module docstring): never a probe.
+is_ship_warping = _h.warp_is_ship_warping
+#: True while `ship`'s warp engine slides it onto its warp-in placement.
+is_arriving = _h.warp_is_arriving
 
 
 def tick_warp_states(dt: float) -> None:
@@ -110,78 +80,34 @@ def tick_warp_states(dt: float) -> None:
     GameLoop.tick, before ship motion -- so it is frozen under pause, the
     headless harness drives it too, and (the host runs the sim ticks before
     collisions.tick_collisions) a dewarp that completes this frame is
-    collidable this frame rather than next."""
-    from engine.appc.ship_iter import iter_ships
-    for ship in iter_ships():
-        sub = _warp_subsystem(ship)
-        if sub is not None:
-            sub.step_dewarp_drive(dt)
-            sub.tick_transition(dt)
+    collidable this frame rather than next.
+
+    NATIVE (native App layer Stage 4d Task 5, spec 2026-11-16-native-app-
+    stage4d-main section 2.5; our design): ``combat_warp_states_step`` runs
+    warp_in_step.h per ship of the native ``warp_active`` roster (the ships
+    whose warp engine's row holds a slide or a transition, in iter_ships'
+    order, multiplicity kept), committed to the rows and the transform
+    store: no Python runs per ship. Its own stage, NOT kernel M's motion
+    stage: shuttles, wings and the warp-in flash read the arrival before
+    motion runs. Refusals are counted in native_motion.counts()
+    ["warp_refusals"] (R4, R5). The Python bodies it replaced are deleted;
+    their runs are recorded test vectors (tests/fixtures/
+    environment_step_vectors.json.gz)."""
+    from engine.appc import native_motion
+    native_motion.warp_states_step(dt)
 
 
-def begin_flythrough(ship) -> None:
-    """Register a ship the timed flythrough warp is flying. Identity-checked
-    (`is`) append: registering the same ship twice is a no-op, and registering
-    a second, different ship does NOT evict the first — both stay tracked
-    until each is individually released (see the module-level comment on
-    _flythrough_ships)."""
-    for existing in _flythrough_ships:
-        if existing is ship:
-            return
-    _flythrough_ships.append(ship)
-
-
-def flythrough_ship():
-    """The most-recently-registered flythrough ship, or None. Kept for
-    existing single-ship callers; prefer flythrough_ships() for anything that
-    must see every registered ship."""
-    return _flythrough_ships[-1] if _flythrough_ships else None
-
-
-def flythrough_ships():
-    """Every ship currently registered as flying a flythrough warp."""
-    return list(_flythrough_ships)
-
-
-def is_flythrough(ship) -> bool:
-    """True iff `ship` is currently registered (identity, not just 'is a ship
-    flying a flythrough at all' — use this, not `flythrough_ship() is ship`,
-    when more than one ship may be registered)."""
-    for existing in _flythrough_ships:
-        if existing is ship:
-            return True
-    return False
-
-
-def end_flythrough(ship=None) -> None:
-    """Clear a flythrough ship's warp state and drop its registration.
-
-    With a ship: release only that ship. With no argument: release EVERY
-    registered ship (the warp animator is a singleton, so 'no warp active'
-    means nobody is flying a flythrough — see sync_flythrough)."""
-    if ship is None:
-        ships = list(_flythrough_ships)
-        _flythrough_ships.clear()
-        for s in ships:
-            set_state(s, WarpEngineSubsystem.WES_NOT_WARPING)
-        return
-    for i, existing in enumerate(_flythrough_ships):
-        if existing is ship:
-            del _flythrough_ships[i]
-            break
-    set_state(ship, WarpEngineSubsystem.WES_NOT_WARPING)
-
-
-def sync_flythrough(warp_active: bool) -> None:
-    """Leak guard: once the warp animator is no longer active, NO registered
-    ship must still read as warping — otherwise an aborted warp would leave it
-    non-collidable forever. The animator is a singleton, so this releases
-    every registered ship, not just the most recent."""
-    if not warp_active and _flythrough_ships:
-        end_flythrough()
-
-
-def reset() -> None:
-    """Drop every flythrough registration without touching any ship (the
-    ship(s) are being destroyed — mission swap)."""
-    _flythrough_ships.clear()
+#: Register a ship the timed flythrough warp is flying (identity-checked:
+#: twice is a no-op; a second, different ship does not evict the first).
+begin_flythrough = _h.warp_begin_flythrough
+#: (The registered ships read back -- the most recent, or None; every one,
+#: a new list -- are C only: warp_flythrough_ship / warp_flythrough_ships.)
+#: Whether `ship` (identity) is registered.
+is_flythrough = _h.warp_is_flythrough
+#: Clear a flythrough ship's warp state and drop its registration; with no
+#: argument, every registered ship (the warp animator is a singleton).
+end_flythrough = _h.warp_end_flythrough
+#: Leak guard: once the warp animator is inactive, release every ship.
+sync_flythrough = _h.warp_sync_flythrough
+#: Drop every registration without touching any ship (mission swap).
+reset = _h.warp_flythrough_reset

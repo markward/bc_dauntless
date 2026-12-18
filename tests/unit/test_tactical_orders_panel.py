@@ -107,12 +107,12 @@ def test_resolve_panes_reads_orders_status_ui_pane():
     pane = T.CreateOrdersStatusDisplay(400.0, p_tactical_menu)
     assert pane is not None
 
-    # The order buttons live on g_pOrdersStatusUIPane, NOT g_pOrdersStatusUI
-    # (its STStylizedWindow container, which our STStylizedWindow_CreateW
-    # shim never attaches children to).
+    # The order buttons live on g_pOrdersStatusUIPane, NOT g_pOrdersStatusUI:
+    # the window's only child is that content pane (the sixth argument of
+    # STStylizedWindow_CreateW, TacticalMenuHandlers.py:592).
     assert T.g_pOrdersStatusUIPane is not None
     assert len(T.g_pOrdersStatusUIPane._children) > 0
-    assert T.g_pOrdersStatusUI._children == []  # the decoy stays empty
+    assert T.g_pOrdersStatusUI._children == [T.g_pOrdersStatusUIPane]
 
     p = TacticalOrdersPanel()  # real _resolve_panes, not overridden
     orders_pane, tactics_pane, maneuvers_pane = p._resolve_panes()
@@ -390,10 +390,11 @@ def test_row_reads_enabled_from_real_stbutton_not_a_vacuous_stub():
 
     button = App.STButton_CreateW("TacticAggressive", None, 0)
 
-    # Sanity-check the exact footgun: hasattr() is vacuously True for a
-    # method the real widget does NOT implement, which is why the
-    # production fix uses ids.implements() instead.
-    assert hasattr(button, "IsDisabled") is True   # the trap
+    # The footgun this guarded: hasattr() was vacuously True for a method
+    # the real widget does NOT implement (TGObject's catch-all), which is why
+    # the production fix uses ids.implements(). Since Stage 4d the name BC's
+    # STButton never had raises, as in BC.
+    assert hasattr(button, "IsDisabled") is False
     assert ids.implements(button, "IsDisabled") is False   # the real answer
     assert ids.implements(button, "IsEnabled") is True
 

@@ -11,7 +11,9 @@ picks a branch:
   * density / fbm are engine.appc.nebula_density's;
   * the profile's sensors column is engine.systems.profile.evaluate's, on
     every checked-in system map;
-  * segment_hits / contains are engine.appc.sensor_occlusion's.
+  * segment_hits / contains are the deleted Python occlusion rule's, its
+    answers recorded in tests/fixtures/sensor_vectors.json.gz (hygiene
+    slice 2.10; the frozen copy, oracle_sensor_occlusion.py, is deleted).
 
 Floats are compared by float.hex(): no tolerance, ever.
 """
@@ -21,7 +23,7 @@ import random
 import pytest
 
 from engine.appc import nebula_density as nd
-from engine.appc import sensor_occlusion as occ
+from tests.helpers import beam_vectors as bv
 from engine.systems import map as system_map
 from engine.systems import profile, resolve
 
@@ -257,15 +259,22 @@ def _occlusion_cases(rng):
     return cases
 
 
-def test_occlusion_primitives_match():
-    rng = random.Random(SEED)
-    hits = 0
-    for case in _occlusion_cases(rng):
-        expected = occ._segment_hits(*case)
-        assert _h.combat_test_segment_hits(*case) == expected, case
-        hits += expected
+def _occlusion_answers(segment_hits, contains, cases):
+    """Per case: segment_hits, then contains of each end."""
+    out = []
+    for case in cases:
         ax, ay, az, bx, by, bz, cx, cy, cz, r = case
-        for x, y, z in ((ax, ay, az), (bx, by, bz)):
-            assert (_h.combat_test_contains(x, y, z, cx, cy, cz, r)
-                    == occ._contains(x, y, z, cx, cy, cz, r)), case
-    assert hits > 100
+        out.append([bool(segment_hits(*case))]
+                   + [bool(contains(x, y, z, cx, cy, cz, r))
+                      for x, y, z in ((ax, ay, az), (bx, by, bz))])
+    return out
+
+
+def test_occlusion_primitives_match():
+    """The 4004 cases of seed SEED, held to the frozen Python's answers
+    (recorded in tests/fixtures/sensor_vectors.json.gz)."""
+    cases = _occlusion_cases(random.Random(SEED))
+    got = _occlusion_answers(_h.combat_test_segment_hits,
+                             _h.combat_test_contains, cases)
+    bv.answers("sensor", bv.case_name(), got)
+    assert sum(row[0] for row in got) > 100

@@ -230,9 +230,12 @@ else:
 ```
 
 `TGSequence` is the **only** class in the tree with a real `Stop()`, and it is
-explicitly excluded. Every other class relies on `TGObject.__getattr__`, which
-vends a truthy `_Stub` for undefined attributes — so `hasattr(action, "Stop")`
-is `True` for a leaf child and the call lands on a stub no-op. Verified:
+explicitly excluded. Every other class relied on `TGObject.__getattr__` (a
+catch-all, removed in native App layer Stage 4d), which vended a truthy `_Stub`
+for undefined attributes — so `hasattr(action, "Stop")` was `True` for a leaf
+child and the call landed on a stub no-op. Since Stage 4d, `TGSequence.Stop`
+leaves an action with no `Stop` of its own alone explicitly. Verified at the
+time:
 
 ```
 hasattr(ca, 'Stop')        = True

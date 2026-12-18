@@ -79,15 +79,15 @@ def main(frames=300, width=640, height=360, load=0):
             on = _ms_per_frame(h, frames)
             print(f"  round {rnd}: profiler off {off:7.3f}  on {on:7.3f} "
                   f"ms/frame  (+{on - off:.3f})")
-        f = h.profiler_frame()
+        f = h.profiler_frame("render")   # the draw's timer (GPU lives there)
         print(f"  gpu timer: {f.get('gpu_timer', '?')} (counter bits: "
               f"timestamp {f.get('timestamp_bits', '?')}, time_elapsed "
               f"{f.get('elapsed_bits', '?')}); frame gpu {f['gpu_ms']:.3f} ms; "
               f"timestamp queries issued {f.get('timestamp_queries', '?')}")
 
-        scopes = {s["name"]: s for s in h.profiler_scopes()}
+        scopes = {s["name"]: s for s in h.profiler_scopes("render")}
         print(f"  {'scope':<24}{'cpu ms':>10}{'gpu ms':>10}{'calls':>7}")
-        for name in ("frame", "space") + WATCH:
+        for name in ("render", "space") + WATCH:
             s = scopes.get(name)
             if s is None:
                 print(f"  {name:<24}{'absent':>10}")

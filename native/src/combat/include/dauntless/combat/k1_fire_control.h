@@ -55,8 +55,7 @@
 // TGPoint3 always is), and a StopFiring on a bank that is NOT firing
 // (its class's writes: energy bank `_firing = False; _beam_on_countdown =
 // 0.0`; tube `_firing = False`; pulse `_firing = False; _target = None;
-// _target_offset = None`). `_firing` is a WakeField: the driver's quiet
-// setter still wakes a sleeping bank.
+// _target_offset = None`). `_firing` is an owned field, written natively.
 //
 // THE EFFECT QUEUE (spec 2026-11-02-combat-fire-events §4.1-4.3). Effects
 // that are field writes plus a sound or an event are logged writes and a
@@ -113,7 +112,8 @@
 // delivery posts its ET_WEAPON_FIRED once the bolt exists (M4). The SPAWN's
 // module is the cannon's own (the one its P6 params were read from, held by
 // the bindings per row); a module re-imported since is re-read at the next
-// K1 entry (native_combat._refresh_stale_launches, M8.3).
+// K1 entry (launch_cache.h refresh_stale_launches, the deleted
+// native_combat._refresh_stale_launches; M8.3).
 //
 // THE P6 WINDOW. A cannon's launch speed and module are read when its
 // params are pushed (SetProperty, a mission swap's refresh); an ammo type's
@@ -163,7 +163,7 @@
 //       out of range: the sync; one still firing: the sync; else the engage
 //       at the walk's offset and the sync
 //   begin_tractor -- StartFiring after its gates and its intent writes
-//       (Python's, native_combat.k1_tractor_start): the range check, the
+//       (combat_k1_session_tractor's): the range check, the
 //       engage at StartFiring's offset, then the sync
 //   the engage     single fire: from `_next_emitter_index % n`, the first
 //       in-arc projector whose CanFire holds fires (the beam's Fire: its
@@ -176,8 +176,7 @@
 //       now` and a TRACTOR_STARTED / TRACTOR_STOPPED (system, ship) entry:
 //       delivered at the boundary as ET_TRACTOR_BEAM_STARTED_FIRING /
 //       _STOPPED_FIRING (ruling R8)
-// A projector's `_firing` applies through its NativeThawParentWakeField
-// setter, so the power thaw stays Python's. A tractor walk the mirror cannot
+// A projector's `_firing` is an owned field, written natively. A tractor walk the mirror cannot
 // read (an unnamed row, a target with no real IsDead) is rolled back whole:
 // K1NoFire::TractorRow.
 //
@@ -253,6 +252,10 @@ enum class K1NoFire : int32_t {
     Reseed,           // single fire's reseed, a child unnamed: skipped
     Retry,            // a retry entry the mirror cannot read: treated as gone
     IsDead,           // a retry entry whose IsDead it cannot answer: gone
+    PropertyValue,    // a Property value the row could not hold: a
+                      // weapon's Groups (groups_ok 0); Stage 3e, our
+                      // design (the system's chains_ok 0 refusal left
+                      // with Task 5 slice 5G)
     kCount
 };
 const char* k1_no_fire_name(K1NoFire w);
@@ -333,6 +336,8 @@ struct K1Decision {
 
 struct K1Record {
     K1Kind kind = K1Kind::DONE;
+    // THE TRACE: the session's writes, in order, when the kernel traces
+    // (a test's); empty in play.
     std::vector<K1Write> writes;
     // The queue entries the session produced, in walk order.
     std::vector<K1Entry> entries;
@@ -354,9 +359,16 @@ std::optional<Vec3> k1_manual_offset(const Mirror& m, int64_t ship);
 std::optional<Vec3> k1_live_held_offset(const Mirror& m, int64_t system,
                                         int64_t ship);
 
+// THE TRACE (native App layer Stage 3b, spec 2026-11-13 §3.2; our design).
+// Every field the kernel writes is owned by the mirror row: the kernel
+// writes the row and NO write goes to Python (the record carries none, the
+// binding applies none). A kernel built with `trace` true (the tests'; the
+// process-wide k1_kernel() never) also keeps each write it makes, in order,
+// as the record's `writes`: the walk's order, for the tests to pin. A
+// rollback drops the traced writes it undoes.
 class K1Kernel {
 public:
-    explicit K1Kernel(Mirror& m);
+    explicit K1Kernel(Mirror& m, bool trace = false);
 
     // _pump_held_weapons(ships_list, dt). `ships` are Object handles in list
     // order, -1 for a ship with no row (a no-fire). `now` is
@@ -463,6 +475,7 @@ public:
 
 private:
     Mirror& m_;
+    bool trace_ = false;
     std::vector<std::unique_ptr<Session>> sessions_;
     Counts counts_;
 

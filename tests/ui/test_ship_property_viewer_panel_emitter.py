@@ -4,9 +4,12 @@ Mirrors test_ship_property_viewer_panel_light_modal.py's fixture/dispatch
 pattern but for the (subsystem_index, emitter_index)-keyed emitter API.
 """
 import json
+
+import pytest
 import math
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
 from engine.ui.spv_edit_targets import edit_target_for_key
+from tests.helpers.art_ship import ArtShip, real_ship_getter
 
 _DEFAULT_LIGHT_REGION = {
     "shape": "Sphere", "position": (0.0, 0.0, 0.0),
@@ -17,7 +20,7 @@ _DEFAULT_LIGHT_REGION = {
 
 
 def _panel_with_subsystem(emitters=None):
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     p._descriptors = [{
         "name": "Center Impulse", "kind": "subsystem",
@@ -157,19 +160,37 @@ def test_remove_then_add_does_not_clobber_a_surviving_emitter():
 def test_select_emitter_with_each_gizmo_tool_does_not_crash():
     """Regression: _active_transform_target() returns a 3-tuple for an
     emitter target; every consumer that unpacks it as `kind, i = t` must
-    guard the emitter case instead of crashing. The 3D gizmos stay None
-    (no camera in this fixture); the value readouts return a dict or None
-    without crashing (Task 10 makes them render for emitters)."""
+    guard the emitter case instead of crashing. With the camera the active
+    tool's 3D gizmo is built at the emitter (none for Rotate on a point
+    emitter); without one they stay None. The value readouts return a dict
+    or None without crashing (Task 10 makes them render for emitters)."""
     p = _panel_with_subsystem(emitters=[_emitter_spec("point")])
     assert p.dispatch_event(
         'select_emitter:' + json.dumps({"i": 0, "j": 0})) is True
     for tool in ("transform", "scale", "rotate"):
         assert p.dispatch_event('set_tool:' + tool) is True
         assert p.active_tool == tool
-        # No camera in this fixture, so the 3D gizmos stay None regardless.
+        # With a camera (a real ship has a pose) the 3D gizmos are built
+        # from the emitter 3-tuple without crashing...
+        built = {"transform": p.transform_gizmo(), "scale": p.scale_gizmo(),
+                 "rotate": p.rotate_gizmo()}
+        # Only the active tool's gizmo is built; a point emitter has no
+        # rotate gizmo (it has no axis to turn).
+        assert [k for k, g in built.items() if g is not None] == \
+            [t for t in (tool,) if t != "rotate"], (tool, built)
+        if tool == "transform":
+            # At the emitter's own position (the ship sits at the origin).
+            assert built[tool]["origin"] == pytest.approx((0.0, 0.0, 0.0))
+            assert built[tool]["handle_kind"] == 0
+            assert len(built[tool]["axes"]) == 3
+        if tool == "scale":
+            assert built[tool]["handle_kind"] == 1
+        # ...and with no camera they stay None regardless.
+        camera, p.camera = p.camera, None
         assert p.transform_gizmo() is None
         assert p.scale_gizmo() is None
         assert p.rotate_gizmo() is None
+        p.camera = camera
         # Value readouts must not crash on the emitter 3-tuple.
         assert p.transform_coords() is None or isinstance(p.transform_coords(), dict)
         assert p.scale_values() is None or isinstance(p.scale_values(), dict)
@@ -537,7 +558,7 @@ def test_save_dispatch_writes_dense_emitter_edits_and_clears_pending(monkeypatch
         def write(self, leaf, edits):
             calls.append((leaf, edits))
 
-    class _Ship:
+    class _Ship(ArtShip):
         def GetScript(self):
             return "ships.Galaxy"
 
@@ -596,7 +617,7 @@ def test_save_early_out_guard_does_not_skip_emitter_only_edit(monkeypatch):
         def write(self, leaf, edits):
             calls.append((leaf, edits))
 
-    class _Ship:
+    class _Ship(ArtShip):
         def GetScript(self):
             return "ships.Galaxy"
 

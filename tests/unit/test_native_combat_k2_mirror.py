@@ -6,6 +6,9 @@ combat_dump; floats compare by float.hex(), never with a tolerance. The
 switch-off case needs no test body of its own: the existing phaser tests run
 with native off (Step 4 of the brief) are the proof.
 """
+from tests.helpers import ship_members
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import sys
 
@@ -25,7 +28,6 @@ pytestmark = pytest.mark.skipif(
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
@@ -57,8 +59,8 @@ def _ship(name, hardpoint, at=(0.0, 0.0, 0.0)):
 @pytest.fixture
 def arena():
     """A Galaxy and a Bird of Prey in one set, native combat on."""
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._h.combat_live()
     pSet = App.SetClass_Create()
     App.g_kSetManager.AddSet(pSet, "native_k2_mirror")
     galaxy = _ship("Galaxy1", "galaxy")
@@ -72,7 +74,7 @@ def arena():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _dump(obj):
@@ -131,59 +133,66 @@ def test_k2_fields_write_through(arena):
     galaxy.SetShieldSubsystem(shields)
     assert _dump(galaxy)["_shield_subsystem"] == _slot(shields)
 
-    # Hull box: exactly ((3),(3)) is set; anything else reads unset.
+    # Hull box (owned since Stage 7b Task 3, spec 2026-11-18 §5.2, §8.4):
+    # exactly ((3),(3)) is set and None unsets; anything else is refused,
+    # counted, and the row keeps what it held.
     from engine import host_loop
     assert _dump(galaxy)["hull_box_set"] == 0
     host_loop._cache_shield_hull_box(galaxy, (0.5, -1.0, 0.25), (3.0, 7.0, 1.5))
     d = _dump(galaxy)
-    c, hh = galaxy._shield_hull_box
+    c, hh = ship_members.get(galaxy, '_shield_hull_box')
     assert d["hull_box_set"] == 1
     assert _vec(d["_shield_hull_box_center"]) == _hex(*c)
     assert _vec(d["_shield_hull_box_half"]) == _hex(*hh)
-    for bad in (None, ((1.0, 2.0), (3.0, 4.0, 5.0)), (1.0, 2.0),
+    for bad in (((1.0, 2.0), (3.0, 4.0, 5.0)), (1.0, 2.0),
                 ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0), (7.0, 8.0, 9.0)),
                 ((1.0, "x", 3.0), (4.0, 5.0, 6.0))):
-        galaxy._shield_hull_box = bad
-        assert _dump(galaxy)["hull_box_set"] == 0, bad
-    galaxy._shield_hull_box = ((1.0, 2.0, 3.0), (4.0, 5.0, 6.0))
+        n = _h.setter_refusals().get("_shield_hull_box", 0)
+        with pytest.raises(TypeError):
+            ship_members.put(galaxy, _shield_hull_box=bad)
+        assert _h.setter_refusals().get("_shield_hull_box", 0) == n + 1, bad
+        assert _dump(galaxy)["hull_box_set"] == 1, bad
+    ship_members.put(galaxy, _shield_hull_box=None)
+    assert _dump(galaxy)["hull_box_set"] == 0
+    ship_members.put(galaxy, _shield_hull_box=((1.0, 2.0, 3.0), (4.0, 5.0, 6.0)))
     assert _dump(galaxy)["hull_box_set"] == 1
 
     # Class flags
     g = _dump(galaxy)
-    assert g["is_ship_class"] == 1 and g["has_real_get_shields"] == 1
+    assert g["is_ship_class"] == 1 and g["is_damageable"] == 1
 
     # Bank: _length (SetProperty), countdown (StartFiring, UpdateCharge),
     # dwell (accumulate / take).
     bank = _first_bank(galaxy)
-    assert bank._length != 0.0
-    assert _dump(bank)["_length"].hex() == bank._length.hex()
+    assert _sm.get(bank, '_length') != 0.0
+    assert _dump(bank)["_length"].hex() == _sm.get(bank, '_length').hex()
     system = galaxy.GetPhaserSystem()
     galaxy.SetAlertLevel(galaxy.RED_ALERT)
     system.TurnOn()
     for i in range(system.GetNumWeapons()):
-        system.GetWeapon(i)._charge_level = system.GetWeapon(i)._max_charge
+        _sm.put(system.GetWeapon(i), _charge_level=_sm.get(system.GetWeapon(i), '_max_charge'))
     galaxy.SetTarget(bop)
     system.StartFiring(bop)
     from engine import host_loop
     host_loop._advance_weapons([galaxy, bop], 1.0 / 60.0)
     lit = [system.GetWeapon(i) for i in range(system.GetNumWeapons())
-           if system.GetWeapon(i)._firing]
+           if _sm.get(system.GetWeapon(i), '_firing')]
     assert lit, "the pump lit no bank"
     bank = lit[0]
     assert _dump(bank)["_beam_on_countdown"].hex() == \
-        bank._beam_on_countdown.hex() != (0.0).hex()
+        _sm.get(bank, '_beam_on_countdown').hex() != (0.0).hex()
     bank.UpdateCharge(0.1)
     assert _dump(bank)["_beam_on_countdown"].hex() == \
-        bank._beam_on_countdown.hex()
+        _sm.get(bank, '_beam_on_countdown').hex()
     from tests.helpers import beams
     assert beams.prime_lit_banks(system) >= 1
     assert _dump(bank)["_beam_on_countdown"].hex() == (0.0).hex()
-    assert _dump(bank)["_dwell"].hex() == bank._dwell.hex() != (0.0).hex()
+    assert _dump(bank)["_dwell"].hex() == _sm.get(bank, '_dwell').hex() != (0.0).hex()
     bank.take_dwell()
     assert _dump(bank)["_dwell"].hex() == (0.0).hex()
-    bank._beam_on_countdown = 0.0
+    _sm.put(bank, _beam_on_countdown=0.0)
     bank.accumulate_dwell(0.0166)
-    assert _dump(bank)["_dwell"].hex() == bank._dwell.hex() != (0.0).hex()
+    assert _dump(bank)["_dwell"].hex() == _sm.get(bank, '_dwell').hex() != (0.0).hex()
     bank.StopFiring()
     assert _dump(bank)["_beam_on_countdown"].hex() == (0.0).hex()
 
@@ -194,20 +203,20 @@ def test_k2_fields_write_through(arena):
         float(weapon_subsystems.BEAM_DWELL_FLUSH_S).hex()
     assert float(got["SHIELD_ELLIPSOID_AXIS_SCALE"]).hex() == \
         float(combat.SHIELD_ELLIPSOID_AXIS_SCALE).hex()
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_class_flags_for_non_ship_objects(arena):
     galaxy, bop = arena
     # A bare ObjectClass is not a ShipClass and its GetShields is a stub.
-    obj = App.ObjectClass_Create("plain") if hasattr(App, "ObjectClass_Create") \
-        else None
+    # A real non-ship App object (App.ObjectClass_Create is a stub whose
+    # object carries no native base, so it cannot own a row: Task 5).
+    from engine.appc.objects import ObjectClass
+    obj = ObjectClass()
     if obj is None:
         pytest.skip("no ObjectClass_Create")
     nc.register(obj, "Object")
     d = _dump(obj)
-    assert d["is_ship_class"] == 0 and d["has_real_get_shields"] == 0
+    assert d["is_ship_class"] == 0 and d["is_damageable"] == 0
 
 
 def test_set_max_shields_pushes_has_shields(arena):
@@ -224,9 +233,9 @@ def test_set_max_shields_pushes_has_shields(arena):
     shields.SetMaxShields(2, 0)
     assert _dump(shields)["has_shields"] == 0
     # A rebind of the whole list is a descriptor write.
-    shields._max_shields = [5.0] * shields.NUM_SHIELDS
+    _sm.put(shields, _max_shields=[5.0] * shields.NUM_SHIELDS)
     assert _dump(shields)["has_shields"] == 1
-    shields._max_shields = [0.0] * shields.NUM_SHIELDS
+    _sm.put(shields, _max_shields=[0.0] * shields.NUM_SHIELDS)
     assert _dump(shields)["has_shields"] == 0
     # A fresh generator is registered before __init__ gives it a list.
     from engine.appc.subsystems import ShieldSubsystem
@@ -234,15 +243,13 @@ def test_set_max_shields_pushes_has_shields(arena):
     assert _dump(fresh)["has_shields"] == 0
     fresh.SetMaxShields(0, 3.0)
     assert _dump(fresh)["has_shields"] == 1
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
-def test_unrepresentable_has_shields_at_row_build_drops_the_row():
-    """A row built (here: resync when native comes on) for a shield
-    generator whose HasShields() answers something int() rejects is dropped
-    -- the Python path from then on -- as push_has_shields does, rather than
-    the build raising."""
+def test_an_overridden_has_shields_does_not_move_the_row():
+    """Stage 3e spec §2.3 (the Appc contract): the row derives has_shields
+    from _max_shields at every push, resync included; a subclass's own
+    HasShields is not obeyed and never drops the row (before it, an answer
+    int() rejected dropped the row at build)."""
     from engine.appc.subsystems import ShieldSubsystem
 
     class OddShields(ShieldSubsystem):
@@ -253,12 +260,12 @@ def test_unrepresentable_has_shields_at_row_build_drops_the_row():
     odd.SetMaxShields(0, 3.0)
     good = ShieldSubsystem("good")
     good.SetMaxShields(0, 3.0)
-    nc.configure(ON)
-    assert nc.enabled()
-    assert "_nslot" not in odd.__dict__
+    nc.configure({})
+    assert nc._h.combat_live()
+    assert _dump(odd)["has_shields"] == 1
     assert _dump(good)["has_shields"] == 1
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
+    odd.SetMaxShields(0, 0.0)
+    assert _dump(odd)["has_shields"] == 0
 
 
 def test_tracked_instances_version_bumps():
@@ -331,13 +338,12 @@ def test_session_ship_instances_is_tracked():
     assert isinstance(s.ship_instances, dict)
 
 
-def test_audit_clean_on_combat_stress(monkeypatch, tmp_path):
-    """120 ticks of the busiest dev scene, K2 fields included."""
+def test_combat_stress_writes_the_k2_fields(monkeypatch, tmp_path):
+    """120 ticks of the busiest dev scene: the phaser banks' K2 fields
+    moved in their records."""
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-    monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
-    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "6")
     nc.reset()
     App.g_kTimerManager._time = 0.0
@@ -351,8 +357,8 @@ def test_audit_clean_on_combat_stress(monkeypatch, tmp_path):
     from engine.core.loop import TICK_DELTA
     host_loop._reset_sensor_state()
     step_memo.forget()
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._h.combat_live()
     player = App.Game_GetCurrentPlayer()
     ships = list(iter_ships())
     assert len(ships) == 7
@@ -371,8 +377,6 @@ def test_audit_clean_on_combat_stress(monkeypatch, tmp_path):
         host_loop._advance_weapons(live, TICK_DELTA)
         host_loop._advance_combat(live, TICK_DELTA, player=player,
                                   push_render_data=False)
-        nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
     assert any(_dump(b)["_dwell"] != 0.0 or _dump(b)["_beam_on_countdown"] != 0.0
                for s in ships if s.GetPhaserSystem() is not None
                for b in (s.GetPhaserSystem().GetWeapon(i)
@@ -390,43 +394,34 @@ def test_bank_visuals_reach_the_mirror_after_set_property(arena):
     bank = _first_bank(galaxy)
     d = _dump(bank)
     for name in _VISUALS_F:
-        assert d[name].hex() == float(getattr(bank, name)).hex(), name
-    assert bank._phaser_width != 0.0 and bank._main_radius != 0.0
-    assert d["_num_sides"] == bank._num_sides
+        assert d[name].hex() == float(_sm.get(bank, name)).hex(), name
+    assert _sm.get(bank, '_phaser_width') != 0.0 and _sm.get(bank, '_main_radius') != 0.0
+    assert d["_num_sides"] == _sm.get(bank, '_num_sides')
     for name in ("_outer_shell_color", "_inner_core_color"):
-        assert getattr(bank, name) != (1.0, 1.0, 1.0, 1.0), name
-        assert _hex(*d[name]) == _hex(*getattr(bank, name)), name
+        assert _sm.get(bank, name) != (1.0, 1.0, 1.0, 1.0), name
+        assert _hex(*d[name]) == _hex(*_sm.get(bank, name)), name
 
 
 def test_a_value_written_after_set_property_reaches_the_mirror(arena):
     galaxy, _bop = arena
     bank = _first_bank(galaxy)
-    bank._phaser_width = 0.7
-    bank._outer_shell_color = (0.1, 0.2, 0.3, 0.4)
+    _sm.put(bank, _phaser_width=0.7)
+    _sm.put(bank, _outer_shell_color=(0.1, 0.2, 0.3, 0.4))
     assert _dump(bank)["_phaser_width"].hex() == (0.7).hex()
     assert _hex(*_dump(bank)["_outer_shell_color"]) == _hex(0.1, 0.2, 0.3, 0.4)
 
 
-def test_num_sides_float_truncates_like_python_int(arena):
+def test_num_sides_and_the_colours_come_from_the_property_copy(arena):
+    """`_num_sides` and the two row colours are the bank's native record's
+    (C runtime phase 2 Task 9): SetProperty's copy int()s the sides and
+    refuses a colour that is not four numbers (the default stays,
+    test_stage7b_subsystem_fields); the deleted descriptors' own refusals
+    and their counter went with them."""
     galaxy, _bop = arena
     bank = _first_bank(galaxy)
-    bank._num_sides = 6.7
-    assert _dump(bank)["_num_sides"] == int(bank.GetNumSides() or 6) == 6
-
-
-@pytest.mark.parametrize("bad", [None, (1.0, 2.0, 3.0), (1.0, 2.0, 3.0, "x"),
-                                 (1, 2, 3, 4, 5), "abcd"])
-def test_a_non_tuple_colour_is_unrepresentable(arena, bad):
-    galaxy, _bop = arena
-    bank = _first_bank(galaxy)
-    bank._outer_shell_color = bad
-    bank._inner_core_color = bad
-    d = _dump(bank)
-    assert d["_outer_shell_color"] is None
-    assert d["_inner_core_color"] is None
-    assert d["_length"].hex() == bank._length.hex()      # row not dropped
-    bank._outer_shell_color = (0.5, 0.5, 0.5, 1.0)
-    assert _hex(*_dump(bank)["_outer_shell_color"]) == _hex(0.5, 0.5, 0.5, 1.0)
+    assert _dump(bank)["_num_sides"] == bank.GetNumSides()
+    assert _hex(*_dump(bank)["_outer_shell_color"]) == _hex(
+        *bank.GetOuterShellColor())
 
 
 def test_hidden_is_mirrored(arena):

@@ -10,17 +10,20 @@ event, exactly this often", and the negative cases (no post per tick while
 held, no post on a no-op, no post at all for ET_SET_TARGET) are the whole
 risk. AddEvent dispatches synchronously, so there is no drain step.
 """
+from tests.helpers import sub_members as _sm
 import App
 import pytest
 
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 
 @pytest.fixture
 def posted(monkeypatch):
     """Every event the engine posts during the test, in order."""
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
     return events
 
 
@@ -173,11 +176,11 @@ def _real_tractor_rig():
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
 
     emitter = TractorBeam("Aft Tractor")
-    emitter._max_charge = 5.0
-    emitter._min_firing_charge = 3.0
-    emitter._normal_discharge_rate = 1.0
-    emitter._recharge_rate = 0.5
-    emitter._charge_level = 5.0
+    _sm.put(emitter, _max_charge=5.0)
+    _sm.put(emitter, _min_firing_charge=3.0)
+    _sm.put(emitter, _normal_discharge_rate=1.0)
+    _sm.put(emitter, _recharge_rate=0.5)
+    _sm.put(emitter, _charge_level=5.0)
 
     sys_ = TractorBeamSystem("Tractors")
     sys_.AddChildSubsystem(emitter)
@@ -188,7 +191,9 @@ def _real_tractor_rig():
     # One set (direct attribute: no ET_ENTERED_SET into `posted`): the interim
     # cross-set weapon guard (system-frames Plan 2 Ruling 5) puts a setless
     # target out of tractor range.
-    ship._containing_set = target._containing_set = App.SetClass_Create()
+    _v = App.SetClass_Create()
+    obj_members.set_containing_set(ship, _v)
+    obj_members.set_containing_set(target, _v)
     return ship, sys_, emitter, target
 
 

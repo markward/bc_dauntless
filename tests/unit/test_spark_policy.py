@@ -1,9 +1,17 @@
-"""Spark trigger + count policy — pure, no renderer."""
+"""Spark trigger + count policy — pure, no renderer: the native body's rule
+(hit_present.h), through its binding."""
 import pytest
+import _dauntless_host as _h
 from engine.appc.hit_feedback import (
-    Severity, spark_params,
+    Severity,
     SPARK_HULL_THRESHOLD, SPARK_KIND_PHASER, SPARK_KIND_TORPEDO,
 )
+
+
+def spark_params(*, weapon_type, severity, absorbed_hull):
+    """(spark_count, spark_kind); count 0 is no burst."""
+    return _h.hit_present_spark_params(weapon_type == "phaser", int(severity),
+                                       float(absorbed_hull))
 
 
 def test_no_spark_below_threshold_non_critical():

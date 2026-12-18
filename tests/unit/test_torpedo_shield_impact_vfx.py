@@ -9,6 +9,7 @@ A photon torpedo is 500 damage (Tactical/Projectiles/PhotonTorpedo.GetDamage)
 against a Galaxy facing of 4000-8000 (ships/Hardpoints/galaxy.py:738-743), so a
 full facing absorbs it outright and the impact must classify SHIELD.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -21,8 +22,10 @@ from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from tests.helpers.one_set import share_one_set
 
 # Galaxy AABB half-extents x BC_MODEL_SCALE, as _cache_shield_hull_box leaves
-# them. Values from native model_aabb (see combat._shield_face_from_hit_point).
+# them. Values from native model_aabb (see damage.h shield_face, the face rule).
 from engine.host_loop import BC_MODEL_SCALE
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 GALAXY_HALF = tuple(v * BC_MODEL_SCALE for v in (232.064, 322.166, 70.4982))
 SQRT3 = math.sqrt(3.0)
@@ -37,16 +40,16 @@ def _clear_registry():
 
 def _target():
     s = ShipClass_Create("Target")
-    s._hull = HullSubsystem("Hull")
-    s._hull.SetMaxCondition(20000.0)
+    ship_members.put(s, _hull=HullSubsystem("Hull"))
+    s.GetHull().SetMaxCondition(20000.0)
     ss = ShieldSubsystem("Shield Generator")
     ss.SetMaxShields(ShieldSubsystem.FRONT_SHIELDS, 8000.0)
     for f in (1, 2, 3, 4, 5):
         ss.SetMaxShields(f, 4000.0)
     s.SetShieldSubsystem(ss)
     s.SetTranslateXYZ(0.0, 0.0, 0.0)
-    s._shield_hull_box = ((0.0, 0.0, 0.0), GALAXY_HALF)
-    s._radius = math.sqrt(sum(v * v for v in GALAXY_HALF))   # bounding sphere
+    ship_members.put(s, _shield_hull_box=((0.0, 0.0, 0.0), GALAXY_HALF))
+    obj_members.put(s, _radius=math.sqrt(sum(v * v for v in GALAXY_HALF)))  # bounding sphere
     return s
 
 
@@ -62,7 +65,7 @@ def _place_one_step_outside_the_bubble(t, dt):
     these tests used to — is unreachable in flight now that the bubble stops
     the shot 1.55 GU earlier; the torpedo would already be inside, which is the
     fall-through-to-hull case, not the shield case."""
-    step = abs(t._velocity.y) * dt
+    step = abs(_sm.get(t, '_velocity').y) * dt
     t.SetTranslateXYZ(0.0, GALAXY_HALF[1] * SQRT3 + 0.5 * step, 0.0)
 
 
@@ -70,28 +73,58 @@ def _torpedo_inbound(src, tgt, speed_gu_s=55.0):
     """A photon torpedo closing on the bow along -Y. Shooter, target and
     torpedo share one set: a torpedo only strikes a ship in its own set."""
     t = Torpedo()
-    t._damage = 500.0
-    t._damage_radius_factor = 0.13
-    t._source_ship = src
-    t._velocity = TGPoint3(0.0, -speed_gu_s, 0.0)
+    _sm.put(t, _damage=500.0)
+    _sm.put(t, _damage_radius_factor=0.13)
+    _sm.put(t, _source_ship=src)
+    obj_members.put(t, _velocity=TGPoint3(0.0, -speed_gu_s, 0.0))
     register(t)
     share_one_set(t, src, tgt)
     return t
 
 
+@pytest.fixture
+def spawned(monkeypatch):
+    """Every hit VFX the hit's native presentation spawned (its severity)."""
+    from tests.helpers.hit_present_spy import observe
+    calls = observe(monkeypatch)
+
+    class _View:
+        def __len__(self):
+            return len(calls.spawns)
+    return _View()
+
+
 def _run_tick(ships, dt, ship_instances, monkeypatch):
-    """Drive _advance_combat, capturing host_io.shield_hit calls."""
+    """Drive _advance_combat, capturing the shield flashes (the native
+    HIT_PRESENT body's, Stage 9+10 Task D5: observed). The target's ROW
+    holds a real headless instance (the session map's door, which the body
+    reads); the kernel's own map stays `ship_instances` (an int: its sphere
+    tier, as before)."""
+    import _dauntless_host as _h
     from engine import host_loop
-    calls = []
-    monkeypatch.setattr(hit_feedback.host_io, "shield_hit",
-                        lambda iid, point, rgba, intensity, radius=0.0:
-                            calls.append(point))
-    # Everything else the frame pushes to the renderer is irrelevant here.
-    for name in ("set_shockwaves", "set_hit_vfx", "set_particle_emitters"):
-        monkeypatch.setattr(host_loop.host_io, name, lambda *a, **k: None)
-    host_loop._advance_combat(ships, dt, ship_instances=ship_instances)
-    host_loop._combat_tick_boundary()   # as the host does (native damage)
-    return calls
+    from tests.helpers import fake_instances
+    from tests.helpers.hit_present_spy import observe
+    import App
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    calls = observe(monkeypatch)
+    # The step scan reads the Ships roster (native App layer Stage 11+12
+    # Task B2): the ships go in one REGISTERED set, the torpedoes with them
+    # (share_one_set's set is outside the manager, so out of the roster).
+    pSet = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pSet, "TorpShieldImpactVfx")
+    for s in ships:
+        pSet.AddObjectToSet(s, s.GetName())
+    for t in projectiles._active:
+        obj_members.set_containing_set(t, pSet)
+    iid = _h.create_instance(0)
+    try:
+        fake_instances.make({s: iid for s in ship_instances})
+        host_loop._advance_combat(ships, dt, ship_instances=ship_instances)
+        host_loop._combat_tick_boundary()   # as the host does (native damage)
+    finally:
+        _h.destroy_instance(iid)
+        App.g_kSetManager._sets.pop("TorpShieldImpactVfx", None)
+    return [c["point"] for c in calls.shield_hits]
 
 
 def test_torpedo_absorbed_by_shields_fires_a_shield_flash(monkeypatch):
@@ -132,7 +165,8 @@ def test_torpedo_shield_flash_is_anchored_on_the_bubble(monkeypatch):
 # — the normal state after any sustained exchange — torpedoes stopped flashing
 # the shields entirely, which reads as "torpedoes don't hit shields".
 
-def test_partial_absorption_fires_both_the_flash_and_the_hull_impact(monkeypatch):
+def test_partial_absorption_fires_both_the_flash_and_the_hull_impact(monkeypatch,
+                                                                    spawned):
     src, tgt = _shooter(), _target()
     # Facing worn down to 200 of 1000 (f = 0.2, above the 0.1 bypass): the
     # ramp says absorb 52 % = 260 of the torpedo's 500, but the face only
@@ -142,11 +176,6 @@ def test_partial_absorption_fires_both_the_flash_and_the_hull_impact(monkeypatch
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0
     _place_one_step_outside_the_bubble(t, dt)
-
-    from engine.appc import hit_vfx
-    spawned = []
-    monkeypatch.setattr(hit_vfx, "spawn",
-                        lambda *a, **k: spawned.append(k.get("severity")))
 
     calls = _run_tick([src, tgt], dt, {tgt: 1}, monkeypatch)
 
@@ -172,6 +201,24 @@ def test_zero_absorption_does_not_flash(monkeypatch):
 
 
 # ── the torpedo meets the bubble, not the bounding sphere ──────────────────
+
+def _k3_step(dt, ships):
+    """One C torpedo step (K3) over `ships`, in one REGISTERED set with the
+    torpedoes (the step scan reads the Ships roster), and the hits it
+    applied (tests/helpers/k3_fight.step_hits)."""
+    import App
+    from tests.helpers.k3_fight import step_hits
+    pSet = App.SetClass_Create()
+    App.g_kSetManager.AddSet(pSet, "TorpBubbleStep")
+    for s in ships:
+        pSet.AddObjectToSet(s, s.GetName())
+    for t in projectiles._active:
+        obj_members.set_containing_set(t, pSet)
+    try:
+        return step_hits(dt, ships)
+    finally:
+        App.g_kSetManager._sets.pop("TorpBubbleStep", None)
+
 #
 # Collision tested ship.GetRadius() -- an isotropic bounding sphere, 4.03 GU on
 # a Galaxy -- against a bubble whose semi-axes are 4.02 / 5.58 / 1.22. It
@@ -185,18 +232,17 @@ def test_zero_absorption_does_not_flash(monkeypatch):
 # (stbc_reference spec/ShieldFacingDamage.md §3.1, §2.3).
 
 def test_torpedo_detonates_on_the_bubble_not_the_bounding_sphere():
-    from engine.appc.projectiles import update_all
     src, tgt = _shooter(), _target()
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0
-    step = abs(t._velocity.y) * dt
+    step = abs(_sm.get(t, '_velocity').y) * dt
     bubble_y = GALAXY_HALF[1] * SQRT3
     # One step outside the bubble — and still well outside the bounding
     # sphere, so the OLD rule would not have registered a hit this tick at all.
     t.SetTranslateXYZ(0.0, bubble_y + 0.5 * step, 0.0)
-    assert t.GetTranslate().y > tgt._radius, "premise: outside the bounding sphere"
+    assert t.GetTranslate().y > obj_members.get(tgt, "_radius"), "premise: outside the bounding sphere"
 
-    hits = update_all(dt, [src, tgt])
+    hits = _k3_step(dt, [src, tgt])
 
     assert len(hits) == 1, "the segment crossed the bubble — that is the hit"
     assert t.GetTranslate().y == pytest.approx(bubble_y, abs=1e-3), \
@@ -204,36 +250,34 @@ def test_torpedo_detonates_on_the_bubble_not_the_bounding_sphere():
 
 
 def test_torpedo_with_shields_down_still_uses_the_hull_path():
-    from engine.appc.projectiles import update_all
     src, tgt = _shooter(), _target()
     tgt.GetShields().TurnOff()
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0
-    step = abs(t._velocity.y) * dt
+    step = abs(_sm.get(t, '_velocity').y) * dt
     bubble_y = GALAXY_HALF[1] * SQRT3
     t.SetTranslateXYZ(0.0, bubble_y + 0.5 * step, 0.0)
 
-    assert update_all(dt, [src, tgt]) == [], "no bubble to stop it out here"
+    assert _k3_step(dt, [src, tgt]) == [], "no bubble to stop it out here"
 
     # It carries on and detonates at the bounding sphere, as before.
-    t.SetTranslateXYZ(0.0, tgt._radius + 0.5 * step, 0.0)
-    assert len(update_all(dt, [src, tgt])) == 1
+    t.SetTranslateXYZ(0.0, obj_members.get(tgt, "_radius") + 0.5 * step, 0.0)
+    assert len(_k3_step(dt, [src, tgt])) == 1
 
 
 def test_dorsal_torpedo_reaches_the_thin_axis_of_the_bubble():
     """The dorsal bubble semi-axis (1.22 GU) is far inside the bounding sphere
     (4.03), so the old rule detonated the torpedo 2.81 GU short of the shield."""
-    from engine.appc.projectiles import update_all
     src, tgt = _shooter(), _target()
     t = _torpedo_inbound(src, tgt)
     dt = 1.0 / 60.0
-    speed = abs(t._velocity.y)
-    t._velocity = TGPoint3(0.0, 0.0, -speed)          # straight down onto the dorsal
+    speed = abs(_sm.get(t, '_velocity').y)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 0.0, -speed))  # straight down onto the dorsal
     step = speed * dt
     bubble_z = GALAXY_HALF[2] * SQRT3
     t.SetTranslateXYZ(0.0, 0.0, bubble_z + 0.5 * step)
 
-    hits = update_all(dt, [src, tgt])
+    hits = _k3_step(dt, [src, tgt])
 
     assert len(hits) == 1
     assert t.GetTranslate().z == pytest.approx(bubble_z, abs=1e-3)

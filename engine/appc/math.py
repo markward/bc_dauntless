@@ -11,10 +11,9 @@ that compute directions, dot products, and cross products behave correctly.
 
 import math as _math
 
-try:
-    import _dauntless_host as _h
-except ImportError:  # pure-Python runs: no native constructor
-    _h = None
+# The host is mandatory (native App layer Stage 4a): no pure-Python fallback.
+# A missing or stale binary fails this import, loudly (final review M-7).
+import _dauntless_host as _h
 
 
 class TGPoint3:
@@ -163,10 +162,9 @@ class TGPoint3:
         return f"TGPoint3({self.x}, {self.y}, {self.z})"
 
 
-if _h is not None and hasattr(_h, "point_register"):
-    # Native getters build TGPoint3 with its slots written directly; the
-    # binding validates the layout and raises if this class ever changes.
-    _h.point_register(TGPoint3)
+# Native getters build TGPoint3 with its slots written directly; the
+# binding validates the layout and raises if this class ever changes.
+_h.point_register(TGPoint3)
 
 
 class TGMatrix3:
@@ -327,7 +325,8 @@ class TGMatrix3:
         via MakeZero() only to overwrite every element — for a 3x3 multiply
         that is ~135 index ops and 27 interpreter loop steps.
 
-        It is on the hot path: _integrate_rotation composes four of these per
+        It was on the hot path: the Python _integrate_rotation (kernel M's
+        since Stage 3c) composed four of these per
         turning ship per tick (R_pitch . R_yaw . R_roll, then R . delta), which
         at 17 ships was the bulk of gl.motion's 10.4 ms.
 
@@ -420,6 +419,19 @@ class TGMatrix3:
         return f"TGMatrix3({self.as_tuple()})"
 
 
+# Native getters build TGMatrix3 with its nine slots written directly
+# (make_matrix, Stage 4b); the binding validates the layout and raises
+# if this class ever changes.
+_h.matrix_register(TGMatrix3)
+
+
+# ShipClass.GetRelativePositionInfo's C getter holds the members of both
+# classes its body reaches, taken here before anything could patch them
+# (engine/appc/c_getters.py, register_vector_templates; Stage 4b).
+from engine.appc import c_getters as _c_getters  # noqa: E402
+_c_getters.register_vector_templates(TGPoint3, TGMatrix3)
+
+
 # ── Model-space direction constants ───────────────────────────────────────────
 # BC uses Y-forward, Z-up convention (verified from placement file forward vectors
 # that have dominant XY components with Z ≈ 0, and up vectors with dominant Z).
@@ -451,8 +463,8 @@ from engine.appc import presentation_rng as _presentation_rng
 # flee/evade/avoidance candidate-direction draw (see the call sites below),
 # so an unseeded `random.Random()` makes the SAME scripted scene steer a
 # DIFFERENT heading every fresh process -- it is gameplay logic, not test
-# plumbing, and BC's own engine likewise seeded this kind of state (see
-# engine/appc/collision_avoidance.py's _AVOID_RNG_SEED, seeded for the same
+# plumbing, and BC's own engine likewise seeded this kind of state (the
+# since-deleted Python avoidance port seeded its own stream for the same
 # reason). Diagnosed from test_pursuers_avoid_each_other.py's
 # test_pursuers_chasing_a_straight_line_target_do_not_fly_into_each_other,
 # which flaked across repeated `scripts/run_tests.sh` runs of a byte-identical
@@ -467,8 +479,7 @@ def reset_random_unit_vector_rng() -> None:
     """Rewind the shared RNG to its seed. A fixed seed alone makes the
     sequence per-PROCESS deterministic, but a given draw still depends on
     how many draws came before it -- so tests/conftest.py's autouse reset
-    calls this before every test (as collision_avoidance's tests call
-    reset_avoidance_state to rewind _AVOID_RNG_SEED)."""
+    calls this before every test."""
     _unit_vector_rng.seed(_UNIT_VECTOR_RNG_SEED)
 
 

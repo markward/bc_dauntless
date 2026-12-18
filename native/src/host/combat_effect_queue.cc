@@ -1,5 +1,6 @@
 // native/src/host/combat_effect_queue.cc -- see combat_effect_queue.h.
 #include "combat_effect_queue.h"
+#include "gil_guard.h"
 
 #include <cassert>
 #include <cstring>
@@ -19,6 +20,21 @@ const char* effect_kind_name(EffectKind k) {
     case EffectKind::SPAWN: return "SPAWN";
     case EffectKind::TRACTOR_STARTED: return "TRACTOR_STARTED";
     case EffectKind::TRACTOR_STOPPED: return "TRACTOR_STOPPED";
+    case EffectKind::SHIELD_CROSS: return "SHIELD_CROSS";
+    case EffectKind::BATTERY_CROSS: return "BATTERY_CROSS";
+    case EffectKind::BREACH: return "BREACH";
+    case EffectKind::DECLOAK: return "DECLOAK";
+    case EffectKind::CLOAK_DONE: return "CLOAK_DONE";
+    case EffectKind::REPAIR_CANNOT: return "REPAIR_CANNOT";
+    case EffectKind::REPAIR_DONE: return "REPAIR_DONE";
+    case EffectKind::NEB_ENTER: return "NEB_ENTER";
+    case EffectKind::NEB_ENV: return "NEB_ENV";
+    case EffectKind::NEB_EXIT: return "NEB_EXIT";
+    case EffectKind::NEB_RESTORE: return "NEB_RESTORE";
+    case EffectKind::RAD_ENV: return "RAD_ENV";
+    case EffectKind::CLOAK_BEGIN: return "CLOAK_BEGIN";
+    case EffectKind::DECLOAK_BEGIN: return "DECLOAK_BEGIN";
+    case EffectKind::DEF_LOG: return "DEF_LOG";
     case EffectKind::COND_WATCH: return "COND_WATCH";
     case EffectKind::SUBSYS_EVENT: return "SUBSYS_EVENT";
     case EffectKind::REPAIR_ADD: return "REPAIR_ADD";
@@ -33,6 +49,21 @@ const char* effect_kind_name(EffectKind k) {
 
 const char* effect_kind_operands(EffectKind k) {
     switch (k) {
+    case EffectKind::SHIELD_CROSS: return "RIDD";
+    case EffectKind::BATTERY_CROSS: return "RIDD";
+    case EffectKind::BREACH: return "R";
+    case EffectKind::DECLOAK: return "RB";
+    case EffectKind::CLOAK_DONE: return "RB";
+    case EffectKind::REPAIR_CANNOT: return "RR";
+    case EffectKind::REPAIR_DONE: return "RR";
+    case EffectKind::NEB_ENTER: return "RRBDD";
+    case EffectKind::NEB_ENV: return "RR";
+    case EffectKind::NEB_EXIT: return "RR";
+    case EffectKind::NEB_RESTORE: return "R";
+    case EffectKind::RAD_ENV: return "RDD";
+    case EffectKind::CLOAK_BEGIN: return "R";
+    case EffectKind::DECLOAK_BEGIN: return "R";
+    case EffectKind::DEF_LOG: return "RID";
     case EffectKind::COND_WATCH: return "RIDD";
     case EffectKind::SUBSYS_EVENT: return "RI";
     case EffectKind::REPAIR_ADD: return "R";
@@ -149,7 +180,14 @@ void EffectQueue::append_native_entry(const EffectEntry& e) {
     entries_.back().native = true;
 }
 
+// THE DEBUG GIL GUARD (gil_guard.h) at the object entries, the take, the
+// clear and the release (effect_queue_bindings.cc's set_release). No compute
+// tripwire here (Track A+B fix round 1, ruling AB-1): no released compute
+// reads entries_, so another thread's post during one is GIL-serialised
+// and safe, as before Stage 11+12.
+// A future released compute that reads entries_ must add its own rule here.
 void EffectQueue::append_objects(EffectKind kind, std::span<void* const> objs) {
+    DAUNTLESS_REQUIRE_GIL("EffectQueue::append_objects");
     assert(objs.size() <= EffectEntry::kMaxOperands);
     assert(effect_kind_operands(kind) == nullptr ||
            std::strlen(effect_kind_operands(kind)) == objs.size());
@@ -164,6 +202,7 @@ void EffectQueue::append_objects(EffectKind kind, std::span<void* const> objs) {
 }
 
 void EffectQueue::clear() {
+    DAUNTLESS_REQUIRE_GIL("EffectQueue::clear");
     // Detach first: a release may run arbitrary code (a Python finaliser)
     // that must not see half-dropped entries.
     std::vector<EffectEntry> dropped;
@@ -175,25 +214,8 @@ void EffectQueue::clear() {
                 release_(e.ops[i].object);
 }
 
-std::size_t EffectQueue::rebind(std::int64_t handle, void* object,
-                                void* (*acquire)(void*)) {
-    if (handle == -1) return 0;  // None names no row
-    std::size_t n = 0;
-    for (EffectEntry& e : entries_) {
-        if (!e.native) continue;
-        for (int i = 0; i < e.count; ++i) {
-            EffectOperand& o = e.ops[i];
-            if (o.type != EffectOperand::Type::Handle || o.handle != handle)
-                continue;
-            o.type = EffectOperand::Type::Object;
-            o.object = acquire(object);   // replaces the handle (a union)
-            ++n;
-        }
-    }
-    return n;
-}
-
 std::vector<EffectEntry> EffectQueue::take() {
+    DAUNTLESS_REQUIRE_GIL("EffectQueue::take");
     std::vector<EffectEntry> out;
     out.swap(entries_);
     return out;

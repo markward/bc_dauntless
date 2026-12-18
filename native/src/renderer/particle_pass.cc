@@ -113,7 +113,7 @@ assets::Texture* ParticlePass::texture_for(const std::string& path) {
             static_cast<std::streamsize>(size));
     try {
         assets::Image img = assets::decode_image(bytes);
-        assets::Texture tex = assets::upload_image(img, /*generate_mipmaps=*/true);
+        assets::Texture tex = assets::upload_image_now(img, /*generate_mipmaps=*/true);
         auto slot = std::make_unique<assets::Texture>(std::move(tex));
         assets::Texture* ptr = slot.get();
         textures_[path] = std::move(slot);

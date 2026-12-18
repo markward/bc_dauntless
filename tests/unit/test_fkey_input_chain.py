@@ -33,7 +33,7 @@ def _record(dest, event):
 
 def setup_function(_):
     # Integration tests call _fresh_world(), which does
-    # App.g_kEventManager._broadcast_handlers.clear().  That wipes the
+    # App.g_kEventManager.RemoveAllBroadcastHandlers().  That wipes the
     # ET_KEYBOARD_EVENT → KeyboardBinding.OnKeyboardEvent registration that
     # App.py makes at module-load time.  Re-register so OnKeyDown works
     # regardless of test order (same call App.py makes at startup).

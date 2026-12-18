@@ -184,8 +184,8 @@
    still show its course or objective mark.
 
    Centred with margins, NOT transform: the transform belongs to the bob, and
-   a second one here would overwrite it. Colour is star_map.HERE_MARKER_COLOR,
-   which the CSS-agreement test pins. */
+   a second one here would overwrite it. Its colour is pinned by
+   test_star_map_cef_assets.py. */
 .sm-here-arrow {
     position: absolute;
     width: 0;

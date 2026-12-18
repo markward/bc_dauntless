@@ -6,6 +6,7 @@ fires in one tick.  Single-fire: one eligible emitter per tick, round-robin
 via `_last_weapon_idx`.  StopFiring halts every child and disarms.
 No-eligible-emitter case is a silent no-op (no Fire calls).
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import WeaponSystem, ShipSubsystem
 
 
@@ -16,21 +17,21 @@ class _StubEmitter(ShipSubsystem):
         self._can_fire = can_fire
         self.fire_calls = []
         self.stop_calls = 0
-        self._firing = False
+        _sm.put(self, _firing=False)
 
     def CanFire(self):
         return 1 if self._can_fire else 0
 
     def Fire(self, target, offset):
-        self._firing = True
+        _sm.put(self, _firing=True)
         self.fire_calls.append((target, offset))
         return True
 
     def IsFiring(self):
-        return 1 if self._firing else 0
+        return 1 if _sm.get(self, '_firing') else 0
 
     def StopFiring(self):
-        self._firing = False
+        _sm.put(self, _firing=False)
         self.stop_calls += 1
 
     # Explicit (not the truthy TGObject _Stub): all in group 0, not dumbfire.
@@ -44,7 +45,7 @@ class _StubEmitter(ShipSubsystem):
 def _system_with(emitters, single_fire=False):
     ws = WeaponSystem("Group")
     ws.TurnOn()
-    ws._single_fire = single_fire
+    _sm.put(ws, _single_fire=single_fire)
     for e in emitters:
         ws.AddChildSubsystem(e)
     return ws

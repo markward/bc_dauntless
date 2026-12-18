@@ -84,7 +84,7 @@ struct World {
         store.set_rotation(xi, xg, rot);
         const int64_t h = m.register_row(Kind::Object, xi, xg);
         m.set_i(h, Field::is_ship_class, ship ? 1 : 0);
-        m.set_i(h, Field::has_real_is_dead, 1);
+        m.set_i(h, Field::is_damageable, 1);
         m.set_f(h, Field::_mass, mass);
         m.set_f(h, Field::o_radius, radius);
         return h;
@@ -330,7 +330,7 @@ TEST(TractorForce, OneBadTargetSkipsOnlyItself) {
         w.m.set_ids(sys, Field::_children,
                     {w.m.get_ids(sys, Field::_children)[0], b2});
         if (stub) {
-            w.m.set_i(bad, Field::has_real_is_dead, 0);
+            w.m.set_i(bad, Field::is_damageable, 0);
         } else {
             const ObjectRow* o = w.m.object(bad);
             w.store.free(static_cast<uint32_t>(o->xform_index),
@@ -371,4 +371,46 @@ TEST(TractorForce, StandoffUsesScaledRadius) {
         EXPECT_EQ(a, b);
         EXPECT_EQ(c, d);
     }
+}
+
+// HOLD damps its target's velocity in the row that owns it (native App layer
+// Stage 3c, Task 7: was Python's SetVelocity(TGPoint3(0, 0, 0)) after the
+// step); no other mode touches a velocity.
+TEST(TractorForce, HoldZeroesTheTargetsVelocityRow) {
+    for (const TractorMode mode : {TractorMode::Hold, TractorMode::Pull}) {
+        World w;
+        const int64_t s = w.object(kSource, 120.0, 4.0, true, kRot);
+        const int64_t t = w.object(kTarget, 37.5, 2.5);
+        w.m.set_fv(s, Field::_velocity, {1.0, 2.0, 3.0});
+        w.m.set_fv(t, Field::_velocity, {0.5, -0.25, 0.125});
+        w.tractor(s, t, mode);
+        tractor_force_step(w.m, w.store, {s, t}, kDt);
+        const ObjectRow& ro = *w.m.object(t);
+        EXPECT_EQ(ro._velocity_state, 1);
+        if (mode == TractorMode::Hold) {
+            EXPECT_EQ(hexes(ro._velocity),
+                      "{0x0.0p+0, 0x0.0p+0, 0x0.0p+0}");
+        } else {
+            EXPECT_EQ(hexes(ro._velocity),
+                      "{0x1.0000000000000p-1, -0x1.0000000000000p-2, "
+                      "0x1.0000000000000p-3}");
+        }
+        EXPECT_EQ(hexes(w.m.object(s)->_velocity),
+                  "{0x1.0000000000000p+0, 0x1.0000000000000p+1, "
+                  "0x1.8000000000000p+1}");
+    }
+}
+
+// A held target the old Python path never wrote (a Planet or Sun: an
+// ObjectClass with no SetVelocity, whose row records no velocity: state 0)
+// keeps no velocity: the HOLD write is for objects that had one (Task 7
+// review item).
+TEST(TractorForce, HoldLeavesAnObjectWithNoVelocityAlone) {
+    World w;
+    const int64_t s = w.object(kSource, 120.0, 4.0, true, kRot);
+    const int64_t t = w.object(kTarget, 37.5, 2.5);
+    w.m.set_i(t, Field::_velocity_state, 0);
+    w.tractor(s, t, TractorMode::Hold);
+    tractor_force_step(w.m, w.store, {s, t}, kDt);
+    EXPECT_EQ(w.m.object(t)->_velocity_state, 0);
 }

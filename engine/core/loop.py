@@ -1,7 +1,9 @@
 import App
 
-from engine.appc import native_combat, native_subsystems, passive_state
+from engine.appc import native_combat, native_subsystems
 from engine.core import frame_profiler as _prof
+
+import _dauntless_host as _h
 
 TICK_RATE = 60
 TICK_DELTA = 1.0 / TICK_RATE
@@ -28,12 +30,7 @@ class GameLoop:
         death check among them (effect_queue.boundary). The host passes
         False: its boundaries are the per-tick combat flush and the frame's
         end (host_loop)."""
-        passive_state.configure()
         native_combat.configure()
-        # Kernel M flies the motion stage (DAUNTLESS_NATIVE_MOTION, on
-        # unless =0): after the mirror is live, which it needs.
-        from engine.appc import native_motion
-        native_motion.configure()
         self.owns_boundary = owns_boundary
 
     def tick(self) -> None:
@@ -43,11 +40,6 @@ class GameLoop:
         # before it), so this tick's AI-stage K1 calls read live.
         from engine.appc import native_motion
         native_motion.close_published()
-        # Drop the avoidance obstacle snapshot: a new tick means the world has
-        # moved. Explicit rather than inferred from the clock -- see
-        # collision_avoidance.invalidate_obstacle_snapshot.
-        from engine.appc.collision_avoidance import invalidate_obstacle_snapshot
-        invalidate_obstacle_snapshot()
         # Pulse banks re-read their projectile module after a cache reset.
         native_combat.refresh_stale_pulse_params()
 
@@ -57,9 +49,8 @@ class GameLoop:
             App.g_kRealtimeTimerManager.tick(TICK_DELTA)
 
         from engine.appc.time_slice import g_kAIManager
-        from engine.appc.ai_driver import tick_all_ai, release_root_scratch
-        from engine.appc.ship_motion import tick_all_ship_motion
-        from engine.appc.planet import evaluate_proximity_checks
+        from engine.appc.ai_driver import tick_all_ai
+        from engine.appc.native_motion import tick_all_ship_motion
         from engine.appc.defensive_cloak import tick_defensive_cloak
         game_time = App.g_kTimerManager.get_time()
         real_time = App.g_kRealtimeTimerManager.get_time()
@@ -68,20 +59,17 @@ class GameLoop:
         with _prof.scope("gl.cloak"):
             tick_defensive_cloak(TICK_DELTA)
         with _prof.scope("gl.ai"):
+            # Returns with the walk state dropped (aitree.cc, P3): nothing
+            # pins the last-walked ship's tree past the AI window.
             tick_all_ai(game_time=game_time)
-            release_root_scratch()
-        # ET_SET_ALERT_LEVEL levels posted since the last tick land here, after
-        # the AI window, where BC drained its event queue (ShipClass.ProcessEvent).
-        from engine.appc.ships import apply_pending_alert_levels
-        apply_pending_alert_levels()
-        # ET_OBJECT_GROUP_CHANGED for groups edited since the last tick, one
-        # each, at the same boundary (ObjectGroup.deliver_changes).
-        from engine.appc.objects import ObjectGroup
-        ObjectGroup.deliver_changes()
-        # Condition events (ConditionEventCreator) queued since the last tick,
-        # after the group changes that so often cause them.
-        from engine.appc.ai import deliver_condition_events
-        deliver_condition_events()
+        # The tick queues (native/src/host/tick_queues.cc, Stage 8d), after
+        # the AI window, where BC drained its event queue: the
+        # ET_SET_ALERT_LEVEL levels posted since the last tick
+        # (ShipClass.ProcessEvent), then one ET_OBJECT_GROUP_CHANGED per group
+        # edited (ObjectGroup._mark_changed), then the condition events
+        # (ConditionEventCreator), after the group changes that so often
+        # cause them.
+        _h.tickq_drain()
         # Drive each bridge officer's CharacterClass animation queue one step --
         # the headless equivalent of host_loop._pump_character_queues. A
         # re-pointed CharacterAction (turn / glance / gesture / breathe / menu)
@@ -100,7 +88,7 @@ class GameLoop:
         # ConditionInRange register ProximityChecks; the per-tick sweep
         # fires events when objects cross the radius boundary.
         with _prof.scope("gl.proximity"):
-            evaluate_proximity_checks()
+            _proximity_pass()
         # NO avoidance phase here, deliberately. Avoidance is BC's
         # AvoidObstacles PREPROCESSOR, dispatched inside tick_all_ai above as
         # part of each ship's AI tree -- see docs/reference/engine/avoidance-duplication.md.
@@ -140,15 +128,6 @@ class GameLoop:
         with _prof.scope("gl.subsystems"):
             _update_ship_subsystems()
 
-        # DAUNTLESS_NATIVE_AUDIT=1: every mirror row against its Python
-        # object, once a tick, so a write that bypassed a NativeField is
-        # caught where it happened (engine/appc/native_combat.py).
-        if native_combat.audit_enabled():
-            # After a drain: an off-main push queued since the last one is
-            # not a bypass, and would read as Python != mirror.
-            native_combat.drain()
-            native_combat.audit_mirror()
-
         # The tick boundary when no host drives this loop: the held damage
         # effects are delivered, the death check among them (native damage
         # M2, M5; engine/appc/effect_queue.py).
@@ -170,6 +149,19 @@ class GameLoop:
     @property
     def game_time(self) -> float:
         return App.g_kTimerManager.get_time()
+
+
+def _proximity_pass() -> None:
+    """GameLoop.tick's proximity stage: one C pass (planet.
+    evaluate_proximity_checks; native/src/host/proximity_pass.h), whose
+    store reports run with the GIL released (Stage 11+12 Task B3), then
+    their compute timer to the profiler as prox.compute under gl.proximity,
+    raise or not (native_combat.site_compute_taken, the B1 drivers' rule)."""
+    from engine.appc.planet import evaluate_proximity_checks
+    try:
+        evaluate_proximity_checks()
+    finally:
+        native_combat.site_compute_taken(native_combat.TIMER_PROX_REPORT)
 
 
 def _update_ship_subsystems() -> None:

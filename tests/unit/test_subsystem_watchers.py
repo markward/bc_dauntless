@@ -16,6 +16,8 @@ These tests pin (a) stable-identity getters and (b) that the owning subsystem
 actually pushes the right quantity into its watcher each tick / on value
 change, so the registered crossing event fires.
 """
+from tests.helpers import sub_members as _sm
+from tests.helpers import event_posts, watcher_members
 from engine.appc.float_range_watcher import FloatRangeWatcher
 from engine.appc.subsystems import SHIELD_CHARGE_PERIOD_S
 from engine.appc.subsystems import HullSubsystem, PowerSubsystem, ShieldSubsystem
@@ -39,11 +41,13 @@ class _RecordingEvent:
 
 
 class _FiringManager:
-    def __init__(self):
-        self.fired = []
+    """A real TGEventManager (`.em`) whose posts are recorded in `.fired`
+    in place of delivery (CPA-80, T20 slice 20-Z2: a crossing posts to an
+    App event manager only)."""
 
-    def AddEvent(self, pEvent):
-        self.fired.append(pEvent)
+    def __init__(self, mp):
+        self.fired = []
+        self.em = event_posts.recording_manager(mp, self.fired.append)
 
 
 def _bind_power_property(ps, *, output, main_cap, backup_cap=0.0):
@@ -86,7 +90,7 @@ def test_charge_watcher_getter_returns_stable_watcher():
 
 # ── Power: Update pushes the battery FRACTION ────────────────────────────────
 
-def test_power_update_drives_main_battery_fraction_into_watcher():
+def test_power_update_drives_main_battery_fraction_into_watcher(monkeypatch):
     """Draining the main battery below a registered fraction fires the
     crossing event with the fraction (matches ConditionPowerBelow).
 
@@ -102,9 +106,9 @@ def test_power_update_drives_main_battery_fraction_into_watcher():
     tick_subsystem(ps, 1.0)
     assert ps.GetMainBatteryWatcher().GetWatchedVariable() == 1.0
 
-    mgr = _FiringManager()
+    mgr = _FiringManager(monkeypatch)
     w = ps.GetMainBatteryWatcher()
-    w._event_manager = mgr
+    watcher_members.put(w, event_manager=mgr.em)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -138,7 +142,7 @@ def test_power_update_drives_backup_battery_fraction_into_watcher():
 
 # ── Shield: drive single-face fraction ───────────────────────────────────────
 
-def test_shield_update_drives_face_fraction_into_watcher():
+def test_shield_update_drives_face_fraction_into_watcher(monkeypatch):
     sh = ShieldSubsystem("Shields")
     sh.SetMaxShields(ShieldSubsystem.FRONT_SHIELDS, 100.0)
     sh.SetCurrentShields(ShieldSubsystem.FRONT_SHIELDS, 100.0)
@@ -148,8 +152,8 @@ def test_shield_update_drives_face_fraction_into_watcher():
     w = sh.GetShieldWatcher(ShieldSubsystem.FRONT_SHIELDS)
     assert w.GetWatchedVariable() == 1.0
 
-    mgr = _FiringManager()
-    w._event_manager = mgr
+    mgr = _FiringManager(monkeypatch)
+    watcher_members.put(w, event_manager=mgr.em)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -180,7 +184,7 @@ def test_shield_combined_percentage_watcher_is_watcher_6():
         ShieldSubsystem.NUM_SHIELDS)
 
 
-def test_combined_shield_watcher_fires_on_downward_crossing():
+def test_combined_shield_watcher_fires_on_downward_crossing(monkeypatch):
     """SetCurrentShields drives the combined FRACTION (total cur / total max)
     into watcher 6, firing a registered FRW_BELOW check when it crosses —
     the Brex.ConfigureForShip pattern (TGFloatEvent at fRange thresholds)."""
@@ -192,8 +196,8 @@ def test_combined_shield_watcher_fires_on_downward_crossing():
     w = sh.GetShieldWatcher(ShieldSubsystem.NUM_SHIELDS)
     assert w.GetWatchedVariable() == 1.0
 
-    mgr = _FiringManager()
-    w._event_manager = mgr
+    mgr = _FiringManager(monkeypatch)
+    watcher_members.put(w, event_manager=mgr.em)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -209,20 +213,34 @@ def test_combined_shield_watcher_fires_on_downward_crossing():
     assert ev.floats[-1] == 0.3
 
 
-def test_combined_shield_watcher_catches_up_on_update_after_apply_damage():
-    """ApplyDamage mutates faces directly without touching watchers (per-face
-    behaviour); the combined watcher catches up on the next Update, exactly
-    like the per-face ones."""
+def test_combined_shield_watcher_catches_up_on_update_after_a_hit():
+    """A hit drains a face directly without touching the watchers (per-face
+    behaviour; the ramp is damage.h's since C runtime phase 2 Task 12
+    deleted ShieldSubsystem.ApplyDamage); the combined watcher catches up on
+    the next Update, exactly like the per-face ones."""
+    from engine.appc import effect_queue as eq
+    from engine.appc.combat import apply_hit
+    from engine.appc.math import TGPoint3
+    from engine.appc.ships import ShipClass_Create
+    from engine.appc.subsystems import HullSubsystem
+    ship = ShipClass_Create("Watched")
+    hull = HullSubsystem("Hull")
+    hull.SetMaxCondition(1.0e6)
+    ship.SetHull(hull)
     sh = ShieldSubsystem("Shields")
+    sh.SetMaxCondition(100.0)
     sh.SetMaxShields(ShieldSubsystem.FRONT_SHIELDS, 100.0)
     sh.SetMaxShields(ShieldSubsystem.REAR_SHIELDS, 100.0)
     sh.SetCurrentShields(ShieldSubsystem.FRONT_SHIELDS, 100.0)
     sh.SetCurrentShields(ShieldSubsystem.REAR_SHIELDS, 100.0)
     sh.TurnOn()
+    ship.SetShieldSubsystem(sh)
     w = sh.GetShieldWatcher(ShieldSubsystem.NUM_SHIELDS)
     assert w.GetWatchedVariable() == 1.0
 
-    sh.ApplyDamage(ShieldSubsystem.FRONT_SHIELDS, 100.0)
+    apply_hit(ship, 100.0, TGPoint3(0.0, 10.0, 0.0), None)   # the front
+    eq.reset()
+    assert sh.GetCurrentShields(ShieldSubsystem.FRONT_SHIELDS) == 0.0
     assert w.GetWatchedVariable() == 1.0  # stale until Update, like per-face
     # BC steps the watchers inside the 0.5 s charge block (spec
     # ShieldFacingDamage.md section 6.1 step 4.3), so an Update that does not
@@ -257,14 +275,14 @@ def test_combined_percentage_watcher_seeded_with_condition_percentage():
     assert w.GetWatchedVariable() == 0.4
 
 
-def test_set_condition_drives_combined_percentage_watcher():
+def test_set_condition_drives_combined_percentage_watcher(monkeypatch):
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(100.0)
     w = hull.GetCombinedPercentageWatcher()
     assert w.GetWatchedVariable() == 1.0
 
-    mgr = _FiringManager()
-    w._event_manager = mgr
+    mgr = _FiringManager(monkeypatch)
+    watcher_members.put(w, event_manager=mgr.em)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -287,17 +305,17 @@ def test_set_max_condition_drives_combined_percentage_watcher():
 
 # ── Pulse: drive charge fraction ─────────────────────────────────────────────
 
-def test_pulse_update_drives_charge_fraction_into_watcher():
+def test_pulse_update_drives_charge_fraction_into_watcher(monkeypatch):
     pw = PulseWeapon("Pulse")
-    pw._max_charge = 10.0
-    pw._recharge_rate = 0.0
+    _sm.put(pw, _max_charge=10.0)
+    _sm.put(pw, _recharge_rate=0.0)
     pw.SetChargeLevel(10.0)
     pw.UpdateCharge(0.0)
     w = pw.GetChargeWatcher()
     assert w.GetWatchedVariable() == 1.0
 
-    mgr = _FiringManager()
-    w._event_manager = mgr
+    mgr = _FiringManager(monkeypatch)
+    watcher_members.put(w, event_manager=mgr.em)
     ev = _RecordingEvent()
     w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, ev)
 
@@ -307,6 +325,40 @@ def test_pulse_update_drives_charge_fraction_into_watcher():
     assert w.GetWatchedVariable() == 0.2
     assert mgr.fired, "charge watcher did not fire on downward crossing"
 
+
+
+def test_pulse_record_watch_checks_follow_the_charge_watchers_checks():
+    """A pulse cannon's record `_watch_checks` is its adopted charge
+    watcher's check count (ruling T10-2), followed through the SDK's
+    Add/RemoveRangeCheck; the watcher's value is the record's, so after a
+    K0 step it keeps no `_value` of its own (what the deleted mirror audit
+    checked, T20 slice 20-A; the checks and the own-value flag are the
+    watcher's C struct since 20-W: tests/helpers/watcher_members)."""
+    pw = PulseWeapon("Pulse")
+    w = pw.GetChargeWatcher()
+
+    def count():
+        return _sm.get(pw, "_watch_checks")
+
+    assert count() == len(watcher_members.get(w)["checks"]) == 0
+    first = w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW,
+                            _RecordingEvent())
+    assert count() == len(watcher_members.get(w)["checks"]) == 1
+    second = w.AddRangeCheck(0.25, FloatRangeWatcher.FRW_ABOVE,
+                             _RecordingEvent())
+    assert count() == len(watcher_members.get(w)["checks"]) == 2
+    w.RemoveRangeCheck(first)
+    assert count() == len(watcher_members.get(w)["checks"]) == 1
+    w.RemoveRangeCheck(second)
+    assert count() == len(watcher_members.get(w)["checks"]) == 0
+    w.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, _RecordingEvent())
+    _sm.put(pw, _max_charge=10.0)
+    _sm.put(pw, _recharge_rate=1.0)
+    pw.SetChargeLevel(2.0)
+    pw.UpdateCharge(0.5)                # the K0 step
+    assert w.GetWatchedVariable() > 0.2
+    assert count() == len(watcher_members.get(w)["checks"]) == 1
+    assert not watcher_members.get(w)["has_value"]
 
 # ── Integration: ConditionPowerBelow flips on a real drain ───────────────────
 

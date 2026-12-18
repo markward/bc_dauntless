@@ -142,7 +142,18 @@ def _light(l, where):
 
 def _spot(l, where):
     _obj(l, where, {"shape", "position", "direction", "inner_deg", "outer_deg", "range",
-                    "intensity", "light_scale"}, ("position", "direction"))
+                    "intensity", "light_scale", "project", "project_soft",
+                    "project_roll"},
+         ("position", "direction"))
+    # Texture projection (spec 2026-12-14-bridge-spot-texture-projection):
+    # spots only. All three are optional; a document without them is
+    # unchanged.
+    if "project" in l and not isinstance(l["project"], bool):
+        _fail(f"{where}.project", "must be true or false")
+    if "project_soft" in l:
+        _num(l["project_soft"], f"{where}.project_soft", 0, 1)
+    if "project_roll" in l:
+        _num(l["project_roll"], f"{where}.project_roll", -90, 90)
     _vec3(l["position"], f"{where}.position")
     _vec3(l["direction"], f"{where}.direction")
     if sum(c * c for c in l["direction"]) < 1e-12:
@@ -242,6 +253,8 @@ STATES = ("offline", "green", "yellow", "red", "special")
 # texture without one -- its own texture, or a flat colour.
 EMISSION_SOURCES = ("texture", "flat")
 MODIFIERS = ("state", "animation", "transition")
+DEFAULT_SHADOW = 1.0          # overhead shadow strength of a bridge that sets none
+MAX_SHADOW = 2.0
 DEFAULT_FADE_S = 0.5          # a state change blends this long unless a Transition says
 _WAVES = ("sine", "square")
 
@@ -326,6 +339,31 @@ def room_light(doc, state) -> Optional[float]:
     return 0.0 if has_lights(doc) else None
 
 
+def room_colour(doc, state) -> Optional[tuple]:
+    """The ambient colour (r, g, b, each 0-1) the bridge sets for `state`
+    (spec 2026-12-16), else None -- white. It multiplies the room light; it
+    has no default of its own."""
+    own = doc.get("room_colour", {}).get(state)
+    if own is None:
+        return None
+    return (float(own[0]), float(own[1]), float(own[2]))
+
+
+def shadow_strength(doc) -> float:
+    """The overhead shadow's strength for this bridge (spec
+    2026-12-16-bridge-overhead-shadow §5.4): its own `shadow`, 0 (off) to
+    MAX_SHADOW, else DEFAULT_SHADOW."""
+    return float(doc.get("shadow", DEFAULT_SHADOW))
+
+
+def shadow_excluded(doc, matched) -> list:
+    """Sorted mesh indices of the objects marked `no_shadow`. `matched` is
+    match_shapes' {"<block>:<name>": mesh index}; an object whose shape did
+    not match is skipped, like the rest of its entry."""
+    return sorted({matched[key] for key, o in doc.get("objects", {}).items()
+                   if o.get("no_shadow") and key in matched})
+
+
 def texture_key(name) -> str:
     """A texture's identity in `textures`: its file name, case-folded (BC
     paths mix case and separators)."""
@@ -340,7 +378,8 @@ def texture_stem(name) -> str:
 
 
 def validate(doc) -> dict:
-    _obj(doc, "$", {"format", "source", "materials", "objects", "textures", "room_light"},
+    _obj(doc, "$", {"format", "source", "materials", "objects", "textures", "room_light",
+                    "room_colour", "shadow"},
          ("format", "materials", "objects"))
     if doc["format"] != FORMAT:
         _fail("$.format", f"must be {FORMAT}")
@@ -354,7 +393,8 @@ def validate(doc) -> dict:
         _fail("$.objects", "must be an object")
     for key, o in doc["objects"].items():
         where = f"$.objects.{key}"
-        _obj(o, where, {"block", "name", "material", "lights"}, ("block", "name"))
+        _obj(o, where, {"block", "name", "material", "lights", "no_shadow"},
+             ("block", "name"))
         if isinstance(o["block"], bool) or not isinstance(o["block"], int) or o["block"] < 0:
             _fail(f"{where}.block", "must be a non-negative integer")
         if not isinstance(o["name"], str):
@@ -363,6 +403,9 @@ def validate(doc) -> dict:
             _fail(where, "key must be '<block>:<name>'")
         if "material" in o and o["material"] not in doc["materials"]:
             _fail(f"{where}.material", f"no material named {o['material']!r}")
+        if "no_shadow" in o and o["no_shadow"] is not True:
+            # The file never stores a default: an object that casts has no key.
+            _fail(f"{where}.no_shadow", "must be true (leave it out to cast)")
         if "lights" in o:
             if not isinstance(o["lights"], list):
                 _fail(f"{where}.lights", "must be a list")
@@ -375,6 +418,19 @@ def validate(doc) -> dict:
             if state not in STATES:
                 _fail(f"$.room_light.{state}", f"must be one of {', '.join(STATES)}")
             _num(v, f"$.room_light.{state}", lo=0)
+    if "room_colour" in doc:
+        if not isinstance(doc["room_colour"], dict):
+            _fail("$.room_colour", "must be an object of state: [r, g, b]")
+        for state, v in doc["room_colour"].items():
+            where = f"$.room_colour.{state}"
+            if state not in STATES:
+                _fail(where, f"must be one of {', '.join(STATES)}")
+            if not isinstance(v, list) or len(v) != 3:
+                _fail(where, "must be a list of 3 numbers")
+            for i, c in enumerate(v):
+                _num(c, f"{where}[{i}]", 0, 1)
+    if "shadow" in doc:
+        _num(doc["shadow"], "$.shadow", 0, MAX_SHADOW)
     if "textures" in doc:
         if not isinstance(doc["textures"], dict):
             _fail("$.textures", "must be an object")
@@ -556,22 +612,66 @@ def load(content_hash, source) -> LoadResult:
     return LoadResult(doc, path, None)
 
 
+def _added_by_name(meshes):
+    """{name: [mesh, ...]} over the shapes a mesh fix ADDED (their block
+    numbers shift when an earlier-named one is added; stock ones never do)."""
+    out = {}
+    for m in meshes:
+        if m.get("added") and m["block"] >= 0:
+            out.setdefault(m["name"], []).append(m)
+    return out
+
+
+def _match_one(s, by_block, added):
+    """(mesh dict or None, warning or None) for one entry. A stock shape needs
+    its (block, name); an added shape whose block moved matches the ONE added
+    mesh of that name."""
+    m = by_block.get(s["block"])
+    if m is not None and m["name"] == s["name"]:
+        return m, None
+    cands = added.get(s["name"], ())
+    if len(cands) == 1:
+        return cands[0], None
+    if m is None:
+        return None, f"no shape at block {s['block']}; skipped"
+    return None, (f"block {s['block']} is {m['name']!r}, "
+                  f"file says {s['name']!r}; skipped")
+
+
 def match_shapes(doc, meshes):
     """{shape_key: mesh_index} for every entry whose block holds a shape of
-    the same name; one warning per entry that does not -- never applied to a
+    the same name (or, for a shape a mesh fix added, the single added shape of
+    that name); one warning per entry that does not -- never applied to a
     different shape."""
     by_block = {m["block"]: m for m in meshes if m["block"] >= 0}
+    added = _added_by_name(meshes)
     matched, warnings = {}, []
     for key, s in doc["objects"].items():
-        m = by_block.get(s["block"])
+        m, w = _match_one(s, by_block, added)
         if m is None:
-            warnings.append(f"{key}: no shape at block {s['block']}; skipped")
-        elif m["name"] != s["name"]:
-            warnings.append(f"{key}: block {s['block']} is {m['name']!r}, "
-                            f"file says {s['name']!r}; skipped")
+            warnings.append(f"{key}: {w}")
         else:
             matched[key] = m["mesh"]
     return matched, warnings
+
+
+def renumber_added(doc, meshes) -> None:
+    """Rewrite every entry matched to an added shape by name to that shape's
+    current block (and its `<block>:<name>` key), so the next save stores the
+    new number. A rewrite that would collide with an existing key is skipped."""
+    by_block = {m["block"]: m for m in meshes if m["block"] >= 0}
+    added = _added_by_name(meshes)
+    objects = doc["objects"]
+    for key in list(objects):
+        s = objects[key]
+        m, _w = _match_one(s, by_block, added)
+        if m is None or m["block"] == s["block"]:
+            continue
+        new_key = f"{m['block']}:{s['name']}"
+        if new_key in objects:
+            continue
+        s["block"] = int(m["block"])
+        objects[new_key] = objects.pop(key)
 
 
 # ── texture materials (Mark 2026-10-11: each TGA is a material) ─────────────
@@ -639,112 +739,3 @@ def free_name(doc, base) -> str:
     while name in doc["materials"]:
         name, n = f"{base} {n}", n + 1
     return name
-
-
-def _finish_only(mat) -> bool:
-    return set(mat) <= {"roughness", "metalness", "texture"}
-
-
-def _finish_sig(mat) -> str:
-    """Finishes equal when rounded to 0.05 are one surface (slider noise:
-    DBridge's Map 9 doors sit at 0.53 and 0.54)."""
-    return json.dumps({k: round(v * 20) / 20 for k, v in mat.items() if k != "texture"},
-                      sort_keys=True)
-
-
-def _from_default(mat) -> float:
-    return abs(mat.get("roughness", 1.0) - 1.0) + abs(mat.get("metalness", 0.0))
-
-
-def fold_into_textures(doc, meshes) -> dict:
-    """One-off conversion (Mark 2026-10-11): objects linked to a FINISH-ONLY
-    material (roughness/metalness, nothing else) fold into a material for
-    their texture. Per texture the most common finish among those objects
-    wins (finishes equal to 0.05 count as one, taking the first one's value;
-    a tie goes to the finish nearest the default, so meshes that adopt it
-    change least); each object that differs keeps a link to its own
-    `<texture> 2`, `<texture> 3`, ... Profiled materials
-    (emission, modifiers, fade) stay linked. Meshes of that texture with no
-    link at all adopt the texture's material -- that is the point.
-
-    Mutates `doc`; returns {material: {folded, kept: [keys], adopted}}."""
-    matched, _ = match_shapes(doc, meshes)
-    by_mesh = {m["mesh"]: m for m in meshes}
-    groups = {}
-    for key in sorted(matched, key=lambda k: (doc["objects"][k]["block"], k)):
-        name = doc["objects"][key].get("material")
-        tex = mesh_texture(by_mesh[matched[key]])
-        if not name or not tex or not _finish_only(doc["materials"][name]):
-            continue
-        groups.setdefault(texture_key(tex), (tex, []))[1].append(key)
-    linked_meshes = {matched[k] for k, o in doc["objects"].items()
-                     if k in matched and o.get("material")}
-    report, dropped = {}, set()
-    doc.setdefault("textures", {})
-    for tkey, (tex, keys) in sorted(groups.items()):
-        mats = [doc["materials"][doc["objects"][k]["material"]] for k in keys]
-        sigs = [_finish_sig(m) for m in mats]
-        counts, rep = {}, {}
-        for s, m in zip(sigs, mats):
-            counts[s] = counts.get(s, 0) + 1
-            rep.setdefault(s, m)               # the first (lowest block) one's value
-        win = max(counts, key=lambda s: (counts[s], -_from_default(rep[s]), -sigs.index(s)))
-        name = free_name(doc, texture_stem(tex))
-        doc["materials"][name] = dict(rep[win], texture=tkey)
-        doc["textures"][tkey] = name
-        kept, odd = [], {}
-        for key, sig in zip(keys, sigs):
-            obj = doc["objects"][key]
-            dropped.add(obj["material"])
-            if sig == win:
-                del obj["material"]
-                if set(obj) == {"block", "name"}:
-                    del doc["objects"][key]
-                continue
-            if sig not in odd:
-                odd[sig] = free_name(doc, texture_stem(tex))
-                doc["materials"][odd[sig]] = dict(rep[sig], texture=tkey)
-            obj["material"] = odd[sig]
-            kept.append(key)
-        adopted = sum(1 for m in meshes if m["mesh"] not in linked_meshes
-                      and mesh_texture(m) and texture_key(mesh_texture(m)) == tkey)
-        report[name] = {"folded": len(keys) - len(kept), "kept": kept, "adopted": adopted}
-    in_use = {o.get("material") for o in doc["objects"].values()} | set(doc["textures"].values())
-    for name in dropped - in_use:
-        del doc["materials"][name]
-    if not doc["textures"]:
-        del doc["textures"]
-    return report
-
-
-def bind_textures(doc, meshes) -> list:
-    """One-off conversion (Mark 2026-10-11: a material belongs to one
-    texture): record each material's texture from the objects using it. A
-    material used across textures splits -- the texture with the most users
-    (a tie: the lowest block) keeps the name, each other texture's objects
-    move to a copy `<name> (<texture>)`. Texture-mapped materials take their
-    mapping's texture; unused materials are left without one. Mutates
-    `doc`; returns one line per split."""
-    matched, _ = match_shapes(doc, meshes)
-    by_mesh = {m["mesh"]: m for m in meshes}
-    users = {}
-    for key in sorted(matched, key=lambda k: (doc["objects"][k]["block"], k)):
-        name = doc["objects"][key].get("material")
-        tex = mesh_texture(by_mesh[matched[key]])
-        if name and tex:
-            users.setdefault(name, {}).setdefault(texture_key(tex), (tex, []))[1].append(key)
-    for tkey, name in doc.get("textures", {}).items():
-        doc["materials"][name]["texture"] = tkey
-    splits = []
-    for name, by_tex in sorted(users.items()):
-        order = sorted(by_tex, key=lambda t: -len(by_tex[t][1]))   # stable: block order on a tie
-        doc["materials"][name]["texture"] = order[0]
-        for tkey in order[1:]:
-            tex, keys = by_tex[tkey]
-            copy_name = free_name(doc, f"{name} ({texture_stem(tex)})")
-            doc["materials"][copy_name] = json.loads(json.dumps(doc["materials"][name]))
-            doc["materials"][copy_name]["texture"] = tkey
-            for key in keys:
-                doc["objects"][key]["material"] = copy_name
-            splits.append(f"{name}: {texture_stem(tex)} objects moved to {copy_name!r}")
-    return splits

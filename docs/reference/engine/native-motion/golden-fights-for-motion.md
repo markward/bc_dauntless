@@ -1,6 +1,12 @@
+> **Superseded in part (hygiene Task 4):** `transform_buffer.advance_ticks` takes no `live_poses` argument any more (slice 4.1), and `host_loop._interp_live_poses` was deleted earlier.
+
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass; hygiene slice 2.8):** `engine/appc/ship_motion.py` is deleted: the law is C (`native/src/combat/src/motion_step.cc`, where `kFallbackMaxAccel` and the branches cited below now live), held to its recorded steps in `tests/fixtures/motion_kernel_vectors.json.gz`. Those steps were recorded from the frozen oracle `tests/helpers/ship_motion_oracle.py`, which hygiene slice 2.8 then deleted along with the golden harness's `python_motion` arm; that arm's `motion_branches` rows are `tests/fixtures/golden_motion_branches_vectors.json.gz`. Where this page says `FALLBACK_MAX_ACCEL` or names a branch in Python, read the C.
+
 # Golden fights for the motion and whole-tick phases
 
 > **2026-11-10:** the committed golden-fight recordings are retired (`tests/fixtures/golden_fights/`, `golden_fight.record/check` and the `UPDATE_COMBAT_GOLDEN` re-record switch are gone). The scenes remain as invariant tests plus a live Python-vs-native motion check, and are compared across commits by `tools/golden_ab.py` (spec `docs/superpowers/specs/2026-11-10-golden-ab-and-github-ci-design.md`, Part B). References below to recordings and `UPDATE_COMBAT_GOLDEN` are historical.
+
+> **Since native App layer Stage 4d (2026-11-16):** `_angular_velocity` / `_angular_space` are C++-owned (no longer pushed inputs) and `tick_warp_states` is a native step (`warp_in_step.cc`, not a Python walk over ships). What the recorder reads (below) is unchanged.
 
 **Status:** reading notes, 2026-11-03, for phases 2 and 4 of `docs/superpowers/specs/2026-11-03-native-motion-and-proximity-design.md` (NMP). Nothing was built, run or measured. Facts carry file:line; anything else is marked **inferred**.
 
@@ -293,7 +299,7 @@ Order inside `run()` (`:10734`), from `frame_profiler.mark("sim")` (`:12373`) to
    - `_frame_clock()` (`:238`, patchable);
    - `step_accumulator(_accumulator, _frame_dt, TICK_DT, MAX_FRAME_DT)` (`:12397`; `timestep.py:11-34`; `TICK_DT = 1/60`, `MAX_FRAME_DT = 0.25` at `:11778-11779`);
    - `_player_dt`, `_frame_game_dt`, `_interp_alpha`;
-   - `advance_ticks(_xform_buf, n, _tick_gameloop, _interp_live_poses)` (`:12425`; `transform_buffer.py:65-87`: `roll()` once, `n` GameLoop ticks, re-seat prev before the last).
+   - `advance_ticks(_xform_buf, n, _tick_gameloop, _interp_live_poses)` (`:12425`; `transform_buffer.py`: `roll()` once, `n` GameLoop ticks, re-seat prev before the last).
 2. **Between the ticks and combat**
    - `warp.preload` (`:12429`);
    - on a frame with ticks, the mission-swap drain and its resets (`:12434-12464`);

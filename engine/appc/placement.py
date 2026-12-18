@@ -34,8 +34,10 @@ class PlacementObject(ObjectClass):
         # GetTargetableObjects because the flag itself was wrong; nothing else
         # reads IsTargetable on a placement (perception buckets ShipClass only,
         # via contact_index; the target-menu/SPV readers are subsystem-level).
-        # Still a flag, so SetTargetable can turn one back on.
-        self._targetable: bool = False
+        # Still a flag, so SetTargetable can turn one back on: the native
+        # record's (objects_native.h), set with no event.
+        import _dauntless_host
+        _dauntless_host.object_init(self, "placement")
 
     def SetStatic(self, static) -> None:
         self._is_static = bool(static)
@@ -81,7 +83,7 @@ class PlacementObject(ObjectClass):
         return self._is_nav_point
 
     def FindContainingSet(self):
-        return self._containing_set
+        return self.GetContainingSet()
 
     def SetModel(self, *args) -> None:
         pass

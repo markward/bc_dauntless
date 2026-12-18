@@ -72,7 +72,7 @@ def test_the_scene_reconcile_precedes_every_other_visibility_writer():
     src = _run_source()
     reconcile = _at(src, "_reconcile_scene(")
     for writer in ("_sync_instance_transforms(",
-                   "r.set_visible(_player_iid_spv, False)",
+                   'hull_visibility.hide(_player_iid_spv, "spv")',
                    "_apply_bridge_player_visibility(",
                    "_push_cloak_refraction("):
         assert reconcile < _at(src, writer), writer

@@ -125,10 +125,23 @@ def test_exterior_render_and_unproject_paths_use_the_effective_fov():
     """Source guard (the frame body is not unit-testable): the exterior
     r.set_camera, the manual-aim camera note and the reticle projection
     must all read director.effective_fov_y_rad, or the drawn frame and the
-    cursor/reticle math disagree by up to 4 deg at speed."""
+    cursor/reticle math disagree by up to 4 deg at speed.
+
+    The three read ONE local, `_scene_fov`: the cinematic director's lens
+    while it draws (its pose's fov_y), else director.effective_fov_y_rad.
+    Pinning the single assignment and its fallback is what keeps the
+    original bug caught: a stale director.fov_y_rad there, or any one of
+    the three reading something other than `_scene_fov`, fails."""
     src = re.sub(r"\s+", " ", host_frame_source.run_source())
+    fov_def = ("_scene_fov = (_cine_pose[3] if _cine_pose is not None "
+               "else director.effective_fov_y_rad)")
+    assert fov_def in src
+    assert src.count("_scene_fov =") == 1, "_scene_fov must be assigned once"
     # The exterior camera reaches the renderer through _push_space_camera
     # (render space, system-frames Plan 3 Task 6); same fov argument.
-    assert "_push_space_camera(r, eye, target, up_vec, director.effective_fov_y_rad" in src
-    assert "manual_aim.note_camera(eye, target, up_vec, director.effective_fov_y_rad" in src
-    assert "_ReticleCam(eye=eye, target=target, up=up_vec, fov_y_rad=director.effective_fov_y_rad" in src
+    i_def = src.index(fov_def)
+    for use in ("_push_space_camera(r, eye, target, up_vec, _scene_fov,",
+                "manual_aim.note_camera(eye, target, up_vec, _scene_fov,",
+                "_ReticleCam(eye=eye, target=target, up=up_vec, fov_y_rad=_scene_fov,"):
+        assert use in src, use
+        assert src.index(use) > i_def, "read before the frame's lens is set: " + use

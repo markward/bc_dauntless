@@ -101,7 +101,7 @@ bool ViewscreenBarsPass::load_font(const std::string& json_path) {
         if (static_cast<float>(img.width) != atlas_w_ ||
             static_cast<float>(img.height) != atlas_h_)
             return fail("atlas size does not match atlas_w/atlas_h");
-        atlas_ = assets::upload_image(img, /*generate_mipmaps=*/true);
+        atlas_ = assets::upload_image_now(img, /*generate_mipmaps=*/true);
     } catch (const std::exception& e) {
         return fail(std::string("atlas: ") + e.what());
     }

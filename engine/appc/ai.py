@@ -3,18 +3,19 @@
 Mirrors sdk/Build/scripts/App.py:4922-5240 — the AI primitives that mission
 scripts wire together to create per-ship behaviour graphs.
 
-Phase 1 model: AI primitives are *data containers* with the right method
-surface and observable state.  They don't actually drive ship motion or
-decision-making — that lives in Phase 2's AI executor.  But:
-
-* SDK call sites round-trip values through the setters (mission scripts
-  often read back AI state to gate other branches).
-* Conditions notify their handlers when status changes — this powers
-  ConditionalAI gating + ConditionEventCreator's event firing, which IS
-  exercised during mission init.
-* PlainAI's GetScriptInstance() must accept arbitrary Set*/Get* calls
-  because each PlainAI script (CircleObject, Flee, FollowObject, ...)
-  defines its own setter surface.
+THE NODES AND CONDITIONS ARE NATIVE OBJECTS (C runtime phase 2 Task 17;
+spec docs/superpowers/specs/2026-11-21-c-runtime-phase2-native-objects-
+design.md §5.1, §10; native/src/host/ai_native_objects.h). Each class below
+is a shadow: its native record (made by its C `__init__`) owns every field
+the walk or a method reads, and every App method is a C method descriptor
+from the generated method table (native/src/host/methods/ai.def,
+`_c_getters.install`). What stays here is the classes' constants, the
+engine's script data bag (`_AIScriptInstance`), the OptimizedFireScript
+type identity, the casts and the module tail's installs. The SDK's AI
+scripts, conditions, preprocessors and EvalFuncs stay Python and are called
+out to. There is no Python attribute for a member (`node._status`): read a
+node through its App methods; the dev AI inspector and the tests read a
+member through `_dauntless_host.ai_node_field` (TEST AND DEV ONLY).
 
 Class hierarchy (mirrors SDK):
 
@@ -22,6 +23,8 @@ Class hierarchy (mirrors SDK):
     ├── PlainAI                         (script-driven leaf AI)
     ├── PriorityListAI                  (multiple AIs ordered by priority)
     ├── SequenceAI                      (ordered sequence of AIs)
+    ├── RandomAI                        (draws a child without replacement)
+    ├── ConditionalAI                   (gated by conditions)
     └── PreprocessingAI                 (wraps a contained AI with preprocessing)
         └── BuilderAI                   (constructs other AI graphs lazily)
 
@@ -34,248 +37,63 @@ Class hierarchy (mirrors SDK):
     CharacterAction                     (TGAction subclass for crew animations)
 """
 
-import weakref
-
+from engine.appc import c_getters as _c_getters
 from engine.appc.objects import ObjectClass
 from engine.appc import proximity_table
 from engine.appc.actions import TGAction
 from engine.appc.events import TGEvent
 from engine.core.ids import unregister as _release_id
 import engine.dev_mode as dev_mode
+import functools as _functools
+
+# A plain import: c_getters (imported above) already requires the host
+# extension. The tick queues (Stage 8d) hold the queued condition events.
+import _dauntless_host as _h
 
 
 # ── Condition system ──────────────────────────────────────────────────────────
 
-def _deref(entry):
-    return entry() if type(entry) is weakref.ref else entry
-
-
-def _handler_freed(cond_ref) -> None:
-    """A weakly held condition handler was freed: drop the dead entries.
-    Nothing else happens here: this runs whenever the GC collects, so any
-    behaviour hung on it would vary with allocation noise. A destroyed
-    ship's conditions are released deterministically at its deletion
-    (engine/appc/ai_teardown.py)."""
-    cond = cond_ref()
-    if cond is None:
-        return
-    cond._handlers = [e for e in cond._handlers if _deref(e) is not None]
-
-
-class TGCondition:
+class TGCondition(_h.NativeBase):
     """Status-bearing object that fires handlers when status changes.
 
-    SDK callers (ConditionalAI, ConditionEventCreator, DynamicMusic) wire
-    a TGCondition to one or more handlers via AddHandler; when SetStatus
-    flips the value, every handler's ConditionChanged is invoked.  The
-    SDK uses int status (typically 0/1) but the comparison is value-based.
-    """
-    def __init__(self):
-        from engine.core import ids
-        self._obj_id: int = ids.allocate_id()
-        # Weak, not strong: E2M0.py:156 needs conditions findable by id, but
-        # SDK condition scripts rely on __del__ for teardown (ConditionInRange
-        # removes its ProximityCheck there; ConditionSingleShieldBelow calls
-        # RemoveShieldWatcher; ConditionPulseReady drops its range checks). A
-        # strong registry entry would keep every condition alive for the rest
-        # of the process and that teardown would never run.
-        ids.register_weak(self)
-        self._status: int = 0
-        # Weak references to the handlers (ConditionalAI, TGConditionAction,
-        # ConditionEventCreator), as BC's non-owning C++ pointers: a
-        # condition never keeps the AI that watches it alive. Held strongly,
-        # SDK Conditions/ConditionIncomingTorps' module-level
-        # g_dInternalInstances (condition -> code condition -> its AIs ->
-        # their ship) kept every Quick Battle ship alive for good.
-        self._handlers: list = []
-        self._active: bool = False
+    A native object (its record: the status and the active flag; its
+    handler list a slot of weak references, as BC's non-owning C++
+    pointers: a condition never keeps the AI that watches it alive). SDK
+    callers (ConditionalAI, ConditionEventCreator, DynamicMusic) wire a
+    TGCondition to handlers via AddHandler; when SetStatus flips the value
+    every live handler's ConditionChanged is invoked (while active), then
+    ET_AI_CONDITION_CHANGED is posted. Every method is C
+    (methods/ai.def)."""
 
-    def GetObjID(self) -> int:
-        return self._obj_id
 
-    def GetStatus(self) -> int:
-        return self._status
-
-    def SetStatus(self, status) -> None:
-        new_status = int(status)
-        changed = (new_status != self._status)
-        self._status = new_status
-        if not changed:
-            return
-        if self._active:
-            for h in self._live_handlers():
-                h.ConditionChanged(self)
-        # Real Appc posts ET_AI_CONDITION_CHANGED from ConditionScript::SetStatus
-        # so composite conditions can watch their children
-        # (Conditions/ConditionCriticalSystemBelow.py). Fired unconditionally on
-        # a real change — NOT gated on _active, which only governs the direct
-        # handler list.
-        #
-        # NOT wrapped in try/except. Removing the swallow allows event construction
-        # and dispatch infrastructure errors to surface. Handler body exceptions are
-        # caught and logged by design (see events.py:501-506, the broadcast path guard),
-        # matching original BC's behavior of printing tracebacks while the loop continues.
-        # The benefit: event setup errors in never-before-run code now propagate instead of
-        # vanishing. Matches ShipClass.SetTarget's AddEvent, which deliberately refuses
-        # the same swallow.
-        import App
-        evt = App.TGIntEvent_Create()
-        evt.SetEventType(App.ET_AI_CONDITION_CHANGED)
-        evt.SetInt(new_status)
-        evt.SetSource(self)
-        evt.SetDestination(self)
-        App.g_kEventManager.AddEvent(evt)
-
-    def AddHandler(self, handler) -> None:
-        if any(h is handler for h in self._live_handlers()):
-            return
-        try:
-            me = weakref.ref(self)
-            entry = weakref.ref(handler, lambda _r, me=me: _handler_freed(me))
-        except TypeError:
-            entry = handler              # not weakly referenceable: strong
-        self._handlers.append(entry)
-
-    def RemoveHandler(self, handler) -> None:
-        for i, entry in enumerate(self._handlers):
-            if _deref(entry) is handler:
-                del self._handlers[i]
-                return
-
-    def _live_handlers(self) -> list:
-        """The handlers still alive, in registration order."""
-        out = []
-        for entry in self._handlers:
-            h = _deref(entry)
-            if h is not None:
-                out.append(h)
-        return out
-
-    def SetActive(self, *args) -> None:
-        # SDK signature: SetActive() with no args toggles to active.
-        self._active = True
-
-    def SetInactive(self, *args) -> None:
-        self._active = False
-
-    def IsActive(self) -> int:
-        return 1 if self._active else 0
+_c_getters.install(TGCondition)
 
 
 class TGConditionHandler:
     """Mixin for objects that subscribe to TGCondition status changes."""
-    def ConditionChanged(self, cond: TGCondition) -> None:
-        pass
 
 
-def _import_dotted(qualified: str):
-    """`__import__('Conditions.ConditionInRange')` returns the top-level
-    `Conditions` package. Walk the dotted path to get the leaf module."""
-    mod = __import__(qualified)
-    for part in qualified.split(".")[1:]:
-        mod = getattr(mod, part)
-    return mod
+_c_getters.install(TGConditionHandler)
 
 
 class ConditionScript(TGCondition):
     """Python-script-backed condition (sdk/.../Conditions/*).
 
-    Eager-instantiation pattern: on construction, try to __import__ the
-    named module, walk dotted parts, getattr the class, and instantiate
-    it with (self, *args). Fall back to a data-bag if anything fails;
-    SDK call sites guard with `if pCondition.IsActive():` so a quiet
-    fallback is safe.
-
-    Carries an object id. In BC that is inherited surface, not a bolt-on:
-    `TGCondition` derives from `TGObject` (sdk/.../App.py:2529) and
-    `TGObject.GetObjID` is bound at App.py:371. Ten shipped Condition scripts
-    call `self.pCodeCondition.GetObjID()` on the first line of their
-    `RegisterExternalFunctions`, and the resulting id is what
-    `CallExternalFunction` resolves back to this object to find the script
-    instance to call. Weakref registry, mirroring ArtificialIntelligence's --
-    a strong one would keep every condition alive past its AI tree and
-    ConditionInRange.__del__ (which deletes its proximity sphere) would never
-    run.
-    """
-    _registry: dict = {}
-
-    def __init__(self, module_name: str = "", class_name: str = "", *args):
-        super().__init__()
-        ConditionScript._registry[self._obj_id] = weakref.ref(self)
-        self._module_name = module_name
-        self._class_name = class_name
-        self._args = args
-        self._instance = None
-        self._init_error: tuple[str, str] | None = None
-        if module_name and class_name:
-            try:
-                mod = _import_dotted(module_name)
-                cls = getattr(mod, class_name)
-                self._instance = cls(self, *args)
-            except Exception as e:
-                self._instance = None
-                self._init_error = (type(e).__name__, str(e))
-
-    def RegisterExternalFunctions(self, pAI) -> None:
-        """Forward to the wrapped script's own RegisterExternalFunctions.
-
-        Nothing in the SDK calls this -- grep the 1228 files and the only hit
-        outside the nine `def`s is a commented-out debug line -- so the engine
-        is what calls it, at the moment a condition is bound to an AI (see
-        ConditionalAI.AddCondition). Nine `def`s but TEN registrants:
-        ConditionWarpingToMission defines none and inherits
-        ConditionWarpingToSet's, so grepping for the definition undercounts.
-
-        Conditions that define no hook are the common case and must be left
-        alone; a hook that raises must not take
-        the AI tree down with it, the same way a condition whose __init__
-        raises is already tolerated above.
-        """
-        register = getattr(self._instance, "RegisterExternalFunctions", None) \
-            if self._instance is not None else None
-        if not callable(register):
-            return
-        try:
-            register(pAI)
-        except Exception as _e:
-            dev_mode.log_swallowed("condition RegisterExternalFunctions", _e)
-
-    def GetModuleName(self) -> str:
-        return self._module_name
-
-    def GetClassName(self) -> str:
-        return self._class_name
-
-    def GetArguments(self) -> tuple:
-        return self._args
-
-    # Real Appc's ConditionScript::SetActive / ::SetInactive forward to the
-    # wrapped Python instance's optional Activate() / Deactivate(). Five shipped
-    # conditions define Activate(); the load-bearing one is ConditionTimer
-    # (65 SDK uses), whose Activate() re-arms the timer when bResetOnActivate is
-    # set (Conditions/ConditionTimer.py:66-81). Without the forward it fires once
-    # and latches true forever.
-    def SetActive(self, *args) -> None:
-        super().SetActive(*args)
-        activate = getattr(self._instance, "Activate", None) if self._instance else None
-        if callable(activate):
-            try:
-                activate()
-            except Exception as _e:
-                dev_mode.log_swallowed("condition Activate", _e)
-
-    def SetInactive(self, *args) -> None:
-        super().SetInactive(*args)
-        deactivate = getattr(self._instance, "Deactivate", None) if self._instance else None
-        if callable(deactivate):
-            try:
-                deactivate()
-            except Exception as _e:
-                dev_mode.log_swallowed("condition Deactivate", _e)
+    ConditionScript(module_name, class_name, *args) imports the dotted
+    module, takes the class and makes `cls(self, *args)` its script
+    instance (GetConditionScript; None, the error kept, when that raises).
+    Carries an object id (TGCondition derives TGObject in BC:
+    sdk/.../App.py:2529): ten shipped Condition scripts register external
+    functions under it, which CallExternalFunction resolves back through
+    the native id map (condition_script_by_id) to this object's instance.
+    SetActive / SetInactive forward to the instance's Activate() / Deactivate()
+    (ConditionTimer re-arms there). Every method is C (methods/ai.def)."""
 
 
-def ConditionScript_Create(module_name: str, class_name: str, *args) -> ConditionScript:
-    return ConditionScript(module_name, class_name, *args)
+_c_getters.install(ConditionScript)
+
+#: The factory is the class itself (a C __init__; no Python frame).
+ConditionScript_Create = ConditionScript
 
 
 def ConditionScript_Cast(obj):
@@ -288,22 +106,10 @@ def TGCondition_Cast(obj):
     return obj if isinstance(obj, TGCondition) else None
 
 
-def ConditionScript_GetByID(obj_id) -> "ConditionScript | None":
-    """Resolve the `CodeID` half of a condition's external-function mapping.
-
-    Conditions register `{"CodeID": <objid>, "FunctionName": <name>}` rather
-    than the `{"Name": <method>}` an AI script sends, because the method lives
-    on the *condition's* script instance, not the AI's. Dispatch therefore has
-    to come back through this lookup. Mirrors
-    ArtificialIntelligence_GetAIByID.
-    """
-    ref = ConditionScript._registry.get(obj_id)
-    if ref is None:
-        return None
-    cond = ref()
-    if cond is None:
-        ConditionScript._registry.pop(obj_id, None)
-    return cond
+# The `CodeID` half of a condition's external-function mapping (the
+# deleted ConditionScript_GetByID) resolves through the native id map:
+# _dauntless_host.condition_script_by_id, None once the condition is dead
+# (Stage 9+10 Task B6, ai_ids.h).
 
 
 # ── AI script-instance data bag ───────────────────────────────────────────────
@@ -321,9 +127,8 @@ class _AIScriptInstance:
         pScript = pAI.GetScriptInstance()
         pScript.SetFollowObjectName("Enterprise")
 
-    Headless Phase 1 doesn't load the scripts (each wraps Appc-only state),
-    so GetScriptInstance returns this data-bag.  Set*/Get* round-trip through
-    a dict; everything else absorbs as a no-op.
+    A script module that cannot be imported falls back to this data bag.
+    Set*/Get* round-trip through a dict; everything else absorbs as a no-op.
     """
     def __init__(self, ai):
         self._ai = ai
@@ -366,11 +171,8 @@ class OptimizedFireScript:
     *instance*), aborting StartAI before SetPlayerAI for every order whose AI
     tree contains a PreprocessingAI — i.e. everything except Stop.
 
-    Headless Phase 1 returns the generic _AIScriptInstance data-bag from
-    GetPreprocessingInstance, so no node backed by that data-bag is an
-    instance of this class: the isinstance check is False for it, the fire
-    branch is skipped, and the AI still installs (the ship maneuvers per the
-    order) without engaging weapons.
+    The generic _AIScriptInstance data bag is no instance of this class, so
+    the isinstance check is False for it and the fire branch is skipped.
 
     The SDK-backed path is different: engine/appc/ai_optimized.py's
     `_non_lethal_class` mixes this class into the bases of the dynamic
@@ -383,7 +185,12 @@ class OptimizedFireScript:
 
 # ── ArtificialIntelligence ────────────────────────────────────────────────────
 
-class ArtificialIntelligence:
+class ArtificialIntelligence(_h.NativeBase):
+    """An AI tree node: a native object (ai_native_objects.h). Its record
+    owns the status, the focus latch, the due stamp, the tree-activation
+    flag, the ship, the name and the pause flag; its slots the
+    external-function registry (the SDK's mapping dicts) and the script
+    error record. Every method is C (methods/ai.def)."""
     # Values read from the binary's swig_const_info table (0x0090d9ac+), 2026-07-14.
     # ai-architecture.md sec.2 lists DORMANT/DONE swapped — the DOC is wrong, and
     # that error is what made its PreprocessingAI::Update switch look inverted.
@@ -394,18 +201,20 @@ class ArtificialIntelligence:
     US_INVALID = 3
     US_NUM_STATUSES = 4
 
+    # The id counter (stays Python: spec 2026-11-19 §5 B-registries; the
+    # vector harness restarts it). The id -> AI lookup for
+    # ArtificialIntelligence_GetAIByID is native (Stage 9+10 Task B6,
+    # ai_ids.h): it names the node's record, so a node that goes out of
+    # scope is not pinned; a stale ID returns None, matching Appc's "AI was
+    # destroyed" semantics.
     _next_id = 1
-    # id -> AI registry for ArtificialIntelligence_GetAIByID. Weak refs so
-    # AIs that go out of scope don't pin the registry; SDK look-ups against
-    # a stale ID return None, matching Appc's "AI was destroyed" semantics.
-    _registry: "dict[int, weakref.ref[ArtificialIntelligence]]" = {}
 
     # ── Conformance to BC's AI base, checked 2026-08-10 ──────────────────────
     # spec/ArtificialIntelligence.md §2 (reviewed-not-tested) gives the real
     # header: owner-ship handle +0x04, parent-node ID +0x08, name +0x0c,
     # blackboard hash map +0x10..+0x1f, active +0x20, hasFocus +0x21,
     # paused +0x22, interruptable +0x23 (default 1), unique ID +0x24.
-    # Our _interruptable/_paused/_has_focus and the id registry match.
+    # Our interruptable/paused/focus members and the id registry match.
     #
     # DELIBERATELY ABSENT — the embedded BLACKBOARD (+0x10..+0x1f): a 37-bucket
     # hash map of {key, value, next} entries holding per-node scratch state.
@@ -419,489 +228,63 @@ class ArtificialIntelligence:
     # ALSO ABSENT, both harmless: the parent-node ID at +0x08 (set by the
     # parent's AddAI, 0 for a root — we hold parent links directly), and
     # LogAITree, a debug dump with zero SDK call sites.
-    def __init__(self, pShip=None, name: str = ""):
-        self._ship = pShip
-        self._name = name
-        self._interruptable = True
-        self._paused = False
-        self._has_focus = False
-        self._status = self.US_ACTIVE
-        # External-function registry (SDK RegisterExternalFunction): every
-        # Appc AI exposes this surface so preprocessors like FireScript can
-        # do ``self.pCodeAI.RegisterExternalFunction("SetTarget", ...)``
-        # against the PreprocessingAI wrapping them. PlainAI overrides
-        # CallExternalFunction to actually dispatch; interior nodes inherit
-        # the base no-op (see below) — registration storage lives here so
-        # the call site doesn't care about node type.
-        self._external_functions: dict = {}
-        # Per-node update cadence (game seconds). The driver consults this to
-        # decide whether a node's own Update runs this tick (see
-        # ai_driver._tick_plain / _tick_preprocessing). Starts at 0.0 so the
-        # very first driver tick (game_time >= 0) always runs. Lives on the
-        # base so every node type — not just PlainAI — can be rescheduled by
-        # ForceUpdate. Interior nodes that don't self-gate simply ignore it.
-        self._next_update_time: float = 0.0
-        # Node-in-tree activation state (BaseAI vtable +0x20/+0x24 in
-        # ai-architecture.md Sec.6) -- distinct from IsActive()/_status
-        # (US_ACTIVE vs US_DORMANT/US_DONE, "is this node's own work
-        # currently eligible"). This is "has the AI driver's dispatch
-        # reached this node on the active path this tick", set/cleared by
-        # SetActive()/SetInactive() below.
-        self._is_active_in_tree: bool = False
-        # Per-node script-exception record, set by ai_driver._run_script_step
-        # when this node's SDK script call (leaf Update, preprocessor method,
-        # GotFocus/LostFocus) raises. (type_name, message), or None when no
-        # error has occurred. Recorded for inspection (the AI inspector may
-        # surface it later); always eagerly initialised so a reader never
-        # sees a TGObject.__getattr__ stub in its place.
-        self._last_script_error: "tuple | None" = None
-        type(self)._allocate_id(self)
-
-    @classmethod
-    def _allocate_id(cls, ai) -> None:
-        ai._id = ArtificialIntelligence._next_id
-        ArtificialIntelligence._next_id += 1
-        ArtificialIntelligence._registry[ai._id] = weakref.ref(ai)
-
-    # ── Identity ─────────────────────────────────────────────────────────────
-    def GetID(self) -> int:               return self._id
-    def GetName(self) -> str:             return self._name
-    def GetShip(self):                    return self._ship
-    def GetObject(self):                  return self._ship   # SDK alias
-
-    # ── Tree walking ─────────────────────────────────────────────────────────
-    def GetAllAIsInTree(self) -> list:
-        """Return self followed by every AI reachable beneath this node.
-
-        SDK pattern (AI/Preprocessors.py:1384 — SelectTarget.CallSetTargetFunctions):
-        ``lAIs = self.pCodeAI.GetAllAIsInTree()[1:]`` then iterates calling
-        ``CallExternalFunction`` on each leaf. The list-with-self ordering
-        matches the C++ Appc semantics so that `[1:]` skips the caller.
-
-        Subclasses with child AIs are handled here via duck-typed attribute
-        probes — keeps the tree-walking logic in one place instead of an
-        override per AI type. Order: PriorityListAI / SequenceAI children
-        in insertion order, then ConditionalAI / PreprocessingAI contained
-        AI.
-        """
-        out: list = [self]
-        # PriorityListAI / SequenceAI / PlainAI: ._ais is a list of either
-        # plain AIs (Sequence) or (priority, ai) tuples (PriorityList).
-        children = getattr(self, "_ais", None)
-        if isinstance(children, list):
-            for child in children:
-                ai = child[1] if isinstance(child, tuple) else child
-                if ai is not None:
-                    out.extend(ai.GetAllAIsInTree())
-        # ConditionalAI / PreprocessingAI: ._contained_ai is a single AI.
-        contained = getattr(self, "_contained_ai", None)
-        if contained is not None:
-            out.extend(contained.GetAllAIsInTree())
-        return out
-
-    def GetFocusAIs(self) -> list:
-        """The AIs on the current focus path, self first if self has focus.
-
-        Appc hand-registers this on ArtificialIntelligence (0x00470f70;
-        ai-architecture.md sec.4). AI/Preprocessors.py:2230
-        (FelixReportStatus.Update) walks it and calls CallExternalFunction(
-        "QueryAIStatus", lStatus) on each node, which is how the crew report
-        what the AI is currently doing. Every AI/Player tree roots one of these.
-
-        The focus latch is written by ai_driver for every node it reaches on the
-        active dispatch path, so "reached this tick" == "has focus".
-        """
-        return [ai for ai in self.GetAllAIsInTree() if ai.HasFocus()]
-
-    # ── Status ───────────────────────────────────────────────────────────────
-    def IsActive(self) -> int:            return 1 if self._status == self.US_ACTIVE else 0
-    def HasFocus(self) -> int:            return 1 if self._has_focus else 0
-    def Pause(self) -> None:              self._paused = True
-    def Unpause(self) -> None:            self._paused = False
-    def IsPaused(self) -> int:            return 1 if self._paused else 0
-    def Reset(self) -> None:
-        """Re-arm this node: ACTIVE, due immediately, and tell the script.
-
-        Appc's Reset zeroes nextUpdateTime so the node updates on the very next
-        tick (ai-architecture.md sec.3). Four PlainAI scripts define a script-side
-        Reset() — FollowWaypoints (rewinds the waypoint cursor), Warp,
-        ManeuverLoop, IntelligentCircleObject — and
-        AI/Compound/TractorDockTargets.py:20 calls it on its contained AI.
-        """
-        self._status = self.US_ACTIVE
-        self._next_update_time = 0.0
-        d = getattr(self, "__dict__", {})
-        inst = d.get("_script_instance") or d.get("_preprocessing_instance")
-        reset = getattr(inst, "Reset", None) if inst is not None else None
-        if callable(reset):
-            try:
-                reset()
-            except Exception as _e:
-                dev_mode.log_swallowed("AI script Reset", _e)
-
-    def SetInterruptable(self, v) -> None: self._interruptable = bool(v)
-    def IsInterruptable(self) -> int:     return 1 if self._interruptable else 0
-
-    # ── External-function dispatch ──────────────────────────────────────────
-    # SDK SelectTarget.CallSetTargetFunctions iterates every AI in the tree
-    # via GetAllAIsInTree() and unconditionally calls CallExternalFunction
-    # (sdk/.../AI/Preprocessors.py:1407); FireScript.Update does the same with
-    # "UsingWeaponType" (:290) and FelixReportStatus with "QueryAIStatus"
-    # (:2231). A node with nothing registered under that name is the common
-    # case and must be a tolerant no-op, not an AttributeError.
-    #
-    # THREE registration shapes reach this registry, and they differ in WHERE
-    # the method lives:
-    #
-    #   {"Name": <method>}           BaseAI.SetExternalFunctions  -> this node's
-    #   {"FunctionName": <method>}   FireScript.CodeAISet            own script
-    #                                                                instance
-    #   {"CodeID": <condition objid>, "FunctionName": <method>}
-    #                                the ten Conditions/*.py        -> the
-    #                                RegisterExternalFunctions          CONDITION's
-    #                                                                   instance
-    #
-    # Stored name -> LIST, not name -> mapping. Eleven ConditionalAIs in the
-    # shipped SDK attach two or more conditions that all register "SetTarget"
-    # (AI/Compound/FollowThroughWarp.py's pTargetExistsInWrongSet pairs a
-    # ConditionAnyInSameSet with a ConditionExists; E6M4_AI_Galor2.py's
-    # pPlayerNotInRange pairs one with a ConditionInRange), and a
-    # single-mapping registry silently drops all but the last -- leaving half
-    # the gate evaluating against a stale target.
-    def CallExternalFunction(self, name: str, *args) -> None:
-        for mapping in self._external_functions.get(name, ()):
-            fn_name = mapping.get("FunctionName") or mapping.get("Name")
-            if not fn_name:
-                continue
-            code_id = mapping.get("CodeID")
-            if code_id is not None:
-                cond = ConditionScript_GetByID(code_id)
-                inst = getattr(cond, "_instance", None) if cond is not None else None
-            else:
-                inst = self._external_function_instance()
-            if inst is None:
-                continue
-            method = getattr(inst, fn_name, None)
-            if method is None:
-                continue
-            method(*args)
-
-    def _external_function_instance(self):
-        """The script instance a non-CodeID mapping dispatches to.
-
-        None on the base: PriorityListAI, SequenceAI and ConditionalAI have no
-        script of their own, so only CodeID mappings (i.e. conditions) can
-        resolve on them. PlainAI and PreprocessingAI override.
-        """
-        return None
-
-    def RegisterExternalFunction(self, name: str, mapping) -> None:
-        """Record a mapping under `name` in the AI's external-function registry.
-
-        SDK FireScript.CodeAISet (AI/Preprocessors.py:137-145) calls this on
-        its wrapping ``pCodeAI`` (a PreprocessingAI); ConditionalAI.AddCondition
-        calls it (via the condition's own RegisterExternalFunctions) for every
-        condition that wants a callback.
-
-        Identical mappings are recorded once. ``CodeAISet`` runs again whenever
-        a script module is re-set, and a duplicate entry would fire the
-        callback twice per broadcast.
-        """
-        entries = self._external_functions.setdefault(name, [])
-        key = (mapping.get("CodeID"),
-               mapping.get("FunctionName") or mapping.get("Name"))
-        for existing in entries:
-            if (existing.get("CodeID"),
-                    existing.get("FunctionName") or existing.get("Name")) == key:
-                return
-        entries.append(mapping)
-
-    def UnregisterExternalFunction(self, name: str, mapping=None) -> None:
-        """Drop `name` from the registry: every mapping when *mapping* is
-        None, else only the one with the same (CodeID, function name) key.
-
-        Hand-registered Appc surface (not in App.py, like
-        RegisterExternalFunction). Its only SDK callers --
-        E6M3_AI_Transport.py:46, E6M3_AI_Khit_Launch.py:78,
-        E6M5_AI_Khit.py:289 -- pass ``("SetTarget", None)`` so a wrapping
-        SelectTarget cannot retarget an orbit leaf. The None-means-all reading
-        is inferred from those call sites, not RE'd."""
-        if mapping is None:
-            self._external_functions.pop(name, None)
-            return
-        key = (mapping.get("CodeID"),
-               mapping.get("FunctionName") or mapping.get("Name"))
-        entries = [e for e in self._external_functions.get(name, ())
-                   if (e.get("CodeID"),
-                       e.get("FunctionName") or e.get("Name")) != key]
-        if entries:
-            self._external_functions[name] = entries
-        else:
-            self._external_functions.pop(name, None)
-
-    def GetExternalFunctions(self) -> dict:
-        """name -> list of registered mappings. Introspection only (this is
-        not published Appc surface; App.py binds no GetExternalFunctions)."""
-        return {k: list(v) for k, v in self._external_functions.items()}
-
-    # ── Tree activation lifecycle ────────────────────────────────────────────
-    # Mirrors BaseAI's SetActive/SetInactive (vtable +0x20/+0x24,
-    # ai-architecture.md Sec.6): fired when a node becomes active/inactive IN
-    # THE TREE (i.e. reached / not reached on the AI driver's active dispatch
-    # path this tick), guarded so each fires exactly once per transition --
-    # not every tick. This is a different question from IsActive()
-    # (US_ACTIVE vs DORMANT/DONE) above; do not conflate the two.
-    def SetActive(self) -> None:
-        """Node became active in the tree. Appc guards this with a byte flag
-        so it fires ONCE per activation, not every tick (BaseAI vtable
-        +0x20)."""
-        if self._is_active_in_tree:
-            return
-        self._is_active_in_tree = True
-        self._on_activated()
-
-    def SetInactive(self) -> None:
-        """Node was deactivated (BaseAI vtable +0x24). Matching edge."""
-        if not self._is_active_in_tree:
-            return
-        self._is_active_in_tree = False
-        self._on_deactivated()
-
-    def _on_activated(self) -> None:
-        """Subclass hook. Base does nothing."""
-
-    def _on_deactivated(self) -> None:
-        """Subclass hook. Base does nothing."""
-
-    # ── Forced reschedule ────────────────────────────────────────────────────
-    def ForceUpdate(self) -> None:
-        """Re-run this AI on the next driver tick that reaches it, instead of
-        waiting for its scheduled cadence.
-
-        BC semantics (Appc.PreprocessingAI_ForceUpdate): a *reschedule*, NOT a
-        synchronous re-tick. SelectTarget calls ``self.pCodeAI.ForceUpdate()``
-        from its event handlers (TargetGone / ObjectDecloaked / OurShipEnteredSet
-        / TargetEnteredSet / TargetListChanged, AI/Preprocessors.py:1277-1302) so
-        the ship re-picks a target the instant its current one cloaks / leaves the
-        set / dies, rather than after the 5s ``fNormalUpdateTime`` cadence.
-
-        Resetting ``_next_update_time`` to 0.0 (<= every real game_time) is
-        sufficient — no parent/root propagation is needed. A node on the active
-        path is *reached* on every tick the tree is walked; its own gate is all
-        that stands between it and re-running.
-
-        ⚠️ "The next driver tick that reaches it" is not "the next tick". The
-        driver sleeps a whole ship's tree while nothing in it is due
-        (``ai_driver.AI_MAX_SLEEP_TICKS``) and ForceUpdate sends no wake signal
-        — it opens this node's gate, but a sleeping tree is not walked, so
-        nothing consults the gate. The re-run therefore lands up to
-        AI_MAX_SLEEP_TICKS later, ~66 ms at the default cap. That is accepted:
-        it is an order of magnitude inside BC's own 200 ms FireScript cadence,
-        and it bounds every asynchronous reaction built on ForceUpdate — the
-        cloak/decloak re-target above included. Set ``DAUNTLESS_AI_MAX_SLEEP=0``
-        to get literal next-tick behaviour back.
-
-        A node that has gone US_DORMANT under a PriorityListAI is
-        also revived by this: ``_tick_priority_list`` re-probes a dormant
-        PreprocessingAI child once its cadence gate is due, and ForceUpdate opens
-        that gate (this is what lets a ship re-acquire a decloaking target, or
-        re-engage reinforcements after its target dies). NOTE the revival is
-        specific to PriorityListAI children — a SequenceAI still *holds* on a
-        dormant child by design, so ForceUpdate does not un-wedge a dormant
-        sequence step.
-        """
-        self._next_update_time = 0.0
 
 
-# ── PlainAI ──────────────────────────────────────────────────────────────────
+# The table's methods for ArtificialIntelligence, from the moment the class exists (Stage 4a).
+_c_getters.install(ArtificialIntelligence)
+
+
+# ── The stock node classes (every method C: methods/ai.def) ─────────────────
 
 class PlainAI(ArtificialIntelligence):
-    def __init__(self, pShip=None, name: str = ""):
-        super().__init__(pShip, name)
-        self._script_module: str = ""
-        self._script_instance = None
-        # _external_functions and _next_update_time inherited from the
-        # ArtificialIntelligence base. _tick_plain gates on _next_update_time
-        # (first Update fires at game_time >= 0.0) and reschedules it after each
-        # Update() using the script's GetNextUpdateTime().
-
-    def SetScriptModule(self, module_name: str) -> None:
-        """Import AI.PlainAI.<module_name> and instantiate <module_name>(pCodeAI=self).
-
-        SDK pattern (BaseAI.py:14): the loaded class's __init__ takes pCodeAI
-        as a positional arg and stores it on self. The script reaches back
-        through self.pCodeAI.GetShip() for all motion + weapon calls.
-
-        Falls back to the _AIScriptInstance data-bag if the module can't be
-        imported or doesn't define the expected class — keeps Phase-1 mission
-        init working for scripts we haven't validated yet.
-        """
-        self._script_module = module_name
-        try:
-            mod = __import__("AI.PlainAI." + module_name, None, None, [module_name])
-            cls = getattr(mod, module_name, None)
-            if cls is not None:
-                self._script_instance = cls(self)
-                return
-        except (ImportError, AttributeError):
-            pass
-        # Fallback: data-bag for unimplemented scripts.
-        self._script_instance = _AIScriptInstance(self)
-
-    def GetScriptModule(self) -> str:
-        return self._script_module
-
-    def GetScriptInstance(self):
-        if self._script_instance is None:
-            self._script_instance = _AIScriptInstance(self)
-        return self._script_instance
-
-    # RegisterExternalFunction / GetExternalFunctions / CallExternalFunction
-    # are inherited from the base; PlainAI only has to say WHICH instance a
-    # non-CodeID mapping ({"Name": ...} from BaseAI.SetExternalFunctions)
-    # dispatches to. Called by SelectTarget.CallSetTargetFunctions to push the
-    # chosen target onto every leaf AI that registered a "SetTarget" hook.
-    def _external_function_instance(self):
-        return self.GetScriptInstance()
-
-    def StopCallingActivate(self) -> None:
-        pass
+    """A script-driven leaf: SetScriptModule imports AI.PlainAI.<name> and
+    makes <name>(self) its script instance, whose Update() the walk calls at
+    its GetNextUpdateTime() cadence."""
 
 
-def PlainAI_Create(pShip=None, name: str = "") -> PlainAI:
-    return PlainAI(pShip, name)
+_c_getters.install(PlainAI)
+#: The factory is the class itself (a C __init__; no Python frame).
+PlainAI_Create = PlainAI
 
-
-# ── PriorityListAI ───────────────────────────────────────────────────────────
 
 class PriorityListAI(ArtificialIntelligence):
-    def __init__(self, pShip=None, name: str = ""):
-        super().__init__(pShip, name)
-        # Sorted list of (priority, ai) tuples — lowest priority first.
-        # Mission code adds AIs at differing priorities; SDK invokes them
-        # in priority order during the AI tick.
-        self._ais: list = []
-
-    def AddAI(self, ai, priority: int = 0) -> None:
-        self._ais.append((int(priority), ai))
-        self._ais.sort(key=lambda pair: pair[0])
-
-    def RemoveAI(self, ai) -> None:
-        self._ais = [(p, a) for p, a in self._ais if a is not ai]
-
-    def RemoveAIByPriority(self, priority) -> None:
-        self._ais = [(p, a) for p, a in self._ais if p != int(priority)]
-
-    def GetAIs(self) -> list:
-        return [a for _p, a in self._ais]
+    """Children ordered by priority (lowest first): the walk runs the first
+    one not DORMANT."""
 
 
-def PriorityListAI_Create(pShip=None, name: str = "") -> PriorityListAI:
-    return PriorityListAI(pShip, name)
+_c_getters.install(PriorityListAI)
+PriorityListAI_Create = PriorityListAI
 
-
-# ── SequenceAI ───────────────────────────────────────────────────────────────
 
 class SequenceAI(ArtificialIntelligence):
+    """Children run in order; on US_DONE the next, looping SetLoopCount
+    times (-1 forever)."""
     LOOP_INFINITE = -1
 
-    def __init__(self, pShip=None, name: str = ""):
-        super().__init__(pShip, name)
-        self._ais: list = []
-        self._loop_count: int = 1
-        # Passes remaining. -1 = forever (ai-architecture.md sec.2: the C++ node
-        # keeps the remaining-loop count at +0x34 and decrements it on wrap).
-        self._loops_remaining: int = 1
-        self._reset_if_interrupted: bool = False
-        self._double_check_all_done: bool = False
-        self._skip_dormant: bool = False
 
-    def AddAI(self, ai) -> None:
-        self._ais.append(ai)
+_c_getters.install(SequenceAI)
+SequenceAI_Create = SequenceAI
 
-    def RemoveAI(self, ai) -> None:
-        if ai in self._ais:
-            self._ais.remove(ai)
-
-    def RemoveAIByIndex(self, index: int) -> None:
-        if 0 <= int(index) < len(self._ais):
-            self._ais.pop(int(index))
-
-    def GetAI(self, index: int):
-        if 0 <= int(index) < len(self._ais):
-            return self._ais[int(index)]
-        return None
-
-    def SetLoopCount(self, n) -> None:
-        self._loop_count = int(n)
-        self._loops_remaining = int(n)
-
-    def GetLoopCount(self) -> int:            return self._loop_count
-
-    def SetResetIfInterrupted(self, v) -> None:
-        # Stored-but-unused: no tree we currently run depends on this flag,
-        # and its exact semantics are not established by the RE corpus
-        # (ai-architecture.md sec.2 names the field but not its precise
-        # effect). Do not invent behaviour for it.
-        self._reset_if_interrupted = bool(v)
-
-    def SetDoubleCheckAllDone(self, v) -> None:
-        # Stored-but-unused — see SetResetIfInterrupted above; same
-        # ai-architecture.md sec.2 caveat applies.
-        self._double_check_all_done = bool(v)
-
-    def SetSkipDormant(self, v) -> None:      self._skip_dormant = bool(v)
-
-
-def SequenceAI_Create(pShip=None, name: str = "") -> SequenceAI:
-    return SequenceAI(pShip, name)
-
-
-# ── RandomAI ─────────────────────────────────────────────────────────────────
 
 class RandomAI(ArtificialIntelligence):
     """SDK App.py:5019 — sibling of PriorityListAI/SequenceAI.
 
     Draws children WITHOUT replacement: the C++ node keeps a per-child
     "already tried" byte array (+0x2C) and draws a new child from the
-    un-tried entries, clearing the flag and re-drawing on DORMANT/DONE
-    (ai-architecture.md sec.1/sec.2). Once every child has been drawn, the
-    pool refills and a new cycle begins — this is what stops the same
-    evasive maneuver from repeating back-to-back.
-    Typically wraps several maneuver children inside a forever-looping
-    SequenceAI (sdk/.../AI/Compound/Parts/NoSensorsEvasive.py:47-52,
-    sdk/.../QuickBattle/QuickBattleAI.py:51-58). Dispatch lives in
-    ai_driver._tick_random."""
-
-    def __init__(self, pShip=None, name: str = ""):
-        super().__init__(pShip, name)
-        self._ais: list = []
-        # The child currently being ticked; re-picked when it reaches DONE.
-        self._current_child = None
-        # Children not yet drawn this cycle. The C++ node keeps this as an
-        # "already tried" byte array (+0x2C) and draws only from the un-tried
-        # entries, refilling when they run out — so every maneuver runs before any
-        # repeats (ai-architecture.md sec.1/sec.2).
-        self._untried: list = []
-
-    def AddAI(self, ai) -> None:
-        """SDK Appc.RandomAI_AddAI — append a child AI."""
-        self._ais.append(ai)
-        self._untried.append(ai)
-
-    def GetAIs(self) -> list:
-        """Return the child AI list (used by the AI inspector)."""
-        return self._ais
+    un-tried entries, re-drawing on DORMANT/DONE (ai-architecture.md
+    sec.1/sec.2). Once every child has been drawn, the pool refills and a
+    new cycle begins (the record's untried pool; the pick from the one game
+    stream). Typically wraps several maneuver children inside a
+    forever-looping SequenceAI (sdk/.../AI/Compound/Parts/NoSensorsEvasive.py:
+    47-52, sdk/.../QuickBattle/QuickBattleAI.py:51-58)."""
 
 
-def RandomAI_Create(pShip, name: str = "") -> RandomAI:
-    """SDK App.py:Appc.RandomAI_Create — factory."""
-    return RandomAI(pShip, name)
+_c_getters.install(RandomAI)
+RandomAI_Create = RandomAI
 
-
-# ── PreprocessingAI ──────────────────────────────────────────────────────────
 
 class PreprocessingAI(ArtificialIntelligence):
+    """A preprocessor (SetPreprocessingMethod) guarding a contained node."""
     PS_NORMAL = 0
     PS_SKIP_ACTIVE = 1
     PS_SKIP_DORMANT = 2
@@ -912,210 +295,23 @@ class PreprocessingAI(ArtificialIntelligence):
     FDS_TRUE = 1
     FDS_FALSE = 2
 
-    def __init__(self, pShip=None, name: str = ""):
-        super().__init__(pShip, name)
-        self._contained_ai = None
-        self._preprocessing_method: str = ""
-        self._preprocessing_instance: "_AIScriptInstance | None" = None
-        # Last PS_* result from the preprocessor's Update, so cadence-skipped
-        # ticks (game_time < _next_update_time) can reproduce its effect
-        # instead of blindly dispatching the contained AI. See
-        # ai_driver._tick_preprocessing.
-        self._last_preprocess_status: int = PreprocessingAI.PS_NORMAL
 
-    def SetContainedAI(self, ai) -> None:
-        self._contained_ai = ai
-
-    def GetContainedAI(self):
-        return self._contained_ai
-
-    def SetPreprocessingMethod(self, *args) -> None:
-        """Two SDK call signatures:
-
-        * ``SetPreprocessingMethod(method_name)`` — older single-arg form.
-        * ``SetPreprocessingMethod(script_instance, method_name)`` — modern
-          two-arg form used by E7M2/E7M3 AI builders, where the caller has
-          already constructed a Python script object and wants to install
-          a specific method as the per-tick update hook.
-
-        We accept both; the script instance (if given) becomes the
-        preprocessing instance so subsequent GetPreprocessingInstance
-        calls hand back the caller's object.
-
-        Trailing parentheses (e.g. "Update()" from BC's AI editor export
-        typos) are normalized at bind time to allow getattr() dispatch
-        at tick time.
-        """
-        def _normalize_method_name(name):
-            """Strip trailing "()" from method name if present."""
-            if isinstance(name, str) and name.endswith("()"):
-                return name[:-2]
-            return name
-
-        if len(args) == 1:
-            self._preprocessing_method = _normalize_method_name(args[0])
-            self._preprocessing_instance = _AIScriptInstance(self)
-        elif len(args) >= 2:
-            # (script_instance, method_name) — keep the caller's object so
-            # GetPreprocessingInstance returns what they constructed…
-            #
-            # …unless the engine has an optimized version of it. Appc's
-            # SetContainedAI runs the node through GetOptimizedVersion (vtable
-            # +0x34) and stores what comes BACK, swapping Python preprocessors
-            # for compiled C++ ones and deleting the Python-backed node. We do
-            # the equivalent at bind time, by class name. Critically this
-            # replaces the SDK's ManagePower, whose `# Unused. return PS_DONE`
-            # body never runs in the shipped game and would otherwise delete the
-            # ship's whole AI (PS_DONE -> US_DONE). See engine/appc/ai_optimized.py.
-            from engine.appc.ai_optimized import optimized_version_of
-            instance = optimized_version_of(args[0])
-            self._preprocessing_instance = instance
-            self._preprocessing_method = _normalize_method_name(args[1])
-            # SDK preprocessor classes (SelectTarget, FireScript) call
-            # self.pCodeAI.GetShip()/GetAllAIsInTree() throughout their
-            # Update bodies. The C++ optimized engine wires pCodeAI when
-            # SetPreprocessingMethod runs; Phase 1 has no optimization,
-            # so we wire it here. Slice B test fixtures set this
-            # explicitly; NonFedAttack/FedAttack SDK CreateAI doesn't.
-            # Bound onto the REPLACEMENT, never the discarded original.
-            try:
-                instance.pCodeAI = self
-            except (AttributeError, TypeError):
-                # Instance refuses attribute assignment (e.g. slotted
-                # class); skip — caller is responsible.
-                pass
-            # Appc's SetPreprocessingMethod calls the instance's CodeAISet()
-            # hook once pCodeAI is bound (ai-architecture.md sec.4,
-            # 0x0048e400). Four shipped preprocessors define a real one:
-            # FireScript (registers the SetTarget external function),
-            # UpdateAIStatus (registers QueryAIStatus), UseShipTarget
-            # (installs the target-changed handler) and the
-            # ChainFollowThroughWarp / TractorDockTargets compounds.
-            # SelectTarget's is commented out in the SDK because the native
-            # OptimizedSelectTarget ctor did that work — ai_driver's
-            # _ensure_select_target_initialized still stands in for the C++
-            # class.
-            #
-            # NOT wrapped in try/except. This call IS the whole payoff of the
-            # CodeAISet wiring — UpdateAIStatus, TractorDockTargets,
-            # ChainFollowThroughWarp and UseShipTarget all run their engine-side
-            # registration here for the FIRST TIME. A swallow would let the
-            # feature silently do nothing while the suite stayed green
-            # (dev_mode.log_swallowed is a no-op without --developer, which is
-            # never on under pytest). Same call as ShipClass.SetTarget's AddEvent:
-            # let it propagate.
-            code_ai_set = getattr(instance, "CodeAISet", None)
-            if callable(code_ai_set):
-                code_ai_set()
-
-    def GetPreprocessingInstance(self):
-        if self._preprocessing_instance is None:
-            self._preprocessing_instance = _AIScriptInstance(self)
-        return self._preprocessing_instance
-
-    # ForceUpdate inherited from ArtificialIntelligence (resets
-    # _next_update_time so the next tick re-runs this node's preprocessor).
-    # ForceDormantStatus / ForceStatusChange remain stubs — used only by
-    # SelectTarget's bUpdatingTargetInfo work-spreading path, which we run
-    # synchronously rather than across frames.
-    def ForceDormantStatus(self, *args) -> None:    pass
-    def ForceStatusChange(self, *args) -> None:     pass
-
-    def _external_function_instance(self):
-        """Where a non-CodeID mapping dispatches on a PreprocessingAI.
-
-        SDK FireScript.CodeAISet (AI/Preprocessors.py:137-145) registers
-        ``SetTarget`` on its wrapping ``pCodeAI`` (a PreprocessingAI), not on a
-        child PlainAI, and UpdateAIStatus.CodeAISet (:2175) registers
-        ``QueryAIStatus`` the same way. SelectTarget.CallSetTargetFunctions
-        (:1407) walks every AI in the tree and calls
-        ``pAI.CallExternalFunction("SetTarget", name)`` unconditionally, so the
-        wrapping PreprocessingAI must route to ``self._preprocessing_instance``
-        rather than no-op. NOT GetPreprocessingInstance(): that manufactures an
-        empty data-bag on demand, and a node with no preprocessor should
-        resolve to nothing.
-        """
-        return self._preprocessing_instance
-
-
-def PreprocessingAI_Create(pShip=None, name: str = "") -> PreprocessingAI:
-    return PreprocessingAI(pShip, name)
+_c_getters.install(PreprocessingAI)
+PreprocessingAI_Create = PreprocessingAI
 
 
 def PreprocessingAI_Cast(obj):
     return obj if isinstance(obj, PreprocessingAI) else None
 
 
-# ── ConditionalAI ────────────────────────────────────────────────────────────
-
 class ConditionalAI(ArtificialIntelligence, TGConditionHandler):
-    def __init__(self, pShip=None, name: str = ""):
-        ArtificialIntelligence.__init__(self, pShip, name)
-        self._contained_ai = None
-        self._evaluation_function = None
-        self._conditions: list = []
-
-    def SetContainedAI(self, ai) -> None:
-        self._contained_ai = ai
-
-    def GetContainedAI(self):
-        return self._contained_ai
-
-    def SetEvaluationFunction(self, fn) -> None:
-        self._evaluation_function = fn
-
-    def GetEvaluationFunction(self):
-        return self._evaluation_function
-
-    def AddCondition(self, cond: TGCondition) -> None:
-        self._conditions.append(cond)
-        cond.AddHandler(self)
-        # Binding a condition to an AI is what wires its external-function
-        # callbacks. Ten shipped Condition scripts have a
-        # RegisterExternalFunctions(pAI) and nothing in the SDK ever calls it,
-        # so this is the engine's job -- and `pAI` is this node, because that
-        # is what the broadcasters reach: FireScript.Update and
-        # SelectTarget.CallSetTargetFunctions walk GetAllAIsInTree() and call
-        # CallExternalFunction on every node, ConditionalAIs included.
-        #
-        # Without this, ConditionUsingWeapon (set ONLY by its callback) was
-        # permanently false and NonFedAttack's / FedAttack's whole torpedo
-        # branch was unreachable; the nine SetTarget registrants kept
-        # evaluating against whichever target the tree was built with.
-        register = getattr(cond, "RegisterExternalFunctions", None)
-        if callable(register):
-            register(self)
-        # Appc's ConditionalAI drives SetActive/SetInactive across its
-        # condition list from the NODE's own tree-activation lifecycle (see
-        # _on_activated/_on_deactivated below), not at wiring time. A
-        # condition added to a node that isn't active in the tree yet must
-        # stay inactive until the node itself activates; a condition added
-        # to an already-active node (late add on a live branch) activates
-        # immediately so it isn't left stranded.
-        if self._is_active_in_tree:
-            cond.SetActive()
-
-    def GetConditions(self) -> list:
-        return list(self._conditions)
-
-    # ── Tree activation lifecycle (drives the condition list) ──────────────
-    # ai-architecture.md Sec.6: ConditionalAI's only confirmed C++ overrides
-    # are SetActive/SetInactive/LostFocus, "all of which register/unregister
-    # against the condition list". SetActive is what reaches
-    # ConditionTimer.Activate() and re-arms it -- but only when the AI
-    # driver actually calls it on node (re)activation (see ai_driver.py
-    # _reconcile_active), not once at AddCondition time.
-    def _on_activated(self) -> None:
-        for cond in self._conditions:
-            cond.SetActive()
-
-    def _on_deactivated(self) -> None:
-        for cond in self._conditions:
-            cond.SetInactive()
+    """A contained node gated by conditions: the EvalFunc (or "any
+    condition non-zero") over their statuses decides its status. Its
+    conditions are activated with the node's tree activation."""
 
 
-def ConditionalAI_Create(pShip=None, name: str = "") -> ConditionalAI:
-    return ConditionalAI(pShip, name)
+_c_getters.install(ConditionalAI)
+ConditionalAI_Create = ConditionalAI
 
 
 # ── ConditionEventCreator ────────────────────────────────────────────────────
@@ -1124,80 +320,29 @@ class ConditionEventCreator(TGConditionHandler):
     """Fires a stored event whenever its conditions transition.
 
     SDK pattern: build a ConditionEventCreator, AddCondition(...) one or
-    more TGCondition objects, SetEvent(...) the event to emit, and the
-    ConditionChanged callback fires the event into g_kEventManager when
-    the condition status flips.  Phase 1 records the wiring so mission
-    scripts get a real handle back; the actual firing requires the AI
-    executor + event evaluation that lives in Phase 2.
-    """
-    def __init__(self):
-        self._conditions: list = []
-        self._event = None
-
-    def AddCondition(self, cond: TGCondition) -> None:
-        self._conditions.append(cond)
-        cond.AddHandler(self)
-        # Observing a condition activates it: TGCondition.SetStatus only
-        # notifies handlers while _active, and conditions default inactive.
-        # Without this, MissionLib.CallFunctionWhenConditionChanges wiring
-        # (e.g. HelmMenuHandlers' g_pPlayerOrbitting → the "entering/leaving
-        # orbit" helm lines) records status flips but never fires the event.
-        cond.SetActive()
-
-    def RemoveCondition(self, cond: TGCondition) -> None:
-        """Detach a previously-added condition. SDK DynamicMusic.RemoveConditions
-        drops mission/player-scoped conditions when the mission or player changes
-        (e.g. StandardCombatMusic.PlayerChanged re-runs on ET_SET_PLAYER). Mirror
-        AddCondition: forget the condition and unhook this handler from it.
-        Tolerant of a condition that was never added / already removed."""
-        try:
-            self._conditions.remove(cond)
-        except ValueError:
-            pass
-        try:
-            cond.RemoveHandler(self)
-        except Exception as _e:
-            dev_mode.log_swallowed("RemoveCondition detach", _e)
-
-    def GetConditions(self) -> list:
-        return list(self._conditions)
-
-    def SetEvent(self, event) -> None:
-        self._event = event
-
-    def GetEvent(self):
-        return self._event
-
-    def ConditionChanged(self, cond: TGCondition) -> None:
-        # Queue the stored event; deliver_condition_events posts it at the
-        # tick boundary. BC's event queue delivers it after the code that
-        # changed the condition has finished, so a handler reads the status
-        # that code left, not a passing one. ConditionInRange.SetObjects
-        # (run on every ET_OBJECT_GROUP_CHANGED of its group) sets its status
-        # to 0, then back to 1 for each object already in range. Posted at
-        # once, DynamicMusic read the 0 and switched to Starting Ambient
-        # mid-fight, then back to a new combat track.
-        if self._event is None:
-            return
-        _pending_condition_events.append(self._event)
+    more TGCondition objects, SetEvent(...) the event to emit; each change
+    queues the event for the tick boundary's condition drain
+    (native/src/host/tick_queues.cc). Its conditions and event are slots;
+    every method is C (methods/ai.def)."""
 
 
-# Events queued by ConditionEventCreator.ConditionChanged, oldest first.
-_pending_condition_events: list = []
+_c_getters.install(ConditionEventCreator)
 
 
-def deliver_condition_events() -> None:
-    """Post every queued condition event, in order. GameLoop.tick calls it
-    right after ObjectGroup.deliver_changes, whose handlers are the usual
-    source of a passing status. An event queued while these are delivered
-    goes out in the same call, as a queue drained to empty would."""
-    import App
-    while _pending_condition_events:
-        evt = _pending_condition_events.pop(0)
-        try:
-            App.g_kEventManager.AddEvent(evt)
-        except Exception as _e:
-            dev_mode.log_swallowed("AI add activation event", _e)
+# The condition drain's ``except Exception`` arm (tick_queues.cc): an
+# AddEvent of a queued condition event raised `e` (an Exception; anything
+# else propagates and the rest stay queued), and this logs it:
+# `log_swallowed("AI add activation event", e)`. The drain pops the events
+# one at a time, GameLoop.tick right after the group changes (whose
+# handlers are the usual source of a passing status) and
+# effect_queue.boundary; an event queued meanwhile goes out in the same
+# drain, as a queue drained to empty would. A C partial over the C swallow
+# log (dev_log.h), so the failure path enters no Python frame (hygiene
+# T5-31, H4 A10). As every native swallow (Ruling OVR-1 slice 4f): the
+# swallow observer sees it, a later patch of dev_mode.log_swallowed does
+# not.
+_log_condition_event_failure = _functools.partial(
+    _h.dev_log_swallowed, "AI add activation event")
 
 
 # ── BuilderAI ────────────────────────────────────────────────────────────────
@@ -1208,57 +353,31 @@ class BuilderAI(PreprocessingAI):
     SDK pattern (CallDamageAI.py): mission code calls AddAIBlock(name, ai)
     for each AI in the graph, AddDependencyObject(name, attr, value) to
     declare a dependency on a Python-side object, and AddDependency(name,
-    dep_name) to chain block-on-block.  Block becomes activate-eligible
-    once all its dependencies are satisfied.
-
-    Phase 1 captures the dependency graph; activation is Phase 2 work.
-    """
-    def __init__(self, pShip=None, name: str = "", module_name: str = ""):
-        super().__init__(pShip, name)
-        self._module_name = module_name
-        self._blocks: dict = {}                # name -> AI
-        self._dependencies: list = []          # (block_name, dep_block_name)
-        self._dep_objects: list = []           # (block_name, attr, value)
-        # Activation state — set by ai_driver._tick_builder on first tick.
-        # Eager init, not getattr-fallback: TGObject.__getattr__ in
-        # engine/core/ids.py returns a _Stub for missing attrs (not None),
-        # so the usual `getattr(self, "_field", None) is None` idiom is
-        # broken in this codebase.
-        self._activated: bool = False
-        self._activation_failed: bool = False
-        self._activation_error: tuple[str, str] | None = None  # (exc_type, msg)
-
-    def GetModuleName(self) -> str:
-        return self._module_name
-
-    def AddAIBlock(self, name: str, ai) -> None:
-        self._blocks[name] = ai
-
-    def GetAIBlock(self, name: str):
-        return self._blocks.get(name)
-
-    def AddDependency(self, block_name: str, dep_block_name: str) -> None:
-        self._dependencies.append((block_name, dep_block_name))
-
-    def AddDependencyObject(self, block_name: str, attr: str, value) -> None:
-        self._dep_objects.append((block_name, attr, value))
-
-    def GetDependencies(self) -> list:
-        return list(self._dependencies)
-
-    def GetDependencyObjects(self) -> list:
-        return list(self._dep_objects)
+    dep_name) to chain block-on-block. The walk activates it at its first
+    visit (native/src/host/ai_mutators.h THE BUILDER)."""
 
 
-def BuilderAI_Create(pShip=None, name: str = "", module_name: str = "") -> BuilderAI:
-    """SDK signature is ``BuilderAI_Create(pShip, name, module_name)``.
+_c_getters.install(BuilderAI)
+#: SDK signature `BuilderAI_Create(pShip, name, module_name)`: the third
+#: argument is the calling module's ``__name__`` (CallDamageAI.py:18), used
+#: to resolve its block-creation functions at activation time.
+BuilderAI_Create = BuilderAI
 
-    The third argument is the calling module's ``__name__`` — used to
-    resolve block-creation functions at activation time.  Example:
-    ``CallDamageAI.py:18`` passes ``__name__`` so the BuilderAI can later
-    look up ``BuilderCreate1`` etc. inside that module.
-    """
-    return BuilderAI(pShip, name, module_name)
+
+# ── The module tail: the native installs ────────────────────────────────────
+# The Python callout the native condition drain calls (Stage 8d; the group
+# drain's body is C since checkpoint A sweep A8c-3).
+_h.tickq_install(_log_condition_event_failure)
+# The class whose `_next_id` the AI id call reads (Stage 9+10 Task B6,
+# ai_ids.h); a condition's object id comes from THE COUNTER (object_ids.h,
+# C runtime phase 2 Task 8).
+_h.ai_ids_install(ArtificialIntelligence)
+# The native records' constructors, the pickle hooks and the classes the
+# records' class facts read (ai_native_objects.h).
+_h.ai_objects_install(TGCondition, ConditionScript, ArtificialIntelligence,
+                      PlainAI, PriorityListAI, SequenceAI, RandomAI,
+                      ConditionalAI, PreprocessingAI, BuilderAI,
+                      _AIScriptInstance, ConditionEventCreator)
 
 
 # ── ProximityCheck ───────────────────────────────────────────────────────────
@@ -1530,10 +649,10 @@ class ProximityCheck(ObjectClass):
         # An object pending SetDeleteMe(1) is gone for a check: the host only
         # removes it once per rendered frame, after up to N sim ticks, and a
         # level-triggered re-fire in between double-counts it (E6M5's
-        # ShuttleReachesPlanet). Read via __dict__, as
-        # host_loop._process_object_deletions does, so a _Stub never reads
+        # ShuttleReachesPlanet). The native record's flag (objects_native.h;
+        # False for an object that is no ObjectClass), so a _Stub never reads
         # as a truthy flag.
-        if getattr(obj, "__dict__", {}).get("_delete_me", False):
+        if _h.object_delete_me(obj):
             return False
         # Look up the per-object trigger type.
         trigger_type = None
@@ -2438,9 +1557,7 @@ def ArtificialIntelligence_GetAIByID(ai_id: int):
     + AI/Preprocessors.py:1405): an AI tree records leaf IDs via GetID() and
     later resolves them back through App.ArtificialIntelligence_GetAIByID for
     cross-tick dispatch (the tree may have been re-entrant-edited in
-    between, so a stale ID must safely return None).
+    between, so a stale ID must safely return None). The native id map's
+    answer (Stage 9+10 Task B6, ai_ids.h).
     """
-    ref = ArtificialIntelligence._registry.get(int(ai_id))
-    if ref is None:
-        return None
-    return ref()
+    return _h.ai_by_id(int(ai_id))

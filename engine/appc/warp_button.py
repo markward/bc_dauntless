@@ -29,11 +29,8 @@ def is_warp_replaced(qualified_name) -> bool:
 
 def ensure_engine_step(button) -> None:
     """Make the engine step the OLDEST handler (index 0 == runs last)."""
-    et = App.ET_WARP_BUTTON_PRESSED
-    chain = button._handlers.setdefault(et, [])
-    if ENGINE_STEP in chain:
-        chain.remove(ENGINE_STEP)
-    chain.insert(0, ENGINE_STEP)
+    button.AddOldestPythonFuncHandlerForInstance(App.ET_WARP_BUTTON_PRESSED,
+                                                 ENGINE_STEP)
 
 
 def press(button) -> None:

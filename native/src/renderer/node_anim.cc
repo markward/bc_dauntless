@@ -98,6 +98,25 @@ int placed_node_for(const assets::Model& model, const std::string& name,
     return -1;
 }
 
+// The same-name node whose own local translation is NEAREST the clip's rest
+// translation, or -1 when the model has no node of that name. Used only for a
+// rotation-only track that placed_node_for missed: BC binds a controller by
+// NAME, so the translation is just the tie-break between duplicates (the
+// placed outer node is nearer than its identity-local mesh child).
+int nearest_named_node(const assets::Model& model, const std::string& name,
+                       const glm::mat4& clip_rest) {
+    const glm::vec3 want(clip_rest[3]);
+    int best = -1;
+    float best_d = 0.0f;
+    for (std::size_t i = 0; i < model.nodes.size(); ++i) {
+        if (model.nodes[i].name != name) continue;
+        const float d =
+            glm::length(glm::vec3(model.nodes[i].local_transform[3]) - want);
+        if (best < 0 || d < best_d) { best = static_cast<int>(i); best_d = d; }
+    }
+    return best;
+}
+
 // Split a TRS matrix into translation / rotation / uniform scale, so a track
 // that OMITS a channel can fall back to that channel of the base pose.
 void decompose_trs(const glm::mat4& m, glm::vec3& t, glm::quat& r, float& s) {
@@ -143,20 +162,40 @@ std::unordered_map<int, glm::mat4> sample_node_overrides(
         const int placed =
             have_rest ? placed_node_for(model, tr.target_node_name, rit->second)
                       : -1;
-        const int target = placed >= 0 ? placed : it->second;
+
+        // NEAR MISS on a ROTATION-ONLY track: no node matches the clip's rest
+        // translation, but the clip keys no translation, so that mismatch
+        // cannot move anything. BC's EBridge E/S chair clips are this case:
+        // their rest sits at z 45.529 (48.029 for _out) against the NIF's
+        // 43.018. Take NetImmerse's semantics: the controller binds by NAME
+        // (nearest same-name node, i.e. the placed duplicate), writes the keys
+        // it carries absolutely, and leaves every unkeyed channel at the
+        // MODEL node's own value, so the chair turns in place. The rest-delta
+        // retarget below mirrored these clips (rest baked to the first key).
+        const int near_miss =
+            (have_rest && placed < 0 && tr.translation.empty())
+                ? nearest_named_node(model, tr.target_node_name, rit->second)
+                : -1;
+
+        const int target = placed >= 0      ? placed
+                           : near_miss >= 0 ? near_miss
+                                            : it->second;
         const glm::mat4& model_local = model.nodes[target].local_transform;
 
         // Sample in the CLIP's frame: channels the track omits must fall back to
-        // the CLIP's rest, not the model's, or the two frames get mixed.
-        const glm::mat4& base = have_rest ? rit->second : model_local;
+        // the CLIP's rest, not the model's, or the two frames get mixed. The
+        // near-miss path writes keys absolutely, so its base is the model node.
+        const glm::mat4& base =
+            (have_rest && near_miss < 0) ? rit->second : model_local;
 
         glm::vec3 base_t; glm::quat base_r; float base_s;
         decompose_trs(base, base_t, base_r, base_s);
         const glm::mat4 sampled =
             assets::sample_track_trs(tr, t, base_t, base_r, base_s);
 
-        // FALLBACK (no placed duplicate found): retarget the clip's motion as a
-        // DELTA against its own rest, applied in the model node's frame —
+        // FALLBACK (no placed duplicate found, and the track keys TRANSLATION):
+        // retarget the clip's motion as a DELTA against its own rest, applied
+        // in the model node's frame —
         //
         //     override = model_local * inverse(clip_rest) * clip_sampled
         //
@@ -171,7 +210,11 @@ std::unordered_map<int, glm::mat4> sample_node_overrides(
         // inverse(clip_rest) MIRRORS it: the chair swings OUT to +60 and holds
         // there. It only ever worked for doors by luck — a door's baked rest
         // rotation genuinely IS its placement rotation, so the term cancels.
-        overrides[target] = (placed < 0 && have_rest)
+        // The one stock clip that still lands here is DBridge's DB_door_L3
+        // ('door 01a'/'01b' rest ~1 unit and ~1 deg off the placed node): it
+        // keys translation, and writing that key absolutely would leave the
+        // door out of its doorway, so it keeps this path.
+        overrides[target] = (placed < 0 && near_miss < 0 && have_rest)
                                 ? model_local * glm::inverse(base) * sampled
                                 : sampled;
     }

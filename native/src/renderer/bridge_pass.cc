@@ -1,7 +1,11 @@
 // native/src/renderer/bridge_pass.cc
 #include "renderer/bridge_pass.h"
+#include "renderer/scene_settings.h"
+#include "renderer/alpha_blend.h"
+#include "renderer/blended_draw_scope.h"
 #include "renderer/bridge_light_cull.h"
 #include "renderer/bridge_lighting_tuning.h"
+#include "renderer/bridge_sky_shadow.h"
 #include "renderer/bridge_probe_schedule.h"
 #include "renderer/frame_timer.h"
 #include "renderer/pipeline.h"
@@ -58,6 +62,17 @@ BridgePass::~BridgePass() {
         glDeleteTextures(1, &t);
         white_texture_ = 0;
     }
+    // The overhead shadow's three maps and their framebuffer. No GL call
+    // unless one exists: a pass that never drew may have no GL context.
+    const GLuint sky_tex[3] = {sky_floor_tex_, sky_ceil_tex_, sky_tex_};
+    if (sky_tex[0] != 0 || sky_tex[1] != 0 || sky_tex[2] != 0)
+        glDeleteTextures(3, sky_tex);
+    sky_floor_tex_ = sky_ceil_tex_ = sky_tex_ = 0;
+    if (sky_fbo_ != 0) {
+        GLuint f = sky_fbo_;
+        glDeleteFramebuffers(1, &f);
+        sky_fbo_ = 0;
+    }
 }
 
 void BridgePass::update_panels(BridgeQuality q) {
@@ -108,7 +123,7 @@ void BridgePass::ensure_off_texture() {
         return;
     }
     try {
-        off_tex_ = assets::upload_image(assets::decode_tga(*bytes),
+        off_tex_ = assets::upload_image_now(assets::decode_tga(*bytes),
                                         /*generate_mipmaps=*/false);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[bridge] viewscreen off texture: decode '%s': %s\n",
@@ -147,6 +162,15 @@ void walk_bridge_meshes(const scenegraph::World& world,
                 }
             }
         });
+}
+
+/// An officer's lip-sync face slot (Instance::face_slot_a/_b, a
+/// Model::textures index) as a GL id, resolved at draw time; 0 = neutral
+/// (slot -1, out of range, or no GL name), which draw_mesh falls back to the
+/// head's own base texture for.
+GLuint face_texture_id(const assets::Model& model, int slot) {
+    if (slot < 0 || slot >= static_cast<int>(model.textures.size())) return 0u;
+    return model.textures[static_cast<std::size_t>(slot)].id();
 }
 
 void draw_mesh(const assets::Model& model,
@@ -222,8 +246,10 @@ void draw_mesh(const assets::Model& model,
     if (face_blend) shader.set_float("u_face_mix", face_mix);
     glActiveTexture(GL_TEXTURE0);
     if (face_blend) {
-        // unit0 = face_tex_a (or the head's own base texture when 0 = neutral);
-        // unit2 = face_tex_b (or the same as unit0). The frag lerps by u_face_mix.
+        // unit0 = face slot a's texture (or the head's own base texture when
+        // 0 = neutral: slot -1, or a face texture with no GL name);
+        // unit2 = face slot b's (or the same as unit0). The frag lerps by
+        // u_face_mix.
         const GLuint a = face_a ? face_a
             : (base_tex >= 0 ? model.textures[base_tex].id() : white_fallback);
         const GLuint b = face_b ? face_b : a;
@@ -244,10 +270,12 @@ void draw_mesh(const assets::Model& model,
     }
     // Bridge PBR (spec 2026-10-08-bridge-emitters §9.2): per channel the first
     // hit wins -- map, then the per-shape override (< 0 = none), then the
-    // default. Units 1 (normal / Bump), 5 (roughness), 6 (metalness) are bound
-    // on EVERY draw, the white fallback when the material has no map, so no
-    // declared sampler is ever left on a stale or unbound unit. Set every draw
-    // so a flag never sticks to the next mesh.
+    // default. Units 1 (normal / Bump) and 5 (the packed `_orm` map: R
+    // occlusion, G roughness, B metalness) are bound on EVERY draw, the white
+    // fallback when the material has no map, so no declared sampler is ever
+    // left on a stale or unbound unit; the u_has_* flag keeps the fallback
+    // from ever being read as a map. Set every draw so a flag never sticks to
+    // the next mesh.
     shader.set_int("u_pbr", pbr);
     shader.set_float("u_rough_override", rough_override);
     shader.set_float("u_metal_override", metal_override);
@@ -270,8 +298,7 @@ void draw_mesh(const assets::Model& model,
         glBindTexture(GL_TEXTURE_2D, id != 0 ? id : white_fallback);
     };
     bind_map(GL_TEXTURE1, assets::Material::StageSlot::Bump, "u_has_normal_map");
-    bind_map(GL_TEXTURE5, assets::Material::StageSlot::Roughness, "u_has_rough_map");
-    bind_map(GL_TEXTURE6, assets::Material::StageSlot::Metalness, "u_has_metal_map");
+    bind_map(GL_TEXTURE5, assets::Material::StageSlot::Orm, "u_has_orm_map");
     // Emissive sibling map (task 17), chosen per alert level; same contract
     // as the maps above (white fallback + flag, set every draw).
     {
@@ -326,6 +353,8 @@ void BridgePass::render(const scenegraph::World& world,
         const bool have_bridge = update_box(world, lookup);
         if (capture_requested_ && have_bridge)
             run_capture_steps(world, pipeline, lookup, lighting);
+        // Only where AO runs: the shadow rides in the AO target.
+        if (have_bridge && ao_enabled_) update_sky_shadow(world, lookup);
         // A base that just landed with nothing showing snaps in this frame;
         // at dt 0 nothing else moves.
         fade_.update(probe_target_, 0.0f, [this](int s) { return probe_valid(s); });
@@ -337,6 +366,13 @@ void BridgePass::render(const scenegraph::World& world,
     glGetIntegerv(GL_VIEWPORT, view_vp);
     bool ao_on = false;
     if (main_bridge && !normal_pass_ && !capture_pass_ && ao_enabled_) {
+        // The overhead shadow rides in the AO texture's alpha.
+        ao_.sky.tex = sky_valid_ ? sky_tex_ : 0;
+        ao_.sky.vp = sky_vp_;
+        ao_.sky.range = sky_range_;
+        ao_.sky.scale = sky_scale_;
+        ao_.sky.params = sky_params_;
+        ao_.sky.reach = sky_reach_;
         ao_on = ao_.render(camera, view_vp[2], view_vp[3], ao_settings_, [&] {
             normal_pass_ = true;
             render(world, camera, pipeline, lookup, lighting,
@@ -353,11 +389,13 @@ void BridgePass::render(const scenegraph::World& world,
         glActiveTexture(GL_TEXTURE0);
     }
     const glm::mat4 inv_proj = glm::inverse(camera.proj_matrix());
-    // `lighting` is UNSCALED: the alert scale applies to the normal main-bridge
-    // draw only -- never a comm set, never a probe capture (draw_probe_face
-    // hands each face its probe's ambient).
+    // `lighting` is UNSCALED: the alert scale and tint apply to the normal
+    // main-bridge draw only -- never a comm set, never a probe capture
+    // (draw_probe_face hands each face its probe's ambient).
+    const bool alert_ambient = main_bridge && !capture_pass_;
     const glm::vec3 ambient = lighting.ambient *
-        ((main_bridge && !capture_pass_) ? alert_ambient_scale_ : 1.0f);
+        (alert_ambient ? alert_ambient_scale_ : 1.0f) *
+        (alert_ambient ? alert_ambient_tint_ : glm::vec3(1.0f));
 
     // PBR on the main bridge view only: a comm set (another ship's room on
     // the viewscreen) keeps the legacy shading -- the probes would hold the
@@ -421,6 +459,89 @@ void BridgePass::render(const scenegraph::World& world,
         spot_rad[i] = capture_light_radiance(sp, cap_state, cap_layer);
         spot_params[i] = glm::vec4(sp.cos_inner, sp.cos_outer, sp.range, 0.0f);
     }
+    // Texture projection (spec 2026-12-14-bridge-spot-texture-projection):
+    // the first kBridgeMaxSpotProjections projecting spots get a slot
+    // (spot_params.w = slot + 1): the mesh's Base texture (the current
+    // flipbook frame, or a Lottie panel's live image), and an image frame
+    // perpendicular to the axis whose right / up follow the world directions
+    // of increasing U / V on the mesh, pre-divided by tan(outer half-angle)
+    // so the cone's edge is the UV box's half-size. A spot whose mesh,
+    // material or texture is missing, and any past the last slot, lights
+    // plain. PBR path only: the legacy shading never runs the spots.
+    int proj_count = 0;
+    GLuint proj_tex[kBridgeMaxSpotProjections] = {};
+    glm::vec3 proj_r[kBridgeMaxSpotProjections];
+    glm::vec3 proj_u[kBridgeMaxSpotProjections];
+    glm::vec4 proj_uv[kBridgeMaxSpotProjections];   // xy uv_min, zw uv size
+    float proj_lod[kBridgeMaxSpotProjections];
+    if (spot_project_model_ != 0) {
+        const assets::Model* pm = lookup(spot_project_model_);
+        for (int i = 0; pm != nullptr && i < spot_count &&
+                        proj_count < kBridgeMaxSpotProjections; ++i) {
+            const BridgeSpot& sp = spots_[static_cast<std::size_t>(i)];
+            if (sp.project_mesh < 0 ||
+                sp.project_mesh >= static_cast<int>(pm->meshes.size()))
+                continue;
+            const int mat_i =
+                pm->meshes[static_cast<std::size_t>(sp.project_mesh)].material_index();
+            if (mat_i < 0 || mat_i >= static_cast<int>(pm->materials.size())) continue;
+            const assets::Material& pmat = pm->materials[static_cast<std::size_t>(mat_i)];
+            const int ti = assets::animated_base_texture(*pm, pmat, wall_time_);
+            if (ti < 0 || ti >= static_cast<int>(pm->textures.size())) continue;
+            const assets::Texture& tex = pm->textures[static_cast<std::size_t>(ti)];
+            // The softness picks a mip level, so it needs the size of the
+            // texture actually bound: a live panel image has its own.
+            GLuint id = tex.id();
+            std::uint32_t tex_w = tex.width(), tex_h = tex.height();
+            if (pmat.panel_index >= 0) {
+                const BridgePanels::LiveImage live =
+                    panels_.live_image(spot_project_model_, *pm, pmat.panel_index);
+                if (live.tex != 0) {
+                    id = live.tex;
+                    tex_w = live.width;
+                    tex_h = live.height;
+                }
+            }
+            if (id == 0) continue;
+            const glm::vec3 a = sp.direction;
+            auto perp = [&](glm::vec3 x) { return x - glm::dot(x, a) * a; };
+            glm::vec3 r = perp(sp.project_u);
+            glm::vec3 u = perp(sp.project_v);
+            const bool r_ok = glm::length(r) > 1e-3f, u_ok = glm::length(u) > 1e-3f;
+            if (r_ok) {
+                r = glm::normalize(r);
+                if (u_ok) u = u - glm::dot(u, r) * r;
+                // V parallel to the axis (or to U): any perpendicular.
+                u = (u_ok && glm::length(u) > 1e-3f) ? glm::normalize(u) : glm::cross(r, a);
+            } else if (u_ok) {
+                u = glm::normalize(u);
+                r = glm::cross(a, u);
+            } else {
+                // No usable UV axes: any stable frame around the axis.
+                const glm::vec3 k = std::abs(a.z) < 0.9f ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
+                r = glm::normalize(glm::cross(k, a));
+                u = glm::cross(a, r);
+            }
+            // The owner's roll: both axes turn about the spot's axis
+            // (perpendicular to it, so v' = v cos + (a x v) sin).
+            if (sp.project_roll != 0.0f) {
+                const float ang = glm::radians(sp.project_roll);
+                const float c = std::cos(ang), s = std::sin(ang);
+                const glm::vec3 r0 = r, u0 = u;
+                r = r0 * c + glm::cross(a, r0) * s;
+                u = u0 * c + glm::cross(a, u0) * s;
+            }
+            const float co = std::clamp(sp.cos_outer, 0.05f, 0.9999f);
+            const float inv_tan = co / std::sqrt(1.0f - co * co);
+            const int k = proj_count++;
+            proj_tex[k] = id;
+            proj_r[k] = r * inv_tan;
+            proj_u[k] = u * inv_tan;
+            proj_uv[k] = glm::vec4(sp.project_uv_min, sp.project_uv_max - sp.project_uv_min);
+            proj_lod[k] = spot_projection_lod(sp.project_soft, tex_w, tex_h);
+            spot_params[i].w = static_cast<float>(k + 1);
+        }
+    }
 
     // Static area lights (spec §16.3), packed like the spots.
     const int area_count = main_bridge ? static_cast<int>(area_lights_.size()) : 0;
@@ -453,6 +574,10 @@ void BridgePass::render(const scenegraph::World& world,
         s.set_int("u_base_color", 0);
         s.set_int("u_face_b", 2);  // lip-sync second face texture
         s.set_float("u_alpha_test_threshold", 0.5f);
+        // NiAlphaProperty blending (spec 2026-11-12 §6.4): solid output
+        // unless sub-pass A's blended draws say otherwise.
+        s.set_int("u_blend_output", 0);
+        s.set_float("u_material_alpha", 1.0f);
         // AO: own units (an unset sampler shares unit 0). The AO may be
         // smaller than the view; the filter maps each fragment through the
         // view size.
@@ -466,6 +591,9 @@ void BridgePass::render(const scenegraph::World& world,
         s.set_float("u_ao_final", ao_.tuning().detail_final);
         s.set_float("u_ao_main_direct", ao_.tuning().main_direct);
         s.set_float("u_ao_main_final", ao_.tuning().main_final);
+        // Baked occlusion (the `_orm` map's red): read by the PBR view AND
+        // the probe capture, which both come through here.
+        s.set_float("u_ao_map", ao_.tuning().map_occlusion);
         // Per-draw culling masks: set per mesh by sub-pass A; the officers
         // (sub-pass B) skip nothing.
         s.set_int("u_spot_skip", 0);
@@ -476,8 +604,7 @@ void BridgePass::render(const scenegraph::World& world,
         s.set_float("u_highlight_time", pulse_phase);
         // Bridge PBR material maps: own units (draw_mesh binds them per draw).
         s.set_int("u_normal_map", 1);
-        s.set_int("u_rough_map", 5);
-        s.set_int("u_metal_map", 6);
+        s.set_int("u_orm_map", 5);
         s.set_int("u_emissive_map", kBridgeEmissiveUnit);
         s.set_float("u_emissive_scale", kEmissiveScale);
         // Reflection probes + BRDF LUT: units 7/9 assigned on EVERY use,
@@ -508,6 +635,22 @@ void BridgePass::render(const scenegraph::World& world,
             s.set_vec3_array("u_spot_radiance", spot_rad, spot_count);
             s.set_vec4_array("u_spot_params", spot_params, spot_count);
         }
+        // The projection samplers keep their own units on every use, bound
+        // or not (see u_probes above).
+        s.set_int("u_spot_proj_tex0", kBridgeSpotProjUnit0 + 0);
+        s.set_int("u_spot_proj_tex1", kBridgeSpotProjUnit0 + 1);
+        s.set_int("u_spot_proj_tex2", kBridgeSpotProjUnit0 + 2);
+        s.set_int("u_spot_proj_tex3", kBridgeSpotProjUnit0 + 3);
+        if (proj_count > 0) {
+            s.set_vec3_array("u_spot_proj_r", proj_r, proj_count);
+            s.set_vec3_array("u_spot_proj_u", proj_u, proj_count);
+            s.set_vec4_array("u_spot_proj_uv", proj_uv, proj_count);
+            s.set_float_array("u_spot_proj_lod", proj_lod, proj_count);
+        }
+        // Overhead shadow, read from the AO texture's alpha.
+        s.set_int("u_sky_on", (ao_on && sky_valid_ && sky_params_.x > 0.0f &&
+            debug_view_ != BridgeDebugView::SkyShadowOff) ? 1 : 0);
+        s.set_vec4("u_sky_params", sky_params_);
         s.set_int("u_area_count", area_count);
         if (area_count > 0) {
             s.set_vec4_array("u_area_center_range", area_cr, area_count);
@@ -527,6 +670,17 @@ void BridgePass::render(const scenegraph::World& world,
     const bool time_main = main_bridge && !normal_pass_ && !capture_pass_;
     std::optional<ScopedFrameTimer> sub_scope;
     if (time_main) sub_scope.emplace(frame_timer(), "bridge.shell");
+
+    // The projected textures, bound once for both sub-passes (a slot not in
+    // use holds the white fallback, never read).
+    {
+        const GLuint white_proj = ensure_white_texture();
+        for (int k = 0; k < kBridgeMaxSpotProjections; ++k) {
+            glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + kBridgeSpotProjUnit0 + k));
+            glBindTexture(GL_TEXTURE_2D, k < proj_count ? proj_tex[k] : white_proj);
+        }
+        glActiveTexture(GL_TEXTURE0);
+    }
 
     // ── Sub-pass A: base geometry, opaque, downlit, alpha-test ─────────────
     auto& base_shader = pipeline.bridge_shader();
@@ -569,7 +723,7 @@ void BridgePass::render(const scenegraph::World& world,
     // Per-draw light culling (renderer::bridge_cull): each mesh's world box
     // against every light, so the shader skips lights that light none of it.
     const bool cull_lights = !normal_pass_ && (spot_count > 0 || area_count > 0);
-    auto draw_shell = [&](const assets::Model& m, const assets::Mesh& mesh,
+    auto draw_shell_body = [&](const assets::Model& m, const assets::Mesh& mesh,
             const assets::Material& mat, const glm::mat4& w,
             unsigned long long mh) {
             const auto [ov, flip] = viewscreen_override(mh);
@@ -652,6 +806,27 @@ void BridgePass::render(const scenegraph::World& world,
                       glow_src, glow_rgb, glow_level, cap_glow_src, cap_glow_rgb,
                       live);
         };
+    // NiAlphaProperty blending (spec 2026-11-12 §6.4): a set shape whose
+    // material blends is left out of the solid walk and drawn after it.
+    struct BlendedShape {
+        const assets::Model* m;
+        const assets::Mesh* mesh;
+        const assets::Material* mat;
+        glm::mat4 w;
+        unsigned long long mh;
+    };
+    std::vector<BlendedShape> blended;
+    auto draw_shell = [&](const assets::Model& m, const assets::Mesh& mesh,
+            const assets::Material& mat, const glm::mat4& w,
+            unsigned long long mh) {
+            if (mat.blend_enabled) {
+                blended.push_back({&m, &mesh, &mat, w, mh});
+                return;
+            }
+            // u_blend_output stays 0 here: set_frame_uniforms set it, and the
+            // blended shapes draw after sub-pass B.
+            draw_shell_body(m, mesh, mat, w, mh);
+        };
     walk_bridge_meshes(world, lookup, pass, comm_set_id, draw_shell);
     base_shader.set_int("u_spot_skip", 0);
     base_shader.set_int("u_area_skip", 0);
@@ -707,7 +882,8 @@ void BridgePass::render(const scenegraph::World& world,
                         const bool face = inst.face_active && is_head;
                         draw_mesh(*m, mesh, mat, skin_shader, inst.world, white, t, 0u,
                                   /*override_flip_v=*/true, 1.0f, 0.0f,
-                                  face, inst.face_tex_a, inst.face_tex_b,
+                                  face, face_texture_id(*m, inst.face_slot_a),
+                                  face_texture_id(*m, inst.face_slot_b),
                                   inst.face_mix, mesh_id_counter++,
                                   /*highlight=*/0, pbr,  // officers: no overrides
                                   -1.0f, -1.0f, emissive_alert);
@@ -717,12 +893,64 @@ void BridgePass::render(const scenegraph::World& world,
     }
     sub_scope.reset();
 
+    // ── The blended set shapes, after every solid writer (the room AND the
+    // officers of sub-pass B, which write depth). Never in the AO pre-pass or
+    // a probe capture. "No sorter" (flag bit 13) shapes first, in walk
+    // order; the rest far to near by the mesh's world box centre. Culling
+    // stays off, as for the solid shapes; no depth writes.
+    if (!blended.empty() && !normal_pass_ && !capture_pass_) {
+        // Sub-pass B left the skinned program bound. The base program's
+        // uniforms persist from sub-pass A (set_frame_uniforms, per-shape
+        // ones are set again by draw_shell_body); culling is still off.
+        base_shader.use();
+        auto sorted_begin = std::stable_partition(blended.begin(), blended.end(),
+            [](const BlendedShape& b) { return b.mat->no_sorter; });
+        std::vector<float> dist(blended.size(), 0.0f);
+        for (auto it = sorted_begin; it != blended.end(); ++it) {
+            glm::vec3 centre = glm::vec3(it->w[3]);
+            const Aabb& box = mesh_box(it->mh, *it->m,
+                static_cast<int>(it->mesh - it->m->meshes.data()));
+            if (box.valid) {
+                glm::vec3 lo, hi;
+                bridge_cull::transform_box(it->w, box.min, box.max, lo, hi);
+                centre = 0.5f * (lo + hi);
+            }
+            dist[static_cast<std::size_t>(it - blended.begin())] =
+                glm::length(centre - camera.eye);
+        }
+        std::vector<std::size_t> order(blended.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        const auto order_sorted =
+            order.begin() + (sorted_begin - blended.begin());
+        std::stable_sort(order_sorted, order.end(),
+            [&](std::size_t a, std::size_t b) { return dist[a] > dist[b]; });
+        {
+            BlendedDrawScope scope;   // GL_BLEND on, no depth writes, restored after
+            for (std::size_t i : order) {
+                const BlendedShape& b = blended[i];
+                const BlendState bs = blend_state_for(*b.mat);
+                apply_blend_state(bs);
+                base_shader.set_int("u_blend_output", static_cast<int>(bs.output));
+                base_shader.set_float("u_material_alpha", b.mat->alpha);
+                draw_shell_body(*b.m, *b.mesh, *b.mat, b.w, b.mh);
+            }
+        }
+        // Still on the base program here (glUniform writes the bound one).
+        base_shader.set_int("u_blend_output", 0);
+        base_shader.set_int("u_spot_skip", 0);
+        base_shader.set_int("u_area_skip", 0);
+    }
+
     glBindVertexArray(0);
     // The PBR map units (bound per draw) never leak to the next pass.
-    for (GLenum unit : {GLenum{GL_TEXTURE1}, GLenum{GL_TEXTURE5}, GLenum{GL_TEXTURE6},
+    for (GLenum unit : {GLenum{GL_TEXTURE1}, GLenum{GL_TEXTURE5},
                         GLenum{GL_TEXTURE9},
                         static_cast<GLenum>(GL_TEXTURE0 + kBridgeEmissiveUnit)}) {
         glActiveTexture(unit);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    for (int k = 0; k < kBridgeMaxSpotProjections; ++k) {   // the projected textures
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + kBridgeSpotProjUnit0 + k));
         glBindTexture(GL_TEXTURE_2D, 0);
     }
     // ...nor the probe array.
@@ -790,9 +1018,22 @@ std::uint64_t BridgePass::probe_signature(int probe) const {
     h.add(probe_origin_);
     h.add(box_handle_);
     h.add(capture_ambient_);
+    // The capture multiplies its diffuse by the _orm map's red scaled by this
+    // (bridge.frag u_ao_map). No other AO tuning field reaches a capture.
+    h.add(ao_.tuning().map_occlusion);
     for (const auto& sp : spots_) {
         h.add(sp.position); h.add(sp.direction);
         h.add(sp.cos_inner); h.add(sp.cos_outer); h.add(sp.range);
+        // The projected image is part of what a capture sees.
+        h.add(sp.project_mesh);
+        if (sp.project_mesh >= 0) {
+            h.add(sp.project_soft);
+            h.add(glm::vec3(sp.project_uv_min, sp.project_uv_max.x));
+            h.add(sp.project_uv_max.y);
+            h.add(sp.project_u); h.add(sp.project_v);
+            h.add(sp.project_roll);
+            h.add(spot_project_model_);
+        }
     }
     for (const auto& al : area_lights_) {
         h.add(al.center); h.add(al.half_u); h.add(al.half_v); h.add(al.range);
@@ -802,6 +1043,7 @@ std::uint64_t BridgePass::probe_signature(int probe) const {
     // Inputs only this probe reads.
     if (!layer) {
         h.add(scales_[static_cast<std::size_t>(s)]);
+        h.add(tints_[static_cast<std::size_t>(s)]);
         auto light = [&](const auto& l) {
             h.add(l.has_capture);
             h.add(l.has_capture ? l.capture_radiance[s] : l.radiance);
@@ -879,21 +1121,71 @@ void BridgePass::clear_material_overrides() {
     overrides_model_ = 0;
 }
 
-std::size_t BridgePass::set_spots(std::vector<BridgeSpot> spots) {
+void BridgePass::set_sky_shadow(unsigned long long model_handle, float strength,
+                                std::vector<int> excluded_meshes) {
+    // Strength reaches bridge.frag alone, so it never rebuilds the maps.
+    if (std::isfinite(strength)) sky_params_.x = std::clamp(strength, 0.0f, 2.0f);
+    std::sort(excluded_meshes.begin(), excluded_meshes.end());
+    excluded_meshes.erase(std::unique(excluded_meshes.begin(), excluded_meshes.end()),
+                          excluded_meshes.end());
+    // An input of the maps (update_sky_shadow compares it): a changed set
+    // rebuilds them, the same set again does not. With nothing excluded the
+    // model is moot, so it is not kept.
+    sky_excluded_ = std::move(excluded_meshes);
+    sky_excluded_model_ = sky_excluded_.empty() ? 0 : model_handle;
+}
+
+void BridgePass::clear_sky_shadow() {
+    sky_params_.x = kBridgeLighting.sky_shadow_strength;
+    sky_excluded_.clear();
+    sky_excluded_model_ = 0;
+}
+
+std::size_t BridgePass::set_spots(std::vector<BridgeSpot> spots,
+                                  unsigned long long project_model) {
     const std::size_t cap = static_cast<std::size_t>(kBridgeMaxSpots);
     const std::size_t dropped = spots.size() > cap ? spots.size() - cap : 0;
     if (dropped > 0) spots.resize(cap);
+    bool projects = false;
     for (auto& sp : spots) {
         const float len = glm::length(sp.direction);
         sp.direction = (std::isfinite(len) && len > 1e-6f)
             ? sp.direction / len : glm::vec3(0.0f, 0.0f, -1.0f);
         sp.cos_outer = std::min(sp.cos_outer, sp.cos_inner);
         freeze_capture_colour(sp);
+        // The projection: the ranges the lighting document accepts; anything
+        // unusable makes the spot a plain one (never a NaN in the shader).
+        const auto finite2 = [](glm::vec2 v) { return std::isfinite(v.x) && std::isfinite(v.y); };
+        const auto finite3 = [](glm::vec3 v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        };
+        if (sp.project_mesh >= 0 &&
+            (project_model == 0 || !std::isfinite(sp.project_soft) ||
+             !std::isfinite(sp.project_roll) || !finite2(sp.project_uv_min) ||
+             !finite2(sp.project_uv_max) || !finite3(sp.project_u) ||
+             !finite3(sp.project_v)))
+            sp.project_mesh = -1;
+        if (sp.project_mesh < 0) {
+            // One stored form for "plain", whatever came with it.
+            const BridgeSpot plain;
+            sp.project_mesh = -1;
+            sp.project_soft = plain.project_soft;
+            sp.project_uv_min = plain.project_uv_min;
+            sp.project_uv_max = plain.project_uv_max;
+            sp.project_u = plain.project_u;
+            sp.project_v = plain.project_v;
+            sp.project_roll = plain.project_roll;
+        } else {
+            sp.project_soft = std::clamp(sp.project_soft, 0.0f, 1.0f);
+            sp.project_roll = std::clamp(sp.project_roll, -90.0f, 90.0f);
+            projects = true;
+        }
     }
     // The probes hold the room lit by the spots' diffuse; the SANITISED list
     // is what probe_signature reads, so an alert change that re-pushes the
     // same list queues nothing.
     spots_ = std::move(spots);
+    spot_project_model_ = projects ? project_model : 0;
     return dropped;
 }
 
@@ -983,6 +1275,13 @@ void BridgePass::request_probe_capture() {
     probes_.abandon();
 }
 
+void BridgePass::model_reloaded(unsigned long long handle) {
+    model_boxes_.erase(handle);
+    std::erase_if(mesh_boxes_, [handle](const auto& kv) { return kv.first.first == handle; });
+    panels_.reload();
+    request_probe_capture();
+}
+
 void BridgePass::reset_probes() {
     capture_requested_ = false;
     storage_failed_ = false;
@@ -1011,12 +1310,14 @@ bool BridgePass::sync_probe_storage() {
 
 void BridgePass::swap_inputs(ProbeInputs& in) {
     std::swap(spots_, in.spots);
+    std::swap(spot_project_model_, in.spot_project_model);
     std::swap(area_lights_, in.areas);
     std::swap(glow_capture_model_, in.glow_capture_model);
     std::swap(glow_captures_, in.glow_captures);
     std::swap(overrides_model_, in.overrides_model);
     std::swap(overrides_, in.overrides);
     std::swap(scales_, in.scales);
+    std::swap(tints_, in.tints);
     std::swap(layer_states_, in.layer_states);
     std::swap(probe_origin_, in.origin);
     std::swap(capture_ambient_, in.ambient);
@@ -1025,7 +1326,8 @@ void BridgePass::swap_inputs(ProbeInputs& in) {
 void BridgePass::begin_probe(int probe) {
     snapshot_ = ProbeInputs{spots_, area_lights_, glow_capture_model_, glow_captures_,
                             overrides_model_, overrides_, scales_, layer_states_,
-                            probe_origin_, capture_ambient_};
+                            probe_origin_, capture_ambient_, spot_project_model_,
+                            tints_};
     snapshot_sig_ = probe_signature(probe);
     probes_.begin(probe);
 }
@@ -1096,10 +1398,11 @@ void BridgePass::draw_probe_face(int probe, const scenegraph::Camera& face_cam,
         ~CaptureFlag() { f = false; }
     };
     // A base is lit by the state's ambient (the unscaled bridge ambient x its
-    // probe scale); a layer by its members alone.
+    // probe scale x its probe tint); a layer by its members alone.
     Lighting scaled = lighting;
-    scaled.ambient = probe >= kBridgeStates ? glm::vec3(0.0f)
-                                            : lighting.ambient * probe_scale(probe);
+    scaled.ambient = probe >= kBridgeStates
+        ? glm::vec3(0.0f)
+        : lighting.ambient * probe_scale(probe) * probe_tint(probe);
     capture_probe_ = probe;
     CaptureFlag flag(capture_pass_);
     render(world, face_cam, pipeline, lookup, scaled, scenegraph::Pass::Bridge, 0);
@@ -1228,6 +1531,7 @@ bool BridgePass::update_box(const scenegraph::World& world,
         }
         box_handle_ = best->model_handle;
     }
+    box_world_ = best->world;
     const Aabb& local = model_box(best->model_handle, *best_model);
     if (!local.valid) {
         // No CPU geometry to bound: a box far beyond the room, so the
@@ -1251,6 +1555,186 @@ bool BridgePass::update_box(const scenegraph::World& world,
     return true;
 }
 
+// The static set's furniture as a height map from straight above, for
+// bridge.frag's overhead shadow (spec
+// docs/superpowers/specs/2026-12-16-bridge-overhead-shadow-design.md §5.1;
+// the maths is renderer/bridge_sky_shadow.h). The ceiling is measured, not
+// guessed, in three depth renders that share one top-down footprint:
+//   1. floor:   looking up from under the room, the lowest surface;
+//   2. ceiling: looking up again, skipping everything within head clearance
+//               of that floor, so the first surface overhead;
+//   3. shadow:  looking down, skipping everything at or above that ceiling.
+// Built once, and again only when an input changes (spec §5.2): the bridge
+// model, its world transform, its box, the seated eye, any static instance
+// the maps draw (its model or its world), the set of meshes that cast no
+// shadow, or a reload (invalidate_sky_shadow). A bridge with no real box gets
+// no shadow. Every piece of GL state changed here is put back.
+void BridgePass::update_sky_shadow(const scenegraph::World& world,
+                                   const ModelLookup& lookup) {
+    if (!sky_box_usable(box_min_, box_max_)) {
+        sky_valid_ = false;   // the maps are kept, unread, for the next real box
+        return;
+    }
+    // Every static instance the maps draw, in walk order (the same filter as
+    // walk_bridge_meshes): a prop that appears, goes or moves rebuilds.
+    Fnv1a statics;
+    world.for_each_visible_in_pass(scenegraph::Pass::Bridge,
+        [&](const scenegraph::Instance& inst) {
+            const assets::Model* m = lookup(inst.model_handle);
+            if (!m || !m->skeleton.bones.empty()) return;
+            statics.add(inst.model_handle);
+            statics.add(inst.world);
+        });
+    // (An empty excluded set, the usual case, copies without allocating.)
+    const SkyInputs inputs{box_handle_, box_world_, box_min_, box_max_, probe_origin_,
+                           statics.value(), sky_excluded_model_, sky_excluded_};
+    if (sky_valid_ && !sky_dirty_ && inputs == sky_built_) return;
+    GLint prev_tex0 = 0, prev_active = 0, prev_program = 0, prev_vao = 0, prev_depth_func = 0;
+    GLboolean prev_depth_mask = GL_TRUE;
+    GLdouble prev_clear_depth = 1.0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex0);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prev_program);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
+    glGetIntegerv(GL_DEPTH_FUNC, &prev_depth_func);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &prev_depth_mask);
+    glGetDoublev(GL_DEPTH_CLEAR_VALUE, &prev_clear_depth);
+    const GLboolean prev_depth_test = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean prev_blend = glIsEnabled(GL_BLEND);
+    const GLboolean prev_cull = glIsEnabled(GL_CULL_FACE);
+    constexpr int kSize = kBridgeLighting.sky_shadow_map_size;
+    if (!sky_shader_) {
+        sky_shader_ = std::make_unique<Shader>(
+            "#version 410 core\n"
+            "layout(location = 0) in vec3 a_position;\n"
+            "uniform mat4 u_model;\n"
+            "uniform mat4 u_vp;\n"
+            "out float v_z;\n"
+            "void main() {\n"
+            "    vec4 w = u_model * vec4(a_position, 1.0);\n"
+            "    v_z = w.z;\n"
+            "    gl_Position = u_vp * w;\n"
+            "}\n",
+            "#version 410 core\n"
+            "in float v_z;\n"
+            "uniform int u_mode;          // 0 floor, 1 ceiling, 2 shadow\n"
+            "uniform sampler2D u_ref;     // 1: the floor map; 2: the ceiling map\n"
+            "uniform float u_zb;          // height of depth 0 in an upward map\n"
+            "uniform float u_range;\n"
+            "uniform float u_clear;       // 1: head clearance; 2: ceiling margin\n"
+            "void main() {\n"
+            "    if (u_mode == 0) return;\n"
+            "    float d = texture(u_ref, gl_FragCoord.xy / float(textureSize(u_ref, 0).x)).r;\n"
+            "    float h = u_zb + d * u_range;\n"
+            "    if (u_mode == 1 && v_z < h + u_clear) discard;\n"
+            "    if (u_mode == 2 && d < 1.0 && v_z > h - u_clear) discard;\n"
+            "}\n");
+        for (std::uint32_t* t : {&sky_floor_tex_, &sky_ceil_tex_, &sky_tex_}) {
+            glGenTextures(1, t);
+            glBindTexture(GL_TEXTURE_2D, *t);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, kSize, kSize, 0,
+                         GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+            const GLint filter = t == &sky_tex_ ? GL_LINEAR : GL_NEAREST;
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+            const float open[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+            glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, open);
+        }
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glGenFramebuffers(1, &sky_fbo_);
+    }
+    const glm::vec3 half = glm::max(0.5f * (box_max_ - box_min_), glm::vec3(1.0f));
+    const float zb = box_min_.z - 1.0f, zt = box_max_.z + 1.0f;
+    const float range = zt - zb;
+    // One footprint for all three maps: x, y to -1..1 over the box; depth
+    // 0..1 rising with height (up) or falling with it (down).
+    const glm::mat4 up_vp = sky_top_down(box_min_, box_max_, true);
+    sky_vp_ = sky_top_down(box_min_, box_max_, false);
+    sky_range_ = range;
+    sky_scale_ = glm::vec2(0.5f / half.x, 0.5f / half.y);
+
+    GLint prev_fbo = 0, vp[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+    glGetIntegerv(GL_VIEWPORT, vp);
+    glBindFramebuffer(GL_FRAMEBUFFER, sky_fbo_);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    glViewport(0, 0, kSize, kSize);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glClearDepth(1.0);
+    sky_shader_->use();
+    sky_shader_->set_int("u_ref", 0);
+    sky_shader_->set_float("u_zb", zb);
+    sky_shader_->set_float("u_range", range);
+    glActiveTexture(GL_TEXTURE0);
+    auto draw_pass = [&](std::uint32_t target, int mode, const glm::mat4& m,
+                         std::uint32_t ref, float clear) {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, target, 0);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glBindTexture(GL_TEXTURE_2D, ref);
+        sky_shader_->set_int("u_mode", mode);
+        sky_shader_->set_mat4("u_vp", m);
+        sky_shader_->set_float("u_clear", clear);
+        walk_bridge_meshes(world, lookup, scenegraph::Pass::Bridge, 0,
+            [&](const assets::Model& m, const assets::Mesh& mesh, const assets::Material& mat,
+                const glm::mat4& w, unsigned long long mh) {
+                if (mat.blend_enabled) return;
+                // "Casts no shadow": left out of the shadow map only. It
+                // still counts when the floor and the ceiling are measured.
+                // An index outside the model's meshes matches nothing.
+                if (mode == 2 && sky_excluded_model_ != 0 && mh == sky_excluded_model_ &&
+                    std::binary_search(sky_excluded_.begin(), sky_excluded_.end(),
+                                       static_cast<int>(&mesh - m.meshes.data())))
+                    return;
+                sky_shader_->set_mat4("u_model", w);
+                glBindVertexArray(mesh.vao());
+                glDrawElements(GL_TRIANGLES, mesh.index_count(), GL_UNSIGNED_INT, nullptr);
+            });
+    };
+    draw_pass(sky_floor_tex_, 0, up_vp, 0, 0.0f);
+    // Head clearance from the seated eye's height over the floor under it
+    // (read from the floor map); sky_head_clearance holds the rule.
+    float floor_at_eye = box_min_.z;
+    {
+        const glm::vec4 q = up_vp * glm::vec4(probe_origin_, 1.0f);
+        const int px = std::clamp(static_cast<int>((q.x * 0.5f + 0.5f) * kSize), 0, kSize - 1);
+        const int py = std::clamp(static_cast<int>((q.y * 0.5f + 0.5f) * kSize), 0, kSize - 1);
+        float d = 1.0f;
+        glReadPixels(px, py, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &d);
+        if (d < 1.0f) floor_at_eye = zb + d * range;
+    }
+    const float clearance = sky_head_clearance(
+        probe_origin_.z, floor_at_eye, range, kBridgeLighting.sky_shadow_clearance);
+    sky_reach_ = clearance;
+    draw_pass(sky_ceil_tex_, 1, up_vp, sky_floor_tex_, clearance);
+    draw_pass(sky_tex_, 2, sky_vp_, sky_ceil_tex_,
+              kBridgeLighting.sky_shadow_ceiling_margin * range);
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
+    glViewport(vp[0], vp[1], vp[2], vp[3]);
+    auto put_back = [](GLenum cap, GLboolean on) { on ? glEnable(cap) : glDisable(cap); };
+    put_back(GL_DEPTH_TEST, prev_depth_test);
+    put_back(GL_BLEND, prev_blend);
+    put_back(GL_CULL_FACE, prev_cull);
+    glDepthFunc(static_cast<GLenum>(prev_depth_func));
+    glDepthMask(prev_depth_mask);
+    glClearDepth(prev_clear_depth);
+    glBindVertexArray(static_cast<GLuint>(prev_vao));
+    glUseProgram(static_cast<GLuint>(prev_program));
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prev_tex0));   // unit 0 is active
+    glActiveTexture(static_cast<GLenum>(prev_active));
+    sky_built_ = inputs;
+    sky_dirty_ = false;
+    sky_valid_ = true;
+    ++sky_builds_;
+}
+
 float BridgePass::highlight_phase() const {
     // Phase in [0, 1) of the 1 Hz selection pulse. Wrapped in double before
     // the narrowing so a long-running steady_clock never loses float
@@ -1261,6 +1745,24 @@ float BridgePass::highlight_phase() const {
                 std::chrono::steady_clock::now().time_since_epoch()).count();
     }
     return static_cast<float>(t - std::floor(t));
+}
+
+void BridgePass::apply_settings(const BridgeSettings& s) {
+    set_alert_ambient_scale(s.alert_ambient_scale);
+    set_alert_ambient_tint(s.alert_ambient_tint);
+    set_alert_level(s.alert_level);
+    set_ao_settings(ao_settings_for(s.quality));
+    set_ao_tuning(s.ao_tuning);
+    set_debug_view(static_cast<BridgeDebugView>(s.debug_view));
+    set_highlight(s.highlight_model, s.highlight_selected, s.highlight_hover);
+    set_probe_origin(s.probe_origin);
+    set_probe_scales(s.probe_scales);
+    set_probe_tints(s.probe_tints);
+    set_wall_time(s.wall_time);
+    set_viewscreen_model(s.viewscreen_model);
+    set_viewscreen_off_texture(s.viewscreen_off_texture);
+    set_viewscreen_brightness(s.viewscreen_brightness);
+    set_pbr_enabled(s.pbr_enabled);
 }
 
 }  // namespace renderer

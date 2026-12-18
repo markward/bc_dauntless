@@ -124,6 +124,25 @@ def gtest_prefixes(ctest_json):
     return out
 
 
+#: Windows caps a command line at 32,767 characters, and the negative filter
+#: of a binary with hundreds of deep cases (renderer_tests) comes close.
+FILTER_ARG_MAX = 8000
+
+
+def gtest_filter_arg(filt, name, artefacts=None):
+    """The argument that applies `filt`: the filter itself, or, when it is
+    longer than FILTER_ARG_MAX, a --gtest_flagfile holding it (written to the
+    artefact dir, else a temp file), which gtest reads like the command line."""
+    if len(filt) <= FILTER_ARG_MAX:
+        return filt
+    import tempfile
+    d = artefacts or tempfile.mkdtemp(prefix="gate-flags-")
+    path = os.path.join(d, "gtest_flags_%s.txt" % name)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(filt + "\n")
+    return "--gtest_flagfile=" + path
+
+
 def ctest_to_gtest(ctest_json):
     """{ctest name: (binary basename, gtest name)}."""
     out = {}
@@ -131,7 +150,7 @@ def ctest_to_gtest(ctest_json):
         cmd = t.get("command") or []
         filt = [a[len("--gtest_filter="):] for a in cmd[1:] if a.startswith("--gtest_filter=")]
         if cmd and filt:
-            out[t.get("name", "")] = (os.path.basename(cmd[0]), filt[0])
+            out[t.get("name", "")] = (gt.binary_name(cmd[0]), filt[0])
     return out
 
 
@@ -434,7 +453,7 @@ def run_inproc(root, deep=None, artefacts=None):
         env.update(extra)
         if root:
             env["DAUNTLESS_GAME_DIR"] = root
-        name = os.path.basename(exe)
+        name = gt.binary_name(exe)
         args = [exe]
         if deep is not None:
             names = gt.parse_gtest_list(subprocess.run(
@@ -447,7 +466,7 @@ def run_inproc(root, deep=None, artefacts=None):
                       % (name, ", ".join(lost)), flush=True)
                 error = True
             if mine:
-                args.append(gt.gtest_filter(mine))
+                args.append(gtest_filter_arg(gt.gtest_filter(mine), name, artefacts))
         try:
             proc = subprocess.run(args, cwd=ROOT, env=env, text=True,
                                   capture_output=True, timeout=INPROC_TIMEOUT_S)
@@ -470,9 +489,13 @@ def run_inproc(root, deep=None, artefacts=None):
     return failed, skipped, error
 
 
+# Never a bare -j: this machine is shared and used for perf captures.
+BUILD_JOBS = "6"
+
+
 def build_native():
-    print("== build (cmake --build build -j) ==", flush=True)
-    proc = _run(["cmake", "--build", "build", "-j"])
+    print("== build (cmake --build build -j %s) ==" % BUILD_JOBS, flush=True)
+    proc = _run(["cmake", "--build", "build", "-j", BUILD_JOBS])
     if proc.returncode != 0:
         sys.stdout.write((proc.stdout + proc.stderr)[-3000:])
         print("  !! native build failed", flush=True)
@@ -536,8 +559,6 @@ def main():
     current = set()
     skipped = set()
     harness_error = False
-    root = content_root() if do_inproc or do_ctest else None
-    mods_root_path = mods_root() if do_inproc or do_ctest else None
     deep_gtest = gt.load_deep_gtest()
 
     def _phase(name, t0):
@@ -548,6 +569,11 @@ def main():
         if not build_native():
             return 2
         _phase("build", t0)
+    # After the build: engine.paths imports _dauntless_host, so on a tree
+    # with no build yet the lookup fails and reads as "no content root" --
+    # the asset-backed gtests then skip and the skip check switches off.
+    root = content_root() if do_inproc or do_ctest else None
+    mods_root_path = mods_root() if do_inproc or do_ctest else None
     if do_pytest:
         t0 = time.time()
         f, err = run_pytest(tier, art)

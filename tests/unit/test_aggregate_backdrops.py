@@ -154,3 +154,116 @@ def test_aggregate_passes_through_tile_and_span():
     assert result[0]["v_tile"] == 11.0
     assert result[0]["h_span"] == 0.3025
     assert result[0]["v_span"] == 0.605
+
+
+# ---- host_loop._aggregate_backdrops memo (Stage 11+12 Task D4) -----------
+
+class _Sky:
+    """Counts the procedural projection and lets a test pick the model."""
+
+    def __init__(self, mp):
+        from engine import host_loop
+        from engine.appc import sky_projection as sp
+        self.host_loop = host_loop
+        self.calls = 0
+        self.model = {"systems": [], "id": 1}
+        self.on = True
+        mp.setattr(host_loop.r, "procedural_sky_enabled", lambda: self.on)
+        mp.setattr(sp, "load_sector_model", lambda: self.model)
+        mp.setattr(sp, "vantage_for_set", lambda s, m: (0.0, 0.0, 0.0))
+
+        def project(vantage, model):
+            self.calls += 1
+            return [{"kind": "star", "n": self.calls}]
+        mp.setattr(sp, "project_sky", project)
+        host_loop._backdrop_memo_clear()
+
+    def agg(self, pSet):
+        return self.host_loop._aggregate_backdrops(pSet)
+
+
+@pytest.fixture
+def sky(monkeypatch):
+    s = _Sky(monkeypatch)
+    yield s
+    s.host_loop._backdrop_memo_clear()
+
+
+def _named_set(name):
+    import App
+    pSet = App.SetClass_Create()
+    pSet.SetName(name)
+    return pSet
+
+
+def test_memo_hit_skips_projection(sky):
+    pSet = _named_set("Vesuvi6")
+    first = sky.agg(pSet)
+    assert sky.agg(pSet) is first
+    assert sky.calls == 1
+
+
+def test_toggle_change_misses(sky):
+    pSet = _named_set("Vesuvi6")
+    on = sky.agg(pSet)
+    sky.on = False
+    off = sky.agg(pSet)          # stock BC: this set's authored backdrops
+    assert off == [] and off is not on
+    sky.on = True
+    again = sky.agg(pSet)
+    assert sky.calls == 2 and again is not on and again == [
+        {"kind": "star", "n": 2}]
+
+
+def test_set_change_misses(sky):
+    a, b = _named_set("Vesuvi6"), _named_set("Vesuvi5")
+    first = sky.agg(a)
+    second = sky.agg(b)
+    assert sky.calls == 2 and second is not first
+    assert sky.agg(a) is not first      # a single-entry memo: a went stale
+    assert sky.calls == 3
+
+
+def test_model_reload_misses(sky):
+    pSet = _named_set("Vesuvi6")
+    first = sky.agg(pSet)
+    sky.model = {"systems": [], "id": 2}     # load_sector_model reloaded
+    second = sky.agg(pSet)
+    assert sky.calls == 2 and second is not first
+
+
+def test_push_skipped_when_same_list_object(sky):
+    pSet = _named_set("Vesuvi6")
+    pushed = []
+
+    class R:
+        set_backdrops = staticmethod(pushed.append)
+
+    hl = sky.host_loop
+    lst = sky.agg(pSet)
+    hl._push_backdrops(R, lst)
+    hl._push_backdrops(R, sky.agg(pSet))
+    assert len(pushed) == 1 and pushed[0] is lst
+    hl._push_backdrops(R, [{"kind": "star"}])    # a different list: pushed
+    assert len(pushed) == 2
+
+
+def test_authored_backdrop_added_later_is_seen(sky):
+    """The memo must give exactly today's backdrops: the authored branch is
+    a view of a mutable set."""
+    sky.on = False
+    pSet = _named_set("Vesuvi6")
+    assert sky.agg(pSet) == []
+    s = __import__("App").StarSphere_Create()
+    s.SetTextureFileName("data/stars.tga")
+    pSet.AddBackdropToSet(s, "stars")
+    got = sky.agg(pSet)
+    expected = sky.host_loop._authored_backdrops(pSet)
+    assert got == expected
+
+
+def test_memo_cleared_by_reset_mission_state(sky):
+    pSet = _named_set("Vesuvi6")
+    first = sky.agg(pSet)
+    sky.host_loop.reset_mission_state()
+    assert sky.agg(pSet) is not first

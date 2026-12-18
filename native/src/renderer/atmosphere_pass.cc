@@ -59,7 +59,7 @@ void AtmospherePass::render(const scenegraph::World& world, const scenegraph::Ca
     });
     if (todo.empty()) return;
 
-    if (!shell_) shell_.emplace(assets::upload_mesh(assets::build_geosphere(kShellLevel, 1.0f)));
+    if (!shell_) shell_.emplace(assets::upload_mesh_now(assets::build_geosphere(kShellLevel, 1.0f)));
 
     const glm::mat4 view = cam.view_matrix();
     const glm::mat4 proj = cam.proj_matrix();

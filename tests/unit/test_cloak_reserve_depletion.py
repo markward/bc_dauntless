@@ -6,6 +6,7 @@ docs/superpowers/specs/2026-07-07-cloak-survival-resource-design.md."""
 import App
 from engine.appc.subsystems import CloakingSubsystem, PowerSubsystem
 from engine.appc.properties import PowerProperty
+from tests.helpers import sub_members
 from tests.helpers.subsystem_stage import tick_subsystem
 
 
@@ -23,9 +24,11 @@ def _powered_ship(output=1500.0):
     return ship, power
 
 
-def _cloak_on(ship, drain=1000.0):
+def _cloak_on(ship):
+    """The class's reserve drain, 1000 pw/s (T20 slice 20-Xa: the put of
+    that same constant dropped, 20-NC review Y m-4)."""
     cloak = CloakingSubsystem("Cloaking Device")
-    cloak.CLOAK_RESERVE_DRAIN_PER_SECOND = drain
+    assert sub_members.get(cloak, "CLOAK_RESERVE_DRAIN_PER_SECOND") == 1000.0
     ship.SetCloakingSubsystem(cloak)   # the ship's cloak (also a consumer)
     return cloak
 
@@ -34,7 +37,7 @@ def test_cloak_drains_reserve_at_full_rate_not_conduit_throttled():
     # Backup conduit is 300/s; the direct-from-reserve draw must ignore it and
     # pull the full 1000/s. Reactor off so we measure pure draw.
     ship, power = _powered_ship(output=0.0)
-    cloak = _cloak_on(ship, drain=1000.0)
+    cloak = _cloak_on(ship)
     power.SetBackupBatteryPower(50000.0)
     cloak.InstantCloak()
     for _ in range(60):                       # 1 s at 60 Hz
@@ -50,7 +53,7 @@ def test_healthy_reactor_sustains_cloak():
     # straight into the backup reserve (the native recharge fills main
     # first) -- otherwise "reactor health" would be inert to the reserve.
     ship, power = _powered_ship(output=1500.0)
-    cloak = _cloak_on(ship, drain=1000.0)
+    cloak = _cloak_on(ship)
     power.SetMainBatteryPower(power.GetMainBatteryLimit())   # main full -> spill to backup
     power.SetBackupBatteryPower(3000.0)   # low reserve: would drain dry in 3s without refill
     cloak.StartCloaking()
@@ -83,7 +86,7 @@ def test_damaged_reactor_depletes_reserve_and_forces_decloak():
     reserve_seed = 2000.0
     ship, power = _powered_ship(output=1500.0)
     power.SetCondition(power.GetMaxCondition() * 0.30)   # damaged reactor -> ~450/s output
-    cloak = _cloak_on(ship, drain=1000.0)
+    cloak = _cloak_on(ship)
     power.SetMainBatteryPower(power.GetMainBatteryLimit())   # main full -> spill to backup
     power.SetBackupBatteryPower(reserve_seed)            # small reserve
     cloak.StartCloaking()

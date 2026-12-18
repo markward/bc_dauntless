@@ -105,6 +105,38 @@ def encode_b64(edits: list) -> str:
     return base64.b64encode(encode(edits)).decode("ascii")
 
 
+def encode_added(shapes: list) -> bytes:
+    """BSA1: whole shapes the fix ADDS. Per shape: kind (0 = fresh, 1 = copy
+    of `template`'s block, which a copy requires), template block (0xFFFFFFFF
+    for kind 0), UTF-8 name, then vertices (position via `_position`, so
+    never a literal; UV0 via `_uv`) and triangles."""
+    out = bytearray(b"BSA1")
+    out += _u16(len(shapes), "added shape count")
+    for s in shapes:
+        kind, template = s["kind"], s["template"]
+        if kind not in (0, 1):
+            raise ShapeDiffError(f"added shape kind {kind} is neither 0 nor 1")
+        if kind == 1 and template is None:
+            raise ShapeDiffError("a copy added shape (kind 1) needs a template block")
+        if template is None:
+            template = 0xFFFFFFFF
+        if not 0 <= template <= 0xFFFFFFFF:
+            raise ShapeDiffError(f"added shape template {template} does not fit in 32 bits")
+        name = s["name"].encode("utf-8")
+        out += struct.pack("<BI", kind, template) + _u16(len(name), "added shape name length") + name
+        out += _u16(len(s["vertices"]), "added vertex count")
+        out += _u16(len(s["triangles"]), "added triangle count")
+        for pos, uv0 in s["vertices"]:
+            out += _position(pos) + _uv(uv0)
+        for t in s["triangles"]:
+            out += b"".join(_u16(i, "triangle index") for i in t)
+    return bytes(out)
+
+
+def encode_added_b64(shapes: list) -> str:
+    return base64.b64encode(encode_added(shapes)).decode("ascii")
+
+
 def encode_smoothing(records: list) -> bytes:
     """BSM1: authored hard/soft edges per shape, over FINAL vertex indices
     (a < b, strictly ascending, no pair in both lists). Indices only -- no

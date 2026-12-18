@@ -21,6 +21,7 @@ fallback nothing and stock BC's absolute behaviour returns on its own. That is
 asserted below — if someone "helpfully" adds a flag check to the wrapper, these
 tests still pass, but the module regains a rule it deliberately does not own.
 """
+from tests.helpers import sub_members as _sm
 import App
 import pytest
 
@@ -33,19 +34,15 @@ from engine.appc.subsystems import (
     HullSubsystem, ShieldSubsystem, CloakingSubsystem, SensorSubsystem,
 )
 from tests.helpers.cloak_geometry import inside_gu, outside_gu
+from tests.helpers.native_push import setattr_pushed
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
-# A test marked native_switch_zero checks the Python sensor rules with a
-# double only the Python sees (a monkeypatched flag or dial entry, a fake
-# nebula or cache spy): DAUNTLESS_NATIVE_COMBAT=0, now the switch defaults on
-# (fire control native only, R1; tests/helpers/native_off.py). Every other
-# test here runs on the default.
-from tests.helpers.native_off import native_switch_zero  # noqa: E402,F401
 
 
 def _reset_app_state():
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 @pytest.fixture(autouse=True)
@@ -63,15 +60,15 @@ def _kitted_ship(x, y, z, cloak=False, sensor_range=None):
     authored range rather than the sensor-less `sensorless_range_gu` dial."""
     s = ShipClass()
     s.SetTranslateXYZ(x, y, z)
-    s._hull = HullSubsystem("H")
-    s._hull.SetMaxCondition(1000.0)
-    s._shield_subsystem = ShieldSubsystem("Shd")
+    ship_members.put(s, _hull=HullSubsystem("H"))
+    s.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(s, _shield_subsystem=ShieldSubsystem("Shd"))
     if cloak:
         s.SetCloakingSubsystem(CloakingSubsystem("Cloaking Device"))
     if sensor_range is not None:
         sen = SensorSubsystem("Sensors")
-        sen._max_condition = 100.0
-        sen._condition = 100.0
+        _sm.put(sen, _max_condition=100.0)
+        _sm.put(sen, _condition=100.0)
         sen.SetBaseSensorRange(sensor_range)
         s.SetSensorSubsystem(sen)
     return s
@@ -80,7 +77,7 @@ def _kitted_ship(x, y, z, cloak=False, sensor_range=None):
 def _wire_select_target(ours, *target_names):
     from AI.Preprocessors import SelectTarget
     pp = PreprocessingAI_Create(ours, "SelectPP")
-    pp._has_focus = True
+    ai_fields.set(pp, "_has_focus", True)
     grp = ObjectGroup()
     for n in target_names:
         grp.AddName(n)
@@ -160,12 +157,11 @@ def test_dead_cloaked_ship_is_not_acquired():
     assert inst.FindGoodTarget() is None
 
 
-@pytest.mark.usefixtures("native_switch_zero")
 def test_contest_off_restores_absolute_cloak_with_no_flag_check_here(monkeypatch):
     """Stock BC returns WITHOUT this module consulting the flag: can_detect
     rejects the cloaked contact during enumeration, so the fallback sees nothing.
     Patched on sensor_detection deliberately — see the module docstring."""
-    monkeypatch.setattr(sd, "ENHANCED_SENSOR_CONTEST", False)
+    setattr_pushed(monkeypatch, sd, "ENHANCED_SENSOR_CONTEST", False)
     inst, _bandit, _ = _scene(inside_gu())
     assert inst.FindGoodTarget() is None
 
@@ -178,7 +174,7 @@ def test_offline_sensors_acquire_nothing_even_point_blank():
     App.g_kSetManager._sets["S"] = pSet
     ours = _kitted_ship(0, 0, 0, sensor_range=2000.0)
     ours.SetName("Ours")
-    ours.GetSensorSubsystem()._condition = 20.0     # below the 25% cutoff
+    _sm.put(ours.GetSensorSubsystem(), _condition=20.0)     # below the 25% cutoff
     pSet.AddObjectToSet(ours, "Ours")
     bandit = _kitted_ship(1.0, 0, 0, cloak=True)
     bandit.SetName("Bandit")

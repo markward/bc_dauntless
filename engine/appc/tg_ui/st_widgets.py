@@ -6,6 +6,7 @@ exist so Bridge/*MenuHandlers.CreateMenus() completes with real objects.
 """
 from engine.appc.characters import STButton, STMenu
 from engine.appc.tg_ui.widgets import TGPane
+from engine.appc.radar import _RadarDisplay
 from engine.appc.windows import _STStylizedWindow
 
 
@@ -41,7 +42,7 @@ class STCharacterMenu(STMenu):
     # `pChild = pMenu.GetFirstChild(); while pChild: ... pChild =
     # pMenu.GetNextChild(pChild)`. STMenu (the base class) has no
     # GetFirstChild/GetNextChild, so those calls resolved to a truthy
-    # TGObject.__getattr__ _Stub and the `while pChild:` loop never
+    # _Stub (TGObject's catch-all, since removed) and the `while pChild:` loop never
     # terminated (confirmed live: Sub-step 3a probe hung). Mirrors
     # STTargetMenu's identical override in engine/appc/target_menu.py.
     def GetFirstChild(self):
@@ -143,7 +144,7 @@ class STWarpButton(STButton):
     # deliberately barred warp, so the engine is what held the invariant.
     #
     # Unimplemented, the button was live with no course plotted. Clicking it
-    # greyed the Helm menu (host_loop.engage_warp, matching WarpPressed) while
+    # greyed the Helm menu (warp_button.engage, matching WarpPressed) while
     # execute_warp no-opped for want of a destination — and the re-enable is
     # scheduled INSIDE the warp sequence, so the menu never came back.
     #
@@ -356,7 +357,7 @@ class STSubPane(TGPane):
         (QuickBattle.py:1587) and drives the Low/Medium/High radio state
         through `g_pAIMenu.GetButtonW(label).SetChosen(n)` (:2485-2487,
         :2545-2555). Without this override the lookup fell through
-        TGObject.__getattr__ to a truthy _Stub and every SetChosen was a
+        TGObject's catch-all (since removed) to a truthy _Stub and every SetChosen was a
         silent no-op.
 
         Linear scan over TGPane's `_children` rather than a parallel
@@ -473,7 +474,11 @@ def STButton_Cast(obj):
 
 
 def STStylizedWindow_Cast(obj):
-    return obj if isinstance(obj, _STStylizedWindow) else None
+    """Strict cast. Our radar shim is not an _STStylizedWindow, but BC's
+    RadarDisplay derives STStylizedWindow (app_surface_generated
+    'RadarDisplay') and ResizeTacticalEngineer:1692 casts the radar this way
+    and reads GetHeight() unguarded, so it casts too."""
+    return obj if isinstance(obj, (_STStylizedWindow, _RadarDisplay)) else None
 
 
 def STRoundedButton_Cast(obj):
@@ -496,9 +501,11 @@ def SortedRegionMenu_Cast(obj):
     """Lenient pass-through, same rationale as characters.STMenu_Cast:
     SDK chains the result without null-guarding (Systems/Utils.py:70
     `pSystemMenu.ClearInfo()`, MissionLib.py:2613 `assert pMenu`), and the
-    input is often a plain STMenu auto-vivified by GetSubmenuW. Real
-    SortedRegionMenus cast cleanly; other objects flow through so their
-    TGObject stub-__getattr__ absorbs the follow-up calls."""
+    input may be a plain STMenu (GetSubmenuW is strict: it returns an
+    existing submenu). Real SortedRegionMenus cast cleanly; other objects
+    flow through and, since Stage 4d, answer only their own class's BC
+    names: a SortedRegionMenu-only call on one raises AttributeError (BC
+    would crash on that wrong-class cast too)."""
     if isinstance(obj, SortedRegionMenu):
         return obj
     if obj is None:

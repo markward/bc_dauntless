@@ -8,7 +8,8 @@ BC's goal system has three entry points, all of which bottom out on the XO
   * ``MissionLib.DeleteAllGoals`` (pure Python) — ``KillChildren()``.
 
 Our ``Episode`` never implemented ``RegisterGoal``/``RemoveGoal`` (they fell
-through ``TGObject.__getattr__`` to a silent ``_Stub``), so objectives never
+through ``TGObject``'s catch-all ``__getattr__``, since removed, to a silent
+``_Stub``), so objectives never
 appeared and the mission's goal calls were no-ops. This module replicates the
 ``RegisterGoal`` side — the one Episode method ``AddGoal`` drives — and shares
 the submenu/label lookup so the button labels match what ``RemoveGoal`` looks
@@ -88,10 +89,10 @@ def goal_label(goal_id, *databases):
 # Episode8.Initialize preloads them with LoadDatabaseSound.
 _GOAL_AUDIO_SUFFIX = "Audio"
 _HANDLER = __name__ + ".GoalClicked"
-# Event type, allocated lazily and forgotten by reset(): App._next_event_type_id
-# restarts at 1200 on every mission swap (host_loop.reset_sdk_globals), so a
-# type cached across a swap could be handed to the next mission for its own
-# event, and a goal click would reach that mission's handler.
+# Event type, allocated lazily and forgotten by reset(). App._next_event_type_id
+# now counts up for the whole process and a mission start never resets it
+# (only tests/conftest.py does, per test), so forgetting the cached type is no
+# longer needed for safety; it is kept as a harmless leftover.
 _goal_event_type = None
 _xo_registered = None  # (XO object, event type) our handler is registered for
 

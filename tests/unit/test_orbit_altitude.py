@@ -16,6 +16,11 @@ from engine import orbit_altitude as oa
 from engine.appc.planet import Planet_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ImpulseEngineSubsystem
+from tests.helpers import ship_members
+
+# The tests below read what an earlier one left: the gate tiers keep this
+# file whole (tests/helpers/gate_tiers.is_ordered).
+pytestmark = pytest.mark.ordered
 
 
 # ── Pure function ─────────────────────────────────────────────────────────────
@@ -38,8 +43,7 @@ def test_constants():
 
 def _reset_app_state():
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 @pytest.fixture
@@ -60,9 +64,9 @@ def _ship_and_planet(radius, distance):
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ship = ShipClass(); ship.SetName("Player")
-    ship._hull = HullSubsystem("H"); ship._hull.SetMaxCondition(1000.0)
-    ship._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    ship._impulse_engine_subsystem.SetMaxSpeed(120.0)
+    ship_members.put(ship, _hull=HullSubsystem("H")); ship.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(ship, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    ship.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
     pSet.AddObjectToSet(ship, "Player")
     planet = Planet_Create(float(radius), "colony.nif")
     planet.SetName("Haven")

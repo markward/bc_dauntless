@@ -2,13 +2,11 @@
 the kernel ports that override (native combat phase 2, Task 6; controller
 Ruling C2).
 
-The K2 driver (engine/appc/native_combat.py, `_k2_flag`) flags a class only
-when one of its role's names resolves to a method from OUTSIDE the engine
-package, or to something other than what it resolved to when K2 first saw
-the class. An engine class that overrides a stood-in method (a new
-`ShipClass.GetScale`, a `Planet.GetRadius`) is therefore trusted: the
-kernel computes the stock role's answer from the mirror, and nothing at run
-time would notice the engine's own override. This guard closes that hole
+The K2 kernel computes the stock role's answer from the mirror for every
+class with a row and obeys no override (Stage 3b, the Appc contract: a mod's
+or a test's override is not honoured). An engine class that overrides a
+stood-in method (a new `ShipClass.GetScale`, a `Planet.GetRadius`) would
+therefore go unnoticed at run time: this guard closes that hole
 statically.
 
 For every subclass of ObjectClass and ShipSubsystem defined in `engine/`
@@ -67,8 +65,8 @@ ROLES = (
 # this definition.
 ALLOWED = {
     "engine.appc.objects.DamageableObject.IsDead":
-        "ported: the mirror's per-object has_real_is_dead flag "
-        "(implements(obj, 'IsDead')) makes the kernel read the row's "
+        "ported: the mirror's per-object is_damageable fact "
+        "(isinstance(obj, DamageableObject)) makes the kernel read the row's "
         "`_dead` exactly as DamageableObject.IsDead does, and ASK is_dead "
         "for a target without it",
     "engine.appc.characters.CharacterClass.IsHidden":
@@ -79,7 +77,7 @@ ALLOWED = {
     "engine.appc.ai.ProximityCheck.GetRadius":
         "unreachable: GetRadius is read only for a bank's TARGET (the sphere "
         "tier's world_radius). A ProximityCheck has no real IsDead "
-        "(has_real_is_dead 0), so the kernel ASKs is_dead, the stub reads "
+        "(is_damageable 0), so the kernel ASKs is_dead, the stub reads "
         "dead and the bank stops before any trace; a ProximityCheck is never "
         "a ship, a bank, a system or a locked subsystem",
 }
@@ -151,14 +149,6 @@ def test_role_table_is_the_headers():
     common, roles = _header_roles()
     assert common == SUBSYSTEM_NAMES
     assert roles == {cls: names for _m, cls, names in ROLES}
-
-
-def test_role_table_is_the_drivers():
-    """... and the driver's (native_combat._K2_ROLES), so the guard checks
-    what the driver snapshots."""
-    from engine.appc import native_combat as nc
-    driver = {cls: tuple(names) for _r, _m, cls, names in nc._K2_ROLES}
-    assert driver == {cls: _names(i) for i, (_m, cls, _n) in enumerate(ROLES)}
 
 
 SUBSYSTEM_ROLES = 5

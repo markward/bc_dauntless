@@ -33,6 +33,8 @@ _CLAIMS = {
     "ai.plainai.wingmoveto": _WINGS / "AI" / "PlainAI" / "WingMoveTo.py",
     "conditions.conditionwing": _WINGS / "Conditions" / "ConditionWing.py",
     "dauntlesswings": _WINGS / "DauntlessWings.py",
+    # Kobayashi Maru's debug log; KM's copy needs Windows' `nt` (bcdebug.py).
+    "bcdebug": _HERE / "bcdebug.py",
 }
 
 _noted: list = []

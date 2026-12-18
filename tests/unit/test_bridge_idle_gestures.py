@@ -202,9 +202,97 @@ def test_build_sequence_clips_runs_the_builder_in_the_presentation_scope(
     fake = types.ModuleType("fake_anim_mod")
     fake.Foo = builder
     monkeypatch.setitem(sys.modules, "fake_anim_mod", fake)
-    s1 = App.g_kSystemWrapper._rng.getstate()
+    import _dauntless_host as _h
+    s1 = _h.rng_state()
     clips = build_sequence_clips("fake_anim_mod.Foo", object(),
                                  _AnimMgr({"lean_0": "lean_0.nif"}))
     assert clips == [("lean_0.nif", 0.0)]
     assert seen == [True]
-    assert App.g_kSystemWrapper._rng.getstate() == s1
+    assert _h.rng_state() == s1
+
+
+# --- Unused BC fidgets added to the idle rotation (OUR design) ---------------
+
+_EG = "engine.bridge_extra_gestures."
+
+
+class _Named(_Char):
+    def __init__(self, name, registrations=(), standing=1):
+        super().__init__(list(registrations), standing)
+        self._name = name
+
+    def GetCharacterName(self):
+        return self._name
+
+
+def test_extra_fidgets_by_officer():
+    from engine.bridge_extra_gestures import extra_entries
+    everyone = {_EG + "ShrugLeft", _EG + "ShakeHead"}
+
+    def paths(name):
+        return {e[0] for e in extra_entries(_Named(name))}
+
+    assert paths("Felix") == everyone | {_EG + "HeadScratchFelix"}
+    assert paths("Brex") == everyone | {_EG + "StretchSmall"}
+    assert paths("Miguel") == everyone | {_EG + "StretchSmall"}
+    assert paths("Kiska") == everyone
+    assert paths("MaleExtra1") == everyone
+
+
+def test_extra_fidgets_carry_no_posture_mode():
+    """They key only arms, head and spine: the legs keep the officer's own
+    seated or standing idle, so they play in either posture."""
+    from engine.bridge_extra_gestures import extra_entries
+    for e in extra_entries(_Named("Felix")):
+        assert len(e) == 1, e
+
+
+def test_scheduler_picks_from_sdk_and_extra_fidgets(monkeypatch):
+    import engine.bridge_idle_gestures as mod
+    picked = []
+    monkeypatch.setattr(
+        mod, "build_sequence_clips",
+        lambda module_path, ch, anim_mgr: picked.append(module_path) or
+        [("clip.nif", 0.0)])
+    sdk = ("Bridge.Characters.CommonAnimations.TiltHeadLeft",)
+    seen = set()
+    for seed in range(40):
+        picked.clear()
+        ch = _Named("Felix", [sdk])
+        IdleGestureScheduler(random.Random(seed), interval=(0.0, 0.0)).update(
+            0.0, [ch], renderer=None, anim_mgr=None, controller=_Controller())
+        seen.update(picked)
+    assert sdk[0] in seen
+    assert _EG + "HeadScratchFelix" in seen
+    assert _EG + "ShrugLeft" in seen
+
+
+def test_officer_without_a_name_still_gets_his_sdk_gestures(monkeypatch):
+    _builder_returns_one_clip(monkeypatch)
+    ch = _Char([("Bridge.Characters.CommonAnimations.Foo",)])
+    IdleGestureScheduler(random.Random(0), interval=(0.0, 0.0)).update(
+        0.0, [ch], renderer=None, anim_mgr=None, controller=_Controller())
+    assert len(ch.enqueued) == 1
+
+
+def test_extra_fidget_builders_load_their_clips():
+    import App
+    import engine.bridge_extra_gestures as eg
+    from engine.appc.actions import TGAnimAction
+
+    class _Ch:
+        def GetAnimNode(self):
+            return object()
+
+    want = {"HeadScratchFelix": "Head_Scratch_Felix_L",
+            "StretchSmall": "Stretch_S",
+            "ShrugLeft": "shrug_left",
+            "ShakeHead": "shake_head"}
+    for func, clip in want.items():
+        seq = getattr(eg, func)(_Ch())
+        anims = [seq.GetAction(i) for i in range(seq.GetNumActions())
+                 if isinstance(seq.GetAction(i), TGAnimAction)]
+        assert [a._clip for a in anims] == [clip], func
+        path = App.g_kAnimationManager.path_for(clip)
+        assert path and path.lower().endswith(
+            "data/animations/" + clip.lower() + ".nif"), (func, path)

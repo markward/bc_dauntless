@@ -19,11 +19,11 @@ from engine.core.game import Game, _set_current_game
 
 @pytest.fixture(autouse=True)
 def _clean_event_manager():
-    App.g_kEventManager._broadcast_handlers.clear()
-    App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
     yield
-    App.g_kEventManager._broadcast_handlers.clear()
-    App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 # The broadcast func handler signature the SDK uses: (broadcaster, event).

@@ -14,12 +14,12 @@ from engine.appc.ai import PreprocessingAI_Create
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 @pytest.fixture(autouse=True)
@@ -35,11 +35,11 @@ def _wire_ship_with_fire_script(target_name="Target"):
     pSet = App.SetClass_Create(); pSet.SetName("S")
     App.g_kSetManager._sets["S"] = pSet
     ours = ShipClass(); ours.SetTranslateXYZ(0, 0, 0)
-    ours._hull = HullSubsystem("H"); ours._hull.SetMaxCondition(1000.0)
+    ship_members.put(ours, _hull=HullSubsystem("H")); ours.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(ours, "Ours")
 
     target = ShipClass(); target.SetTranslateXYZ(0, 100, 0)
-    target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)
+    ship_members.put(target, _hull=HullSubsystem("H")); target.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(target, target_name)
 
     from AI.Preprocessors import FireScript

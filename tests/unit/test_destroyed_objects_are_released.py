@@ -5,6 +5,7 @@ into a permanent one. These pin each release that the Quick Battle leak
 needed; tests/integration/test_quickbattle_end_frees_battle.py checks the
 whole of it.
 """
+from tests.helpers import obj_ids  # noqa: E402
 import gc
 import weakref
 
@@ -13,6 +14,8 @@ from engine.appc.events import (
     TGEvent_Create, TGEventManager, TGPythonInstanceWrapper,
 )
 from engine.core import ids
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 def test_a_weak_entry_leaves_the_registry_with_its_object():
@@ -21,8 +24,8 @@ def test_a_weak_entry_leaves_the_registry_with_its_object():
     assert ids.get_object_by_id(obj_id) is evt
     del evt
     gc.collect()
-    assert obj_id not in ids._weak_registry
-    assert obj_id not in ids._registry
+    assert not obj_ids.is_weak(obj_id)
+    assert not obj_ids.is_strong(obj_id)
 
 
 def test_an_event_is_released_once_dispatched_but_survives_its_holder():
@@ -68,7 +71,7 @@ def test_a_func_handler_filter_is_held_weakly():
     evt = TGEvent_Create()
     evt.SetEventType(42)
     mgr.AddEvent(evt)                   # the dead entry goes at dispatch
-    assert mgr._broadcast_handlers[42] == []
+    assert mgr.GetBroadcastHandlers()[42] == []
 
 
 def test_a_condition_does_not_keep_its_handler_alive():
@@ -82,11 +85,11 @@ def test_a_condition_does_not_keep_its_handler_alive():
     h = Handler()
     ref = weakref.ref(h)
     cond.AddHandler(h)
-    assert cond._live_handlers() == [h]
+    assert ai_fields.live_handlers(cond) == [h]
     del h
     gc.collect()
     assert ref() is None
-    assert cond._live_handlers() == []
+    assert ai_fields.live_handlers(cond) == []
 
 
 def test_a_deleted_ships_ai_is_torn_down_at_once():
@@ -110,22 +113,21 @@ def test_a_deleted_ships_ai_is_torn_down_at_once():
         def Hit(self, evt):
             calls.append(evt.GetEventType())
 
-    class Ship:
-        pass
-
     cs = ConditionScript()
     inst = Cond()
-    cs._instance = inst
+    ai_fields.set(cs, "_instance", inst)
     wrapper = inst.pEventHandler
     iref = weakref.ref(inst)
     del inst
     node = ConditionalAI_Create(None, "x")
     node.AddCondition(cs)
-    ship = Ship()
-    ship._ai = node
+    # A real ship: tear_down reads and detaches its AI root through the
+    # ship's C functions (C runtime phase 2 Task 13 fix round 1).
+    ship = App.ShipClass_Create("Torn")
+    ship_members.put(ship, _ai=node)            # the raw root write (no retire, no ET_AI_DONE)
     try:
         ai_teardown.tear_down(ship)
-        assert ship._ai is None
+        assert ship.GetAI() is None
         assert cs._instance is None
         assert iref() is None                  # freed now, not at GC time
         for et in (42, 43):
@@ -134,10 +136,11 @@ def test_a_deleted_ships_ai_is_torn_down_at_once():
             evt.SetDestination(wrapper)
             App.g_kEventManager.AddEvent(evt)
         assert calls == []
-        assert not any(h[0] is wrapper
-                       for h in App.g_kEventManager._method_handlers.get(42, ()))
+        assert not any(
+            h[0] is wrapper for h in
+            App.g_kEventManager.GetBroadcastMethodHandlers().get(42, ()))
     finally:
-        App.g_kEventManager._method_handlers.pop(42, None)
+        App.g_kEventManager.RemoveAllBroadcastHandlers(42, funcs=False)
 
 
 def test_a_deleted_menu_child_is_freed_but_found_while_held():

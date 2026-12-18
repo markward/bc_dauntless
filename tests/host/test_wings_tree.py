@@ -5,6 +5,7 @@ conditions the brain pushes, and the stock SelectTarget nodes found in the
 built tree and weighted for the wing.
 
 Headless against real loadspacehelper ships and the SDK's BasicAttack."""
+from _dauntless_host import warp_flight_of
 import pytest
 
 pytest.importorskip("_dauntless_host")
@@ -13,8 +14,10 @@ import App  # noqa: E402
 import loadspacehelper  # noqa: E402
 
 from engine.appc import ai as aimod, ai_driver, ai_native  # noqa: E402
+import _dauntless_host  # noqa: E402
 from engine.appc.sets import SetClass_Create  # noqa: E402
 from engine.wings import brain, decisions, dials, roster, tree  # noqa: E402
+from tests.helpers import ai_fields
 
 AIC = App.ArtificialIntelligence
 _STOCK_FACTORS = ("fDistanceFactor", "fInFrontFactor", "fIsTargetFactor",
@@ -67,7 +70,7 @@ def _scene(n_members=3):
 
 
 def _branches(root):
-    return dict(root._ais)
+    return dict(ai_fields.attr(root, "_ais"))
 
 
 def _rejoin_ai(root):
@@ -77,7 +80,7 @@ def _rejoin_ai(root):
 def _activate_builders(ship):
     for a in ship.GetAI().GetAllAIsInTree():
         if isinstance(a, aimod.BuilderAI):
-            ai_driver._activate_builder(a)
+            _dauntless_host.aitree_activate_builder(a)
 
 
 def _select_nodes(ship):
@@ -93,7 +96,7 @@ def test_wrapped_tree_shape():
     root = ships["m2"].GetAI()
     member = roster.member("m2")
     assert isinstance(root, aimod.PriorityListAI)
-    assert [p for p, _a in root._ais] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    assert [p for p, _a in ai_fields.attr(root, "_ais")] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     b = _branches(root)
     assert b[10] is stock["m2"]
     for prio, kind in ((1, "ram"), (2, "flee"), (9, "rejoin")):
@@ -144,11 +147,11 @@ def test_condition_for_a_non_member_registers_nothing():
 def test_wrap_tree_branch_order_c():
     _wing, ships, stock = _scene()
     root = ships["m2"].GetAI()
-    names = [a.GetName() for _p, a in root._ais]
+    names = [a.GetName() for _p, a in ai_fields.attr(root, "_ais")]
     assert names[:9] == ["WingRam", "WingFlee", "WingWithdraw", "WingHold",
                          "WingGuard", "WingFallback", "WingReserve",
                          "WingAttack", "WingRejoin"]
-    assert root._ais[9][1] is stock["m2"]
+    assert ai_fields.attr(root, "_ais")[9][1] is stock["m2"]
     b = _branches(root)
     attack = b[8].GetContainedAI()
     assert attack.GetName() == "WingFire"
@@ -194,10 +197,10 @@ def test_condition_push_activates_branch():
     root = ships["m2"].GetAI()
     rejoin_branch = _branches(root)[9]
     ai_driver.tick_ai(root, 1.0)
-    assert rejoin_branch._status == AIC.US_DORMANT
+    assert ai_fields.attr(rejoin_branch, "_status") == AIC.US_DORMANT
     roster.member("m2").conditions["rejoin"].SetStatus(1)
     ai_driver.tick_ai(root, 2.0)
-    assert rejoin_branch._status == AIC.US_ACTIVE
+    assert ai_fields.attr(rejoin_branch, "_status") == AIC.US_ACTIVE
     assert _rejoin_ai(root).GetScriptInstance().pcFollowObjectName == "m1"
 
 
@@ -238,10 +241,10 @@ def test_new_kinds_activate_branch(kind, prio):
     root = ships["m2"].GetAI()
     branch = _branches(root)[prio]
     ai_driver.tick_ai(root, 1.0)
-    assert branch._status == AIC.US_DORMANT
+    assert ai_fields.attr(branch, "_status") == AIC.US_DORMANT
     roster.member("m2").conditions[kind].SetStatus(1)
     ai_driver.tick_ai(root, 2.0)
-    assert branch._status == AIC.US_ACTIVE
+    assert ai_fields.attr(branch, "_status") == AIC.US_ACTIVE
 
 
 # ── SelectTarget discovery ─────────────────────────────────────────────────
@@ -372,7 +375,7 @@ def test_rejoin_warps_to_a_far_commander():
     script = _rejoin_ai(m3.GetAI()).GetScriptInstance()
     assert script.Update() == AIC.US_ACTIVE
     assert m3.IsDoingInSystemWarp()
-    flight = m3._insystem_warp_transit
+    flight = warp_flight_of(m3)
     assert flight.drop_distance == pytest.approx(
         dials.get("regroup_gather_gu") + ships["m1"].GetRadius())
 
@@ -538,6 +541,27 @@ def test_beam_range_of_stock_ships(kind, want):
     App.g_kSetManager.AddSet(pSet, "WingTest")
     assert tree.beam_range(_ship(pSet, kind, "x", (0.0, 0.0, 0.0))) == (
         pytest.approx(want))
+
+
+@pytest.mark.parametrize("kind", ["Galor", "Marauder", "Warbird", "Akira"])
+def test_longest_beam_range_is_the_max_over_the_same_banks(kind):
+    pSet = SetClass_Create()
+    App.g_kSetManager.AddSet(pSet, "WingTest")
+    ship = _ship(pSet, kind, "x", (0.0, 0.0, 0.0))
+    got = tree.longest_beam_range(ship)
+    distances = tree._beam_distances(ship)
+    assert distances and got == pytest.approx(max(distances))
+    assert got >= tree.beam_range(ship)
+
+
+def test_longest_beam_range_none_without_banks():
+    class _NoBeams:
+        def GetPhaserSystem(self):
+            return None
+
+        def GetPulseWeaponSystem(self):
+            return None
+    assert tree.longest_beam_range(_NoBeams()) is None
 
 
 def test_beam_range_skips_tractors():

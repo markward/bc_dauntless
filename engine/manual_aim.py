@@ -143,10 +143,11 @@ def update(*, player, tcw, ship_instances, is_exterior: bool,
     Only the CURRENT target's hull is traced (assumption 2: no retarget on
     hover). The hit is stored target-local and UNSCALED, the same frame the
     SDK's own offset producers use (pSubsystem.GetPosition()), so
-    a tube's aim (native fire control) / _phaser_aim_point's pos + R·(o·scale) lands
+    a tube's aim (native fire control) / K2's aim point's pos + R·(o·scale) lands
     back on the picked point."""
     from engine import host_io
     from engine.appc import combat
+    from engine.appc.objects import target_reads_dead
     from engine.appc.math import TGPoint3
 
     if player is None:
@@ -157,7 +158,8 @@ def update(*, player, tcw, ship_instances, is_exterior: bool,
     if not is_exterior or tcw is None or not tcw.GetMousePickFire():
         return _revert(player)
     target = player.GetTarget()
-    if target is None or (hasattr(target, "IsDead") and target.IsDead()):
+    # A planet target reads as dead (Stage 4d R1: objects.target_reads_dead).
+    if target is None or target_reads_dead(target):
         return _revert(player)
     iid = ship_instances.get(target) if ship_instances is not None else None
     if iid is None:
@@ -198,7 +200,7 @@ def update(*, player, tcw, ship_instances, is_exterior: bool,
     # The pick is on the POSED hull and is stored as the body point it hit
     # (fire control native only, R5): aim points do not follow articulated
     # parts, so a pick on a raised wing aims at where the wing was when
-    # picked (subsystems.target_offset_world).
+    # picked (weapon_geometry.cc target_offset_world).
     player.set_manual_target_offset(TGPoint3(dx / scale, dy / scale,
                                              dz / scale))
     return True

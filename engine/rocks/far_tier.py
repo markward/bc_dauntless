@@ -23,7 +23,8 @@ Once the catalogue is pushed and the viewed set has rock content (belt or
 field sources, or a flagged catalogue rock), with the far tier on, every
 impostor atlas starts decoding on the far pass's worker threads
 (far_prefetch_atlases); each reconcile then uploads at most one finished
-atlas (far_pump_atlas_uploads(1)) until none is pending. Without this an
+atlas (far_pump_atlas_uploads(1), whose pending count is the one at the
+last frame(): it lags a frame, never early) until none is pending. Without this an
 atlas loaded on its rock's first draw, ~120 ms a rock in Debug, mostly PNG
 decode + dilate (perf-register P-11). A set with no rocks loads none. The
 warp preload does the same for a warp's destination.
@@ -40,6 +41,7 @@ from __future__ import annotations
 
 import App
 from engine import dev_mode
+import _dauntless_host as _h
 from engine.rocks import catalogue, density, minors, scenery_contact
 from engine.rocks import far_dials as fd
 from engine.rocks.rock import is_rock
@@ -150,6 +152,7 @@ def reset(r=None) -> None:
     _source_count = 0
     _prefetch_due = False
     _atlases_pending = 0
+    _clear_native_field()
     if fd.on_change() is on_dials_changed:
         fd.set_on_change(None)
     if r is not None:
@@ -300,6 +303,7 @@ def _push_sources(r, system, tiles) -> None:
         return
     _system = system
     _tiles = tiles
+    _push_native_tiles(tiles)
     _sources_dirty = False
     try:
         belts = density.sources_for_system(system) if system else []
@@ -431,6 +435,47 @@ def dust_profile_in_field(profile_dust: float, strength: float) -> float:
 _belt_cache: dict = {}
 
 
+# ── The native subsystems_hidden's inputs (native App layer Stage 5b, B9) ──
+# The tiles and the one-system belt cache are pushed to the combat library at
+# every writer (_push_sources, reset, _fill_belt) through the bindings
+# combat_field_push_tiles / combat_field_push_belt (the system's Profile row
+# read by the binding from THE PROFILE TABLE, set_frames.h) /
+# combat_field_clear (T20 slice 20-I3b: the native_combat forwarders went).
+# Not mirror state: pushed whether or not the mirror is live. A push never
+# raises here (a failure -- off the main thread, the bindings refuse -- is
+# swallowed and logged; native then finds its copy stale and asks the
+# Python). Our design.
+
+def _push_native_tiles(tiles) -> None:
+    try:
+        _h.combat_field_push_tiles(None if tiles is _UNSET else tiles)
+    except Exception as e:
+        _swallow("push native tiles", e)
+
+
+def _push_belt(system) -> None:
+    try:
+        _h.combat_field_push_belt(system, _belt_cache[system])
+    except Exception as e:
+        _swallow("push native belt", e)
+
+
+def _clear_native_field() -> None:
+    try:
+        _h.combat_field_clear()
+    except Exception as e:
+        _swallow("clear native field", e)
+
+
+def _fill_belt(system) -> None:
+    """field_strength_at's belt-cache fill (the cache holds one system), and
+    its push. The native subsystems_hidden calls it too, where
+    field_strength_at would fill (PF12)."""
+    _belt_cache.clear()
+    _belt_cache[system] = density.sources_for_system(system)
+    _push_belt(system)
+
+
 def field_strength_at(player) -> float:
     """The strongest rock-field a(x) at the player among the viewed set's
     tile fields (as last pushed) and its system's belt. 0 when unknown.
@@ -444,8 +489,7 @@ def field_strength_at(player) -> float:
             if not system:
                 return 0.0
             if system not in _belt_cache:
-                _belt_cache.clear()
-                _belt_cache[system] = density.sources_for_system(system)
+                _fill_belt(system)
             if not _belt_cache[system]:
                 return 0.0
         pset = frames.containing_set(player)
@@ -463,8 +507,7 @@ def field_strength_at(player) -> float:
             best = max(best, source_strength(s, p, anchor))
         if system:
             if system not in _belt_cache:
-                _belt_cache.clear()
-                _belt_cache[system] = density.sources_for_system(system)
+                _fill_belt(system)
             for s in _belt_cache[system]:
                 best = max(best, source_strength(s, p, anchor))
         return best

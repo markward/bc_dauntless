@@ -1,7 +1,7 @@
-"""Player-AI motion handoff (_PlayerControl vs _step_ship_motion arbitration).
+"""Player-AI motion handoff (_PlayerControl vs kernel M arbitration).
 
 When a helm AI is installed on the player (MissionLib.SetPlayerAI — Orbit
-Planet, All Stop, ...), the AI setpoints + engine/appc/ship_motion own the
+Planet, All Stop, ...), the AI setpoints + kernel M (engine/appc/native_motion) own the
 transform: _PlayerControl.apply() must not zero the AI-set velocity
 (host_loop's unconditional SetVelocity) nor integrate its own rotation on top
 of the AI's. Handoff back must be seamless: AI removal resumes manual control
@@ -9,13 +9,15 @@ from the ship's ACTUAL motion (no snap), and manual flight input while an AI
 is installed cancels the AI (BC: a manual helm order overrides the current
 order).
 """
+from _dauntless_host import warp_flight_of
 import App
 from engine.appc.math import TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 from engine.host_loop import _PlayerControl
+from tests.helpers import ship_members
 
 _DT = 1.0 / 60.0
 _MODEL_FWD = TGPoint3(0.0, 1.0, 0.0)
@@ -61,8 +63,8 @@ def _drive_integrator_to(ship, speed):
     (identity rotation → world +Y) and run one step so the ship publishes
     that velocity, exactly as a helm AI's setpoints would."""
     ship.SetSpeed(speed, _MODEL_FWD, PhysicsObjectClass.DIRECTION_MODEL_SPACE)
-    ship._current_speed = speed
-    _step_ship_motion(ship, _DT)
+    ship_members.put(ship, _current_speed=speed)
+    step_motion(ship, _DT)
 
 
 def _rot_elements(ship):
@@ -124,23 +126,23 @@ def test_ai_removal_resumes_manual_control_without_speed_snap():
     assert 4.9 < pc._current_speed < 5.0
     v = player.GetVelocity()
     assert 4.9 < v.y < 5.0
-    # The AI's setpoints are cleared so _step_ship_motion disengages.
-    assert player._speed_setpoint is None
-    assert player._target_angular_velocity_setpoint is None
+    # The AI's setpoints are cleared so kernel M's setpoint flight disengages.
+    assert ship_members.get(player, "_speed_setpoint") is None
+    assert ship_members.get(player, "_target_angular_velocity_setpoint") is None
     assert pc._ai_owned is False
 
 
 def test_ai_removal_resyncs_angular_rates_with_sign_mapping():
     """ship._current_angular_velocity applies (x, z, y) about (X, Z, Y) with
-    no negation; _apply_body_rotation negates yaw and roll. The handoff must
+    no negation; the helm (helm_fly) negates yaw and roll. The handoff must
     map pitch ≡ cav.x, yaw ≡ −cav.z, roll ≡ −cav.y (then one ramp-toward-zero
     step runs in the same apply — allow that step, forbid a snap)."""
     pc = _PlayerControl()
     player = _player_with_ies()
     player.SetAI(object())
     pc.apply(player, _DT, _Host())
-    cav = player._current_angular_velocity
-    cav.x, cav.y, cav.z = 0.6, -0.9, 0.9
+    # A whole value: the field is owned by the row, a read is a copy.
+    ship_members.put(player, _current_angular_velocity=TGPoint3(0.6, -0.9, 0.9))
 
     player.ClearAI()
     pc.apply(player, _DT, _Host())
@@ -244,7 +246,7 @@ def test_manual_takeover_aborts_in_system_warp_transit():
     pc.apply(player, _DT, h)
 
     assert player.GetAI() is None
-    assert player._insystem_warp_transit is None
+    assert warp_flight_of(player) is None
     assert player.IsDoingInSystemWarp() == 0
 
 
@@ -264,7 +266,7 @@ def test_manual_takeover_mid_warp_resumes_at_full_impulse():
 
     # Advance the warp one tick so the ship is genuinely mid-transit, flying
     # at the fixed in-system-warp cruise speed, not at rest.
-    _step_ship_motion(player, _DT)
+    step_motion(player, _DT)
     warp_speed = player.GetVelocity().y
     assert warp_speed > 50.0, "sanity: the ship must really be warping"
 
@@ -273,7 +275,7 @@ def test_manual_takeover_mid_warp_resumes_at_full_impulse():
     pc.apply(player, _DT, h)
 
     assert player.GetAI() is None
-    assert player._insystem_warp_transit is None
+    assert warp_flight_of(player) is None
 
     ies = player.GetImpulseEngineSubsystem()
     full_impulse = ies.GetMaxSpeed()
@@ -305,7 +307,7 @@ def test_manual_takeover_without_warp_resumes_at_actual_velocity():
     pc.apply(player, _DT, h)
 
     assert player.GetAI() is None
-    assert player._insystem_warp_transit is None
+    assert warp_flight_of(player) is None
     # Same bound as test_manual_throttle_edge_cancels_ai_and_registers_same_tick:
     # resumed from the real 5.0 GU/s, then one ramp step toward the new target.
     assert 4.9 < pc._current_speed < 5.1
@@ -322,8 +324,8 @@ def test_manual_to_ai_handoff_seeds_ship_integrator():
     player.SetAI(object())
     pc.apply(player, _DT, _Host())
 
-    assert player._current_speed == 7.0
-    cav = player._current_angular_velocity
+    assert ship_members.get(player, "_current_speed") == 7.0
+    cav = ship_members.get(player, '_current_angular_velocity')
     assert cav.z == -0.4
 
 
@@ -364,11 +366,15 @@ def test_no_ai_manual_flight_path_unchanged():
     ship publishes zero."""
     pc = _PlayerControl()
     player = _player_with_ies()
-    player.SetVelocity(TGPoint3(9.0, 9.0, 9.0))   # stale, must be overwritten
+    # A stale PUBLISHED velocity (the engine's own write): the SDK's
+    # SetVelocity is a hard set of the law's vector now (ShipClass.
+    # SetVelocity, tests/unit/test_set_velocity_reseeds_law.py), not a
+    # stale value.
+    player._publish_velocity(TGPoint3(9.0, 9.0, 9.0))   # must be overwritten
 
     pc.apply(player, _DT, _Host())
 
     v = player.GetVelocity()
     assert (v.x, v.y, v.z) == (0.0, 0.0, 0.0)
     assert pc._ai_owned is False
-    assert player._speed_setpoint is None
+    assert ship_members.get(player, "_speed_setpoint") is None

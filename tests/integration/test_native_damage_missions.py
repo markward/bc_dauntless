@@ -16,8 +16,12 @@ A headless GameLoop tick is the boundary the death check runs at
 (engine/appc/death_check.py), and where a write's events reach their
 handlers (native damage M2).
 
-Every beat runs with the native-combat switch off (the Python reference)
-and on (the native hit and condition chain), final review M-3.
+Every beat runs with the native hit and condition chain. (It ran twice
+until hygiene slice 2.3, final review M-3: also as the Python reference,
+the kernels' frozen oracles and the frozen Python damage path. That arm
+tested the frozen copies against the same beats; it is deleted with the
+two-arm fights' reference arm, and the native arm here makes the same
+assertions on the engine.)
 """
 import sys
 
@@ -36,34 +40,31 @@ E7M2 = "Maelstrom.Episode7.E7M2.E7M2"
 E8M2 = "Maelstrom.Episode8.E8M2.E8M2"
 
 
-@pytest.fixture(autouse=True, params=("off", "on"))
-def switch(request, monkeypatch):
-    """The native-combat switch, off and on. Each headless GameLoop re-reads
-    it (engine/core/loop.py). _load's nc.configure() runs AFTER the mission's
-    own creation-time script writes (they happen inside headless_mission.load,
-    with native still off), so those are never counted; a beat that wants the
-    native chain counted must write after _load. Repairs run in the native
-    subsystem stage and are deliberately not counted either. On, the native
-    chain must have done some of the work."""
-    on = request.param == "on"
-    if on and not nc.available():
+@pytest.fixture(autouse=True, params=("native",))
+def arm(request):
+    """The native hit and condition chain. _load's nc.configure() runs AFTER
+    the mission's own creation-time script writes (they happen inside
+    headless_mission.load, with native still off), so those are never
+    counted; a beat that wants the native chain counted must write after
+    _load. Repairs run in the native subsystem stage and are deliberately
+    not counted either. The native chain must have done some of the
+    work."""
+    if not (not nc.missing_bindings()):
         pytest.skip("native combat bindings not built")
-    monkeypatch.setenv("DAUNTLESS_NATIVE_COMBAT", "1" if on else "0")
-    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     nc.reset()
     yield request.param
-    if on:
-        assert nc.enabled()
-        counts = nc.damage_counts()
-        assert (counts["hits"] + counts["conditions"]
-                + counts["damage_systems"]) > 0, counts
+    counts = nc.damage_counts()
+    # A condition write is the native chain's (C runtime phase 2 Task 9): a
+    # beat of scripted condition writes alone counts.
+    done = counts["hits"] + counts["damage_systems"] + counts["conditions"]
+    assert done > 0, counts
     nc.reset()
 
 
 def _load(name):
     """headless_mission.load on a fresh import of the mission module: its
-    globals (E7M1's bStarbaseCollision) would otherwise carry one arm's
-    beat into the other's."""
+    globals (E7M1's bStarbaseCollision) would otherwise carry one test's
+    beat into the next's."""
     sys.modules.pop(name, None)
     loaded = headless_mission.load(name)
     nc.configure()
@@ -134,7 +135,7 @@ def test_e3m5_gondev_survives_creation_at_hull_zero():
     assert _alive(gondev)
     # KillGonDev's creation-time write ran before native was configured. Refill
     # the hull and run it again, now through the native condition chain, so the
-    # [on] arm genuinely exercises (and counts) native damage.
+    # [native] arm genuinely exercises (and counts) native damage.
     gondev.GetHull().SetCondition(gondev.GetHull().GetMaxCondition())
     assert gondev.GetHull().GetCondition() > 0.0
     mod.KillGonDev(gondev)
@@ -232,6 +233,10 @@ def test_e3m1_a_knocked_out_ship_is_repaired_and_nobody_dies():
     assert _alive(geronimo) and geronimo.IsInvincible()
 
 
+# The collision stage's damage entries are C (T20 slice 20-J:
+# collision_stops.h THE DAMAGE ENTRY; no Python body). Before, the deleted
+# Python pair loop called combat.apply_hit.
+@pytest.mark.parametrize("arm", ["native"], indirect=True)
 def test_e3m1_a_collision_damages_the_invincible_player():
     """StartSimulation makes the player invincible and installs
     PlayerCollisionHandler. A crash still damages the player (the original
@@ -252,7 +257,10 @@ def test_e3m1_a_collision_damages_the_invincible_player():
     player.SetVelocity(TGPoint3(1.0, 0.0, 0.0))
     hull = player.GetHull()
     before = hull.GetCondition()
-    collisions.resolve_collisions([player, rammer])
+    # The production stage over the mission's sets (T20 slice 20-J deleted
+    # the Python pair loop): the player and the rammer meet.
+    hits = collisions.tick_collisions(0.0)
+    assert {player, rammer} in [{h[0], h[1]} for h in hits]
     headless_mission.tick(1.0 / 60.0)
     assert hull.GetCondition() < before
     assert player.IsInvincible()                       # the handler re-armed it

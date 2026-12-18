@@ -2,16 +2,18 @@
 
 All three regressions here were found by the post-implementation code review and
 proven by execution, not by reading. They share one root cause: in this codebase
-a wrong value does NOT raise. TGObject.__getattr__ (engine/core/ids.py:125)
-hands back a truthy, callable _Stub for any missing attribute, and _Stub's
-comparisons return False while its coercions return 0/0.0. So a broken guard
+a wrong value did NOT raise. TGObject's catch-all __getattr__ (removed in
+Stage 4d) handed back a truthy, callable _Stub for any missing attribute, and
+_Stub's comparisons return False while its coercions return 0/0.0. So a broken guard
 silently inverts instead of blowing up.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
 from engine.core.ids import _Stub
+from tests.helpers.torpedo_fixtures import reload_step
 
 
 @pytest.fixture
@@ -32,11 +34,11 @@ def _tube(max_ready: int = 1, reload_delay: float = 40.0,
     _arm(system)    # a ship and a slot-0 script: tubes launch
     system.TurnOn()
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = reload_delay
-    tube._immediate_delay = immediate_delay
-    tube._max_ready = max_ready
+    _sm.put(tube, _reload_delay=reload_delay)
+    _sm.put(tube, _immediate_delay=immediate_delay)
+    _sm.put(tube, _max_ready=max_ready)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = max_ready
+    _sm.put(tube, _num_ready=max_ready)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return tube
@@ -85,7 +87,7 @@ def test_overshoot_cannot_conjure_torpedoes_or_brick_the_tube(clock):
 
     # And it must still reload — the old code deadlocked on num_ready >= max_ready.
     clock(141.0)
-    tube.UpdateReload(0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1
 
 
@@ -104,8 +106,17 @@ def test_stub_semantics_that_caused_the_inversion():
 
 
 def test_non_numeric_power_factor_blocks_reload_instead_of_instant_reload(clock):
+    """The reload step is the C K0 step, which reads the parent's power
+    factor from its record (a double) and never calls a Python override
+    (no override guard, phase 6 A2): the subclass's _Stub answer cannot
+    reach it, so the tube does not reload instantly. A NaN factor, the C
+    analogue of an unusable one, stalls the reload: gtest
+    K0Charging.TubeNaNFactorStalls."""
+    calls = []
+
     class _StubPowerParent(TorpedoSystem):
         def GetNormalPowerPercentage(self):
+            calls.append(1)
             return _Stub("GetNormalPowerPercentage", "TorpedoSystem")
 
     parent = _StubPowerParent("Torpedoes")
@@ -113,11 +124,11 @@ def test_non_numeric_power_factor_blocks_reload_instead_of_instant_reload(clock)
     _arm(parent)    # a ship and a slot-0 script: tubes launch
     parent.TurnOn()
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = 40.0
-    tube._immediate_delay = 0.0
-    tube._max_ready = 1
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _immediate_delay=0.0)
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     tube._resize_slots()
     parent.AddChildSubsystem(tube)
 
@@ -126,8 +137,12 @@ def test_non_numeric_power_factor_blocks_reload_instead_of_instant_reload(clock)
     assert tube.GetNumReady() == 0
 
     clock(100.5)                    # only 0.5s — nowhere near the 40s ReloadDelay
-    tube.UpdateReload(0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 0, "an unusable power factor must NOT reload instantly"
+    # The override never reached K0: the slot advanced by the record's
+    # factor (1.0) x the 0.5 s since it began cooling.
+    assert calls == [], "K0 called the Python override"
+    assert tuple(_sm.get(tube, "_reload_timers")) == (0.5,)
 
 
 # ── 3. FireDumb: "not ready" no-ops; "not implemented" still shouts ─────────

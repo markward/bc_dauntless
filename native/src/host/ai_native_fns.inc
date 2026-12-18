@@ -1,0 +1,98 @@
+// native/src/host/ai_native_fns.inc -- the AI family's C method functions
+// (methods/ai.def names them), declared by ai_native_objects.h and defined
+// in ai_native_objects.cc. AI_FN: METH_FASTCALL; AI_FNK: METH_FASTCALL |
+// METH_KEYWORDS; AI_FN0: METH_NOARGS; AI_FNO: METH_O.
+
+// TGCondition / TGConditionHandler / ConditionScript
+AI_FN0(cond_get_obj_id)
+AI_FN0(cond_get_status)
+AI_FN0(cond_is_active)
+AI_FNO(cond_set_status)
+AI_FNO(cond_add_handler)
+AI_FNO(cond_remove_handler)
+AI_FN(cond_set_active)
+AI_FN(cond_set_inactive)
+AI_FNO(handler_condition_changed)
+AI_FNO(cs_register_external_functions)
+AI_FN0(cs_get_module_name)
+AI_FN0(cs_get_class_name)
+AI_FN0(cs_get_arguments)
+AI_FN0(cs_get_condition_script)
+AI_FN(cs_set_active)
+AI_FN(cs_set_inactive)
+
+// ArtificialIntelligence
+AI_FN0(ai_get_id)
+AI_FN0(ai_get_name)
+AI_FN0(ai_get_ship)
+AI_FN0(ai_get_all_ais_in_tree)
+AI_FN0(ai_get_focus_ais)
+AI_FN0(ai_is_active)
+AI_FN0(ai_pause)
+AI_FN0(ai_unpause)
+AI_FN0(ai_reset)
+AI_FNO(ai_set_interruptable)
+AI_FN0(ai_is_interruptable)
+AI_FN0(ai_has_focus)
+AI_FN0(ai_is_paused)
+AI_FN(ai_call_external_function)
+AI_FN(ai_register_external_function)
+AI_FN(ai_unregister_external_function)
+AI_FN0(ai_get_external_functions)
+AI_FN0(ai_set_inactive)
+AI_FN0(ai_on_activated)
+AI_FN0(ai_on_deactivated)
+AI_FN0(ai_force_update)
+
+// PlainAI
+AI_FNO(plain_set_script_module)
+AI_FN0(plain_get_script_module)
+AI_FN0(plain_get_script_instance)
+AI_FNO(plain_set_script_instance)
+AI_FN(ai_no_op)
+
+// PriorityListAI / SequenceAI / RandomAI
+AI_FNK(pl_add_ai)
+AI_FNO(pl_remove_ai)
+AI_FNO(pl_remove_ai_by_priority)
+AI_FN0(pl_get_ais)
+AI_FNO(seq_add_ai)
+AI_FNO(seq_remove_ai)
+AI_FNO(seq_remove_ai_by_index)
+AI_FNO(seq_get_ai)
+AI_FNO(seq_set_loop_count)
+AI_FN0(seq_get_loop_count)
+AI_FNO(seq_set_reset_if_interrupted)
+AI_FNO(seq_set_double_check_all_done)
+AI_FNO(seq_set_skip_dormant)
+AI_FNO(rnd_add_ai)
+AI_FN0(rnd_get_ais)
+
+// PreprocessingAI / ConditionalAI
+AI_FNO(node_set_contained_ai)
+AI_FN0(node_get_contained_ai)
+AI_FN(pre_set_preprocessing_method)
+AI_FN0(pre_get_preprocessing_instance)
+AI_FNO(cnd_set_evaluation_function)
+AI_FN0(cnd_get_evaluation_function)
+AI_FNO(cnd_add_condition)
+AI_FN0(cnd_get_conditions)
+AI_FN0(cnd_on_activated)
+AI_FN0(cnd_on_deactivated)
+
+// ConditionEventCreator
+AI_FNO(cec_add_condition)
+AI_FNO(cec_remove_condition)
+AI_FN0(cec_get_conditions)
+AI_FNO(cec_set_event)
+AI_FN0(cec_get_event)
+AI_FNO(cec_condition_changed)
+
+// BuilderAI
+AI_FN0(bld_get_module_name)
+AI_FN(bld_add_ai_block)
+AI_FNO(bld_get_ai_block)
+AI_FN(bld_add_dependency)
+AI_FN(bld_add_dependency_object)
+AI_FN0(bld_get_dependencies)
+AI_FN0(bld_get_dependency_objects)

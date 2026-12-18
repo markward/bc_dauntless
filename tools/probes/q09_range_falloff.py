@@ -4,8 +4,9 @@
 # Question (bonus, not in original runbook): what curve converts player-to-
 # target range to delivered weapon damage?
 #
-# Why it matters: engine/host_loop.py:_phaser_damage_for_tick currently
-# assumes a LINEAR (1 - d/MaxDamageDistance) falloff.  q03 hinted weapons
+# Why it matters: the engine's phaser falloff (host_loop's
+# _phaser_damage_for_tick when this was written; native k2_beams.cc today)
+# assumed a LINEAR (1 - d/MaxDamageDistance) falloff.  q03 hinted weapons
 # deliver non-zero damage even beyond MaxDamageDistance, so the curve is
 # probably not a hard linear cap.  This probe samples DPS at multiple
 # ranges so we can fit the real curve.

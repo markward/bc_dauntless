@@ -136,8 +136,9 @@ scoop), same masking idea (BC `BinaryVoxel` ≡ our `SourceVolumeCache` fill).
 
 ### Gap 1 — `DamageableObject` visible-damage API ✅ IMPLEMENTED
 **Premise correction:** the missing methods did **not** crash. Our base
-`TGObject.__getattr__` (`engine/core/ids.py:87`) returns a callable, truthy `_Stub`
-for any unknown attribute, so `pShip.AddObjectDamageVolume(...)` **silently no-ops** —
+`TGObject.__getattr__` (a catch-all, removed in Stage 4d) returned a callable,
+truthy `_Stub` for any unknown attribute, so `pShip.AddObjectDamageVolume(...)`
+**silently no-op'd** —
 authored wrecks rendered intact (silent fidelity loss, not an `AttributeError`).
 
 Now implemented in `engine/appc/objects.py` (`DamageableObject`) +

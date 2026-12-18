@@ -35,6 +35,7 @@ import App
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
+from tests.helpers import ship_members
 
 
 def _fwd():
@@ -48,7 +49,7 @@ def test_set_impulse_full_throttle_scales_to_max_speed():
     ship = ShipClass()
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(6.3)  # Galaxy hardpoint
-    ship._impulse_engine_subsystem = ies
+    ship_members.put(ship, _impulse_engine_subsystem=ies)
 
     ship.SetImpulse(1.0, _fwd(), MODEL_SPACE)
     sp = ship.GetSpeedSetpoint()
@@ -59,7 +60,7 @@ def test_set_impulse_partial_throttle_scales_proportionally():
     ship = ShipClass()
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(6.3)
-    ship._impulse_engine_subsystem = ies
+    ship_members.put(ship, _impulse_engine_subsystem=ies)
 
     ship.SetImpulse(0.4, _fwd(), MODEL_SPACE)  # fGoMedSpeed default
     sp = ship.GetSpeedSetpoint()
@@ -70,7 +71,7 @@ def test_set_impulse_negative_fraction_reverses():
     ship = ShipClass()
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(6.3)
-    ship._impulse_engine_subsystem = ies
+    ship_members.put(ship, _impulse_engine_subsystem=ies)
 
     ship.SetImpulse(-0.5, _fwd(), MODEL_SPACE)
     sp = ship.GetSpeedSetpoint()
@@ -94,7 +95,7 @@ def test_set_impulse_with_zero_max_speed_ies_treats_value_as_literal():
     pattern used in _PlayerControl._max_accel."""
     ship = ShipClass()
     ies = ImpulseEngineSubsystem("IES")  # no SetMaxSpeed call
-    ship._impulse_engine_subsystem = ies
+    ship_members.put(ship, _impulse_engine_subsystem=ies)
     ship.SetImpulse(42.0, _fwd(), MODEL_SPACE)
     sp = ship.GetSpeedSetpoint()
     assert sp[0] == pytest.approx(42.0)
@@ -106,7 +107,7 @@ def test_set_speed_is_always_literal():
     ship = ShipClass()
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(6.3)
-    ship._impulse_engine_subsystem = ies
+    ship_members.put(ship, _impulse_engine_subsystem=ies)
 
     ship.SetSpeed(50.0, _fwd(), MODEL_SPACE)
     sp = ship.GetSpeedSetpoint()

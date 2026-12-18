@@ -7,7 +7,7 @@
 // the set. For a stock instance (engine/appc/ai_native.py) the host's
 // combat_ai_target_rating gathers the nine factors -- popularity from the set
 // index (set_index.h), everything else as the SDK reads it
-// (native/src/host/host_bindings.cc, the `rating` namespace) -- and this sums
+// (native/src/host/ai_memo_bindings.cc, the `rating` namespace) -- and this sums
 // them, bit for bit (-ffp-contract=off, the SDK's operand order, libm acos as
 // CPython's math.acos, IEEE sqrt as math.sqrt):
 //

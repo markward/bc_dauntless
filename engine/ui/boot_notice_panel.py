@@ -144,8 +144,12 @@ class BootNoticePanel(Panel):
         if self._shown_at is None:
             # Not diffed: a dropped push cannot be detected, so it is offered
             # again every frame until the page answers.
+            # The build's version, bottom right. Read here, at use: a
+            # first-run pick re-points the install root after import.
+            from engine import version
             return "setBootNotice(" + json.dumps({
                 "lines": [NOTICE_LINE, CREDIT_LINE, AI_CREDIT_LINE],
+                "version": "v" + version.display_version(),
                 "opacity": 0.0,
                 "ack": True,
             }) + ");"

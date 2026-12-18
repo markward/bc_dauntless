@@ -9,6 +9,7 @@
 #include <renderer/bridge_probe_array.h>
 #include <renderer/bridge_probe_schedule.h>  // kBridgeStates, next_probe
 #include <renderer/frame.h>
+#include <renderer/shader.h>
 
 #include <scenegraph/instance.h>  // scenegraph::Pass
 
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -29,6 +31,7 @@
 namespace scenegraph { class World; struct Camera; }
 
 namespace renderer {
+struct BridgeSettings;   // scene_settings.h
 
 class Pipeline;
 
@@ -55,6 +58,8 @@ enum class BridgeDebugView : int {
     ProbeMirror  = 9,
     MapNormals   = 10,
     ReflectionLayers = 11,
+    SkyShadowOnly = 12,   // the overhead shadow alone
+    SkyShadowOff  = 13,   // A/B: the overhead shadow disabled
 };
 
 /// One per-shape PBR material override (spec 2026-10-08-bridge-emitters
@@ -94,7 +99,48 @@ struct BridgeSpot {
     /// and its at-peak radiance in that layer.
     int       layer[kBridgeStates] = {-1, -1, -1, -1, -1};
     glm::vec3 layer_radiance[kBridgeStates] = {};
+    /// Texture projection (spec 2026-12-14-bridge-spot-texture-projection):
+    /// `project_mesh` >= 0 = the spot multiplies its light by the Base
+    /// texture of that mesh of the model handed to BridgePass::set_spots
+    /// (`project_model`), stretched across its outer cone like a slide:
+    /// the mesh's UV box (`project_uv_min/max`) meets the cone's edge.
+    /// `project_u/_v` are the world directions of increasing U / V on the
+    /// mesh (render() makes them perpendicular to the axis; a zero or
+    /// parallel one falls back to a stable frame), `project_soft` 0..1 blurs
+    /// the image (a mip level of the texture bound) and `project_roll` turns
+    /// it about the axis, in degrees -90..90 (clockwise seen from the light,
+    /// looking along the beam). set_spots clamps soft and roll to those
+    /// ranges and turns a spot with any non-finite projection value, or no
+    /// model, into a plain one. Only the first kBridgeMaxSpotProjections
+    /// projecting spots of the list project; later ones light plain.
+    int       project_mesh = -1;
+    float     project_soft = 0.3f;
+    glm::vec2 project_uv_min{0.0f};
+    glm::vec2 project_uv_max{1.0f};
+    glm::vec3 project_u{0.0f};
+    glm::vec3 project_v{0.0f};
+    float     project_roll = 0.0f;
 };
+
+/// How many spots may project a texture (bridge.frag's u_spot_proj_tex0..3,
+/// texture units kBridgeSpotProjUnit0..+3: bound for the bridge pass's draws
+/// and unbound again before it returns). Units 14..17 because no other pass
+/// uses them: the hull-decal masks own 8..11 (and the opaque pass caches
+/// "the fallback is bound there", frame.cc g_decal_units_fallback), the
+/// planet atlas 12, the rock-puff hash 13.
+inline constexpr int kBridgeMaxSpotProjections = 4;
+inline constexpr int kBridgeSpotProjUnit0 = 14;
+
+/// The mip level a projecting spot samples: `soft` 0..1 of the way down the
+/// chain of a `width` x `height` texture, stopping one short of the 1x1
+/// level (which would be a flat tint). 0 for a 1x1 or 2x2 texture. The size
+/// is that of the texture BOUND: a Lottie panel's live image, not its still.
+inline float spot_projection_lod(float soft, std::uint32_t width, std::uint32_t height) {
+    const std::uint32_t size = std::max<std::uint32_t>({width, height, 1u});
+    int levels = 0;                       // floor(log2(size))
+    for (std::uint32_t s = size; s > 1u; s >>= 1) ++levels;
+    return std::clamp(soft, 0.0f, 1.0f) * static_cast<float>(std::max(levels - 1, 0));
+}
 
 /// One static bridge area light (spec 2026-10-08-bridge-emitters §16.3): a
 /// rectangle, centre + perpendicular half-axes, emitting toward
@@ -121,7 +167,7 @@ struct BridgeAreaLight {
 /// pushed every frame. `src`: 0 the alert's emissive sibling map, 1 the
 /// albedo (the current flipbook frame), 2 flat. `rgb` = profile tint x level
 /// x wave x scale, DISPLAY space, added after the diffuse ceiling; `level` =
-/// level x wave x scale, which dips the received light (1 - m x clamp(level)).
+/// level x wave x scale, which dips the received diffuse light (1 - m x clamp(level)); never specular.
 struct BridgeGlow {
     int       mesh = -1;
     int       src = 0;
@@ -196,6 +242,15 @@ public:
     /// once per tick with time.monotonic().
     void set_wall_time(double t) { wall_time_ = t; }
 
+    /// Apply the frame packet's bridge settings (render-thread spec 6.3):
+    /// alert scale and level, AO quality and tuning, the debug
+    /// view, the editor highlight, the probe origin and scales, the wall
+    /// time, the viewscreen model, off texture and brightness, and the PBR
+    /// switch -- each exactly as its setter below sets it. The draw calls it
+    /// once per frame before any bridge render, so main never writes the
+    /// pass these fields live in.
+    void apply_settings(const BridgeSettings& s);
+
     /// Bridge Lottie panels (spec 2026-10-28-bridge-lottie-panels-design.md
     /// §6-7): once per frame, BEFORE any render() of the frame (main view or
     /// the viewscreen's comm set). Uploads finished frames and asks the worker
@@ -207,6 +262,13 @@ public:
     /// Developer reload: every panel drawn so far looks for its `.json` files
     /// again (one added, edited or deleted since load) and reloads them.
     void reload_panels() { panels_.reload(); }
+    /// Developer reload (the Bridge Editor's Refresh): the model behind
+    /// `handle` was built again from disk and swapped in under the same
+    /// handle. Its cached boxes are dropped (a changed mesh fix may have
+    /// moved geometry), every Lottie panel looks for its files again, and
+    /// every probe recaptures (textures feed them, and are no signature
+    /// input), its old content showing until then. Never per frame.
+    void model_reloaded(unsigned long long handle);
 
     /// Identify the viewscreen instance by its model handle and supply the
     /// render-to-texture color texture to draw on it. When a Pass::Bridge
@@ -244,6 +306,9 @@ public:
     void set_ao_settings(const BridgeAoSettings& s) { ao_settings_ = s; }
 
     /// AO kernel look (radius, bias, detail kernel). Read at the next render().
+    /// `map_occlusion` is the one field the probe capture reads, so it is a
+    /// signature input of every probe (probe_signature): a different value
+    /// queues them all. No other field queues anything.
     void set_ao_tuning(const BridgeAoTuning& t) { ao_.set_tuning(t); }
 
     /// Test seam: false skips the AO entirely (u_ao_on = 0). Default true;
@@ -306,6 +371,30 @@ public:
     /// of it is developer-gated.
     ///
     /// Capture point (world). Takes effect at the next capture.
+    /// Overhead shadow (spec 2026-12-16-bridge-overhead-shadow-design.md
+    /// §5.2): its maps are built once per bridge and again only when their
+    /// inputs change. This forces the next main-view frame drawn with AO to
+    /// build them again (the Bridge Editor's Refresh reloaded the model).
+    void invalidate_sky_shadow() { sky_dirty_ = true; }
+    /// Map builds so far (all three maps count as one). For tests.
+    int sky_shadow_builds() const { return sky_builds_; }
+    /// False until the first build, and for a bridge with no real box.
+    bool sky_shadow_valid() const { return sky_valid_; }
+    /// Per-bridge overhead shadow data (spec §5.4; production, pushed by
+    /// BridgeRuntime). `strength` multiplies the shadow in bridge.frag only,
+    /// clamped to 0..2 (0 = off); a non-finite one is ignored and the
+    /// previous kept. It never rebuilds the maps. `excluded_meshes` are the
+    /// meshes of the model `model_handle` that cast no shadow: indices into
+    /// its meshes[], as set_material_overrides numbers them; sorted and
+    /// de-duplicated here, and one outside the model's mesh list matches
+    /// nothing. An excluded mesh is left out of the shadow map only: it
+    /// still counts when the floor and ceiling are measured. The set is an
+    /// input of the maps: a CHANGED set rebuilds them, the same set again
+    /// does not. clear_sky_shadow() is the header's strength, nothing excluded.
+    void set_sky_shadow(unsigned long long model_handle, float strength,
+                        std::vector<int> excluded_meshes);
+    void clear_sky_shadow();
+    float sky_shadow_strength() const { return sky_params_.x; }
     void set_probe_origin(glm::vec3 origin) { probe_origin_ = origin; }
     glm::vec3 probe_origin() const { return probe_origin_; }
     /// Ambient multipliers each probe is captured with (lighting.ambient x
@@ -317,6 +406,17 @@ public:
     float probe_scale(int state) const {
         return (state >= 0 && state < kBridgeStates)
             ? scales_[static_cast<std::size_t>(state)] : 0.0f;
+    }
+    /// Ambient colour each state's BASE probe is captured with
+    /// (lighting.ambient x scale x tint); white = none. Layers take no tint.
+    /// Take effect at the next capture.
+    void set_probe_tints(const std::array<glm::vec3, kBridgeStates>& tints) {
+        tints_ = tints;
+    }
+    /// White for a state outside [0, kBridgeStates).
+    glm::vec3 probe_tint(int state) const {
+        return (state >= 0 && state < kBridgeStates)
+            ? tints_[static_cast<std::size_t>(state)] : glm::vec3(1.0f);
     }
     /// The state each animation layer k belongs to (probe id kBridgeStates+k)
     /// and its identity (spec §4.4: a stable hash of its state and wave key;
@@ -335,8 +435,8 @@ public:
         return kBridgeStates + static_cast<int>(layer_states_.size());
     }
     /// FNV-1a over exactly the inputs probe `probe` reads (spec §4.5): the
-    /// shared ones (overrides, origin, box, unscaled ambient, light geometry,
-    /// glow-capture shapes) plus, for a base, its scale and per-state capture
+    /// shared ones (overrides, origin, box, unscaled ambient, the AO tuning's
+    /// map_occlusion, light geometry, glow-capture shapes) plus, for a base, its scale, its tint and per-state capture
     /// colours; for a layer, its state and its members' at-peak values. Live
     /// radiance and set_glow never enter. Out of range -> 0.
     std::uint64_t probe_signature(int probe) const;
@@ -353,6 +453,11 @@ public:
     /// scale alone (the probes ARE the per-alert captures). Default 1.
     void set_alert_ambient_scale(float s) { alert_ambient_scale_ = s; }
     float alert_ambient_scale() const { return alert_ambient_scale_; }
+    /// Ambient colour for the MAIN bridge view, applied exactly where the
+    /// alert scale is (never a comm set, never a probe capture: a base probe
+    /// uses its own state's probe_tint). Default white.
+    void set_alert_ambient_tint(glm::vec3 t) { alert_ambient_tint_ = t; }
+    glm::vec3 alert_ambient_tint() const { return alert_ambient_tint_; }
     /// Player alert level (0 green, 1 yellow, 2 red) choosing each material's
     /// emissive variant (bridge_emissive_texture) in the MAIN bridge view.
     /// Comm sets always show the default (green) emissive; a probe capture
@@ -379,9 +484,9 @@ public:
     /// differs from probe_signature() now -- so a setter never requests one;
     /// changing an input a probe reads (spots, area lights, overrides,
     /// scales, glow captures, layers, the origin, the bridge model, the
-    /// unscaled ambient render() is handed) queues exactly the probes that
-    /// read it. Nothing is captured before the first request (the bridge
-    /// load makes it). Each main-bridge render(), before its AO pre-pass,
+    /// unscaled ambient render() is handed, the AO tuning's map_occlusion)
+    /// queues exactly the probes that read it. Nothing is captured before
+    /// the first request (the bridge load makes it). Each main-bridge render(), before its AO pre-pass,
     /// runs kBridgeProbeStepsPerFrame steps of the probe in flight, picked by
     /// next_probe with set_probe_state's state as the shown state. A probe in
     /// flight draws every face from the inputs snapshotted at its first step;
@@ -426,11 +531,18 @@ public:
     /// normalises). Defensively, this normalises the axis again (a zero axis
     /// becomes straight down, -Z) and lowers cos_outer to cos_inner if the
     /// two arrive swapped.
-    std::size_t set_spots(std::vector<BridgeSpot> spots);
+    ///
+    /// `project_model` is the model the spots' `project_mesh` indices belong
+    /// to (0 = none: every spot is plain). A spot and its projection arrive
+    /// together, so no frame draws a projecting spot plain. Projection
+    /// values are sanitised as BridgeSpot documents, and are signature
+    /// inputs like the rest of the row.
+    std::size_t set_spots(std::vector<BridgeSpot> spots,
+                          unsigned long long project_model = 0);
     /// Drop every spot (paired with reset_probes(), which drops the captures
     /// and the request, so nothing is queued by it). The host
     /// does not call it: a new session builds a fresh BridgePass.
-    void clear_spots() { spots_.clear(); }
+    void clear_spots() { spots_.clear(); spot_project_model_ = 0; }
     /// Live radiance for the current spots in set_spots order (spec §11.4).
     /// Extra entries are ignored, missing ones keep their value, non-finite
     /// becomes 0. Never dirties the probes.
@@ -535,6 +647,8 @@ private:
     BrdfLut     brdf_lut_;
     glm::vec3   probe_origin_{0.0f};
     std::array<float, kBridgeStates> scales_{1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<glm::vec3, kBridgeStates> tints_{
+        glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}};
     std::vector<int> layer_states_;
     /// Each layer's identity, by layer index (set_probe_layers).
     std::vector<std::uint64_t> layer_ids_;
@@ -552,6 +666,7 @@ private:
     std::vector<float> layer_values_;
     int         steps_per_frame_ = kBridgeProbeStepsPerFrame;
     float       alert_ambient_scale_ = 1.0f;
+    glm::vec3   alert_ambient_tint_{1.0f};
     int         alert_level_ = 0;
     /// Set by request_probe_capture(), cleared by reset_probes(): nothing is
     /// queued before the first request.
@@ -566,6 +681,8 @@ private:
     bool        capture_pass_ = false;
     /// Static spot lights, at most kBridgeMaxSpots (set_spots truncates).
     std::vector<BridgeSpot> spots_;
+    /// The model BridgeSpot::project_mesh indexes (0 = no spot projects).
+    unsigned long long spot_project_model_ = 0;
     /// Static area lights, at most kBridgeMaxAreaLights.
     std::vector<BridgeAreaLight> area_lights_;
     /// Per-shape emitter glow of the model `glow_model_` (0 = none).
@@ -590,6 +707,9 @@ private:
         std::vector<int> layer_states;
         glm::vec3 origin{0.0f};
         glm::vec3 ambient{0.0f};
+        unsigned long long spot_project_model = 0;   // what spots' project_mesh indexes
+        std::array<glm::vec3, kBridgeStates> tints{
+            glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}, glm::vec3{1.0f}};
     };
     ProbeInputs   snapshot_;
     std::uint64_t snapshot_sig_ = 0;
@@ -625,6 +745,7 @@ private:
     struct Aabb { glm::vec3 min{0.0f}; glm::vec3 max{0.0f}; bool valid = false; };
     std::unordered_map<unsigned long long, Aabb> model_boxes_;
     unsigned long long box_handle_ = 0;
+    glm::mat4 box_world_{1.0f};   // that instance's world (an overhead-shadow input)
     glm::vec3 box_min_{-1.0f};
     glm::vec3 box_max_{1.0f};
     const Aabb& model_box(unsigned long long handle, const assets::Model& m);
@@ -634,6 +755,50 @@ private:
     const Aabb& mesh_box(unsigned long long handle, const assets::Model& m, int mesh_idx);
     /// False when no static main-bridge instance is drawn (box unchanged).
     bool update_box(const scenegraph::World& world, const ModelLookup& lookup);
+
+    // ── Overhead shadow for the ambient downlight ─────────────────────────
+    // The static set's depth seen from straight above, cut below the ceiling;
+    // bridge.frag reads it as a soft shadow on up-facing surfaces (spec
+    // docs/superpowers/specs/2026-12-16-bridge-overhead-shadow-design.md).
+    // Tuning: kBridgeLighting.sky_shadow_* (bridge_lighting_tuning.h).
+    std::unique_ptr<Shader> sky_shader_;
+    std::uint32_t sky_fbo_ = 0;
+    std::uint32_t sky_tex_ = 0;
+    std::uint32_t sky_floor_tex_ = 0;
+    std::uint32_t sky_ceil_tex_ = 0;
+    float sky_reach_ = 50.0f;    // head clearance: the tallest thing that can cast
+    glm::mat4 sky_vp_{1.0f};
+    float sky_range_ = 1.0f;
+    glm::vec2 sky_scale_{0.0f};
+    // strength, spread (tan), post share, bias
+    glm::vec4 sky_params_{kBridgeLighting.sky_shadow_strength, kBridgeLighting.sky_shadow_spread,
+                          kBridgeLighting.sky_shadow_post_share, kBridgeLighting.sky_shadow_bias};
+    bool sky_valid_ = false;
+    // What the maps were last built from. They are rebuilt only when this
+    // differs from the current inputs or invalidate_sky_shadow() was called;
+    // never on a timer.
+    struct SkyInputs {
+        unsigned long long handle = 0;
+        glm::mat4 world{1.0f};
+        glm::vec3 box_min{0.0f};
+        glm::vec3 box_max{0.0f};
+        glm::vec3 origin{0.0f};
+        // A hash of every static bridge instance the maps draw (model handle
+        // and world, in walk order): the main model above is only one of them.
+        std::uint64_t statics = 0;
+        // The meshes that cast no shadow, and the model they belong to.
+        unsigned long long excluded_model = 0;
+        std::vector<int> excluded;
+        bool operator==(const SkyInputs&) const = default;
+    };
+    SkyInputs sky_built_;
+    // "Casts no shadow" (set_sky_shadow): sorted, unique mesh indices of ONE
+    // model; 0 = none.
+    std::vector<int> sky_excluded_;
+    unsigned long long sky_excluded_model_ = 0;
+    bool sky_dirty_ = false;
+    int sky_builds_ = 0;
+    void update_sky_shadow(const scenegraph::World& world, const ModelLookup& lookup);
 };
 
 }  // namespace renderer

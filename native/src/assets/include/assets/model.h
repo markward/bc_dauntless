@@ -77,7 +77,7 @@ inline constexpr int kMaxDecalMasks = 4;
 /// unit-length, body frame; a fragment whose body normal disagrees
 /// (dot <= 0) is outside. `depth` bounds |w|. `mask_slot` (0..3) indexes the
 /// list's deduplicated masks -- Model::decal_masks for a baked list,
-/// DecalOverride::texture_ids for an override -- and is the texture unit
+/// DecalOverride::textures for an override -- and is the texture unit
 /// 8 + mask_slot the shader samples. Which meshes a decal may paint is
 /// Mesh::decal_mask() bit i, for decals[i].
 struct ModelDecal {
@@ -142,11 +142,25 @@ struct Model {
     std::vector<Texture>          textures;
     std::vector<Material>         materials;
     Skeleton                      skeleton;
+    /// MAIN ONLY (render-thread spec 6.5): load_instance_clip appends to it
+    /// on main (host_bindings.cc) while the render thread may draw a packet
+    /// holding this Model, so the render side must never read it. Animation
+    /// is evaluated on main (prepare_frame); the draw reads the packet's
+    /// bone palettes and node overrides instead.
     std::vector<AnimationClip>    animations;
     std::vector<TextureAnimation> texture_animations;
     /// One per external albedo an INTERIOR load decoded; empty for every other
     /// model. Material::panel_index indexes it.
     std::vector<PanelSource>      panel_sources;
+    /// One texture file an INTERIOR load decoded: where it sits in `textures`
+    /// and whether it had an alpha channel. Lets a developer reload
+    /// (AssetCache::reload) keep the texture of a file that no longer
+    /// decodes. Keyed by detail::texture_file_key. Empty for every other load.
+    struct TextureFile {
+        int  index = -1;
+        bool rgba = false;
+    };
+    std::unordered_map<std::string, TextureFile> texture_files;
     /// Hull decals, in request order, at most kMaxDecals. Composited in this
     /// order by opaque.frag. Per-mesh enablement is Mesh::decal_mask(); each
     /// mesh records its source shape as Mesh::shape_name().
@@ -243,6 +257,26 @@ inline const Material& material_or_default(const Model& model, int material_inde
     return material_index >= 0
         ? model.materials[static_cast<std::size_t>(material_index)]
         : kDefault;
+}
+
+/// True when any material of the model has alpha blending enabled.
+inline bool model_has_blended_material(const Model& model) {
+    for (const auto& m : model.materials) {
+        if (m.blend_enabled) return true;
+    }
+    return false;
+}
+
+/// One entry per model.meshes: 1 when the mesh's material has blending off
+/// (or no material), 0 when it is on.
+inline std::vector<std::uint8_t> solid_mesh_mask(const Model& model) {
+    std::vector<std::uint8_t> mask;
+    mask.reserve(model.meshes.size());
+    for (const auto& mesh : model.meshes) {
+        mask.push_back(material_or_default(model, mesh.material_index()).blend_enabled
+                           ? 0 : 1);
+    }
+    return mask;
 }
 
 }  // namespace assets

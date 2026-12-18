@@ -103,7 +103,7 @@ class SensorsPanel(Panel):
         # A player in no set has no contacts (perceived_by returns () for that
         # case, so the push is empty). Kept as a cheap early-out only — the
         # set is NOT walked for membership any more; see below.
-        if getattr(player, "_containing_set", None) is None:
+        if player.GetContainingSet() is None:
             return (True, minimize_state, ())
 
         menu = App.STTargetMenu_GetTargetMenu()

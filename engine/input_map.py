@@ -72,6 +72,12 @@ ACTIONS: tuple = (
     ("fire_secondary",       "Fire Torpedoes",           "Weapons",  "X"),
     ("fire_tertiary",        "Fire Pulse / Disruptors",  "Weapons",  "G"),
     ("manual_aim",           "Manual Aim (toggle)",      "Weapons",  "H"),
+    # Stock BC targeting keys (DefaultKeyboardBinding.py:129-133).
+    ("target_next",          "Next Target",              "Targeting", "T"),
+    ("target_prev",          "Previous Target",          "Targeting", "Y"),
+    ("target_nearest",       "Nearest Target",           "Targeting", "U"),
+    ("target_next_enemy",    "Next Enemy",               "Targeting", "I"),
+    ("target_attacker",      "Target My Attacker",       "Targeting", "J"),
     ("talk_helm",            "Talk to Helm",             "Crew",     "F1"),
     ("talk_tactical",        "Talk to Tactical",         "Crew",     "F2"),
     ("talk_xo",              "Talk to First Officer",    "Crew",     "F3"),

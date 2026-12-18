@@ -1,8 +1,9 @@
 """Ships and nebulae by the set that contains them — the contact view of the
 native set index.
 
-There is ONE set index (engine/appc/set_index.py, native/src/combat/): it
-mirrors every SetClass's `_objects` slot for slot and answers both
+There is ONE set index (engine/appc/set_index.py, native/src/combat/): the
+same native door call that writes a SetClass's `_objects` writes it, slot
+for slot (native App layer Stage 7d), and it answers both
 `GetClassObjectList` and this contact view. This module is a thin reader over
 it; it stores nothing. (It used to keep its own per-set buckets, kept in step
 by a second pair of calls beside the index's, which is how the two could
@@ -28,18 +29,27 @@ The view is observer-independent and keyed by the SetClass OBJECT, not its
 name: QuickBattle renames a set in place when reloading a region
 (QuickBattle.py:2678 appends "Dupe").
 
-Whenever a set's view changes, set_index calls
-native_combat.push_set_members(pSet): the native combat mirror holds each
-set's ship and nebula lists in exactly this order (occlusion iterates it).
+Whenever a set's MEMBERSHIP (visibility) changes, the membership door (or
+hide) that changed it writes the set's ship and nebula ids into the native combat mirror
+itself (set_index_bindings.cc si::write_contacts; native App layer Stage 7d,
+spec 2026-11-18 section 2.3), in the view's order at that moment (occlusion
+iterates it). A change of ORDER alone, with every member still visible,
+writes no row, so the row can keep an old order (the stale-order family:
+spec section 10, follow-up for Mark). Off the main thread it writes
+nothing and the write is recorded natively for the main thread's drain
+(set_index._defer; offmain_queue.h SetContacts).
 
 This view's correctness rests on one fact: SetClass.AddObjectToSet /
 RemoveObjectFromSet / DeleteObjectFromSet (engine/appc/sets.py) are the ONLY
-writers of a set's `_objects`, and each calls the set index right beside the
-write (tests/unit/test_set_index.py guards it). Three call sites still bypass
-the view and scan `GetClassObjectList(App.CT_NEBULA)` directly instead of
-`nebulae_in` — host_loop.py (nebula rendering, twice) and
-engine.appc.nebula_runtime._nebulae_in_set — so they agree with it only
-because that invariant holds. A second write path into `_objects` would desync
+writers of a set's `_objects`, and each is ONE native call that writes the
+dict and the index together (Stage 7d), so there is no second write to
+miss. `_objects` is a read-only `_h.SetMembers` (every Python mutator
+raises), and the writer guard in tests/unit/test_set_index.py catches a
+`dict.__setitem__` bypass or a rebinding. Three call sites still bypass
+the view and read the set's members directly instead of the view's nebulae —
+host_loop.py (nebula rendering, twice, `GetClassObjectList(App.CT_NEBULA)`)
+and the native nebula tracker (native/src/combat nebula_track.h, the set
+index's members) — so they agree with it only because that invariant holds. A second write path into `_objects` would desync
 **sensors**, which read this view via `concealment_at`, from the
 **renderer**, which still scans the set, with no exception on either side.
 
@@ -61,45 +71,6 @@ pinned in tests/unit/test_set_index.py (`test_drift_case_*`).
 from __future__ import annotations
 
 from engine.appc import set_index
-
-
-def ships_in(pSet) -> tuple:
-    """Ships currently in *pSet*, in first-entry order. Empty for an unknown
-    set."""
-    return set_index.ships_in(pSet)
-
-
-def ship_positions_in(pSet) -> tuple:
-    """(ship, (x, y, z)) for every ship in *pSet*, same order as ships_in.
-
-    Every listed ship is a ShipClass, so every one carries a transform-store
-    handle. This still reads positions through to the object at query time,
-    per the module docstring above — the only change is one bulk
-    transform-store call for the whole set instead of one per ship, for
-    callers (engine.appc.perception.perceived_by) that walk every ship in a
-    set once per call."""
-    from engine.appc.transform_store import NativeTransformStore, get_store
-    store = get_store()
-    if type(store) is NativeTransformStore:
-        return set_index.ship_positions_in(pSet)
-    ships = ships_in(pSet)
-    if not ships:
-        return ()
-    return tuple(zip(ships, store.get_positions([s._xform for s in ships])))
-
-
-def nebulae_in(pSet) -> tuple:
-    """Nebulae currently in *pSet*, in first-entry order. Empty for an
-    unknown set or a set with none."""
-    return set_index.nebulae_in(pSet)
-
-
-def sets_holding(obj) -> list:
-    """Every set whose ship or nebula view lists *obj*. For native_combat,
-    when *obj*'s mirror row is dropped."""
-    if not set_index._is_contact(obj):
-        return []
-    return set_index.sets_holding(obj)
 
 
 def reset() -> None:

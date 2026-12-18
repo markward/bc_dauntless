@@ -1,8 +1,25 @@
+> **Superseded in part (hygiene Task 5):** `ship_death.MAX_HULKS` is deleted (slice 5L-1): the cap is `_dauntless_host.DEATH_MAX_HULKS`.
+
+> **Superseded in part (hygiene Task 4):** `native_combat._k3_table_current` is deleted (slice 4.3): the binding is `_dauntless_host.torpedo_table_current`.
+
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** rows are pushed by C (THE PUSH, `native/src/host/row_register.h`; the deleted `native_combat._push_all`). §4's `location_is_stored` rule is deleted with the Python build (Stage 11+12 B3): the C build's `location_is_stored` (`native/src/host/proximity_pass.cc`) is a TYPE question -- an ObjectClass with a record (its row or its parked one) has its location in the store whatever its class or instance says `GetWorldLocation` is (option A); anything else (a DebrisChunk, a subsystem, a bridge object, a stale handle) is asked.
+
+> **Superseded in part (2026-11-23, C runtime phase 2 Task 11 fix round 1):** the torpedo REGISTRY is C (`native/src/host/torpedoes_native.h` THE REGISTRY). `projectiles._active` is a `_dauntless_host.TorpedoActiveList` (`projectiles._ActiveList`), whose C mutators keep the incoming-torpedo scan and the K3 torpedo table in step; the scan bookkeeping (`_scan_gen`, `_scan_dirty`, `_groups`, `_scan_add` / `_drop` / `_follow` / `_regroup` / `_put` / `_rebuild`), `_sized` / `_radius_set`, `forget`, `reset`, `get_by_id`, `incoming_ids` and native_combat's table sync (`_k3_rows`, `_k3_refused`, `_k3_dirty`, `_torp_put`, `_torp_hand_back`, `torpedo_row_add` / `_drop`, `torpedo_table_*`, `_k3_table_current`) are deleted from Python, which keeps name bindings; an off-main mutation of `_active` is refused (RuntimeError) instead of queued. `torpedo_registry_probe` reads the state. Names below describe the code before it; the behaviour is unchanged.
+
+> **Superseded in part by C runtime phase 2 Task 8 (2026-11-21):** the ObjectClass family's fields (`_radius`, `_scale`, `_hidden`, `_containing_set`, the velocity, spin, mass and death state) are members of the object's native record (`native/src/host/objects_native.h`), read and written by C methods (`methods/object.def`), with no descriptor; ObjectGroup membership is delivered by THE GROUP REGISTRY in creation order (no `_live` WeakSet, no `_by_name`). The descriptor and WeakSet references below are history.
+
+> **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
+
 # Proximity query table: membership map (spec §5.1 step 1c)
+
+> **Superseded in part (C runtime phase 2 Task 12 slice 4).** `RockClass` and its `__class__` swap are gone: rock-ness is the object record's flag (`native/src/host/rocks_native.h`), read by `rocks.rock.is_rock`; the rock SetAI/ClearAI branches, the breakup plan and the debris specs are C. Mentions below are history.
+
 
 Branch read: `project/combat_threading` at `2369cba41`, through `git show` / `git grep`. SDK = `sdk/Build/scripts/` of the configured BC SDK.
 Abbreviations: PL = `engine/appc/planet.py`, SETS = `engine/appc/sets.py`, OBJ = `engine/appc/objects.py`, NC = `engine/appc/native_combat.py`, CI = `engine/appc/contact_index.py`, PT = `engine/appc/proximity_table.py`, PRJ = `engine/appc/projectiles.py`, SD = `engine/appc/ship_death.py`, HL = `engine/host_loop.py`, LP = `engine/core/loop.py`, MH = `native/src/combat/include/dauntless/combat/mirror.h`.
 Line numbers are this branch's. Anything I did not read directly in code is marked **inferred**. Nothing was run.
+
+> *Native App layer Stage 7d (2026-11-18, spec `2026-11-18-native-app-stage7d-set-membership-design.md`):* §1 and §8 describe the Python doors this map was read from. Since 7d each door is ONE native call (`_h.set_door_add` / `set_door_leaving` / `set_door_pop`) that writes the read-only `_h.SetMembers` dicts (`_objects`, `_non_torpedo`, including the torpedo → non-torpedo rebuild, now in place) and the native SetIndex together, and writes the Set row's `ships` / `nebulae` itself when the contact view changes (no `contact_index` buckets, no `push_set_members` round trip; that call is left for a Set's registration and an off-main door). `_containing_set` is C++-owned. The dict order, the multiplicity and the removal timing (pop after the handlers) are unchanged, pinned by the recorded vectors in `tests/unit/test_set_doors_differential.py`.
 
 Goal: name every event that changes what `ProximityManager._candidates()` (PL:319-363) returns, or the order it returns it in, so a native per-set table can stay identical to it (minus ProximityChecks, ruling 1).
 
@@ -64,15 +81,16 @@ Timing facts that matter for a hook:
 | `engine/rocks/promotion.py:132`, :172 | field rock demote / promote | pop / append | per frame (`_pump_rock_promotion`, HL:12914), in rock fields |
 | `engine/rocks/death.py:274` | breakup pieces | append | yes (`gl.rock_death`, LP:113) |
 | `engine/quickbattle/sim_restore.py:161`, :168, :312 | battle-end restore (remove, then `AddObjectToSet` back home) | pop / append | at battle end |
-| `engine/systems/shuttle_service.py:357`, :510, :527, :592, :726, :837 | Tau Ceti shuttles and their waypoints | pop / append | per tick (`gl.shuttles`, LP:101), Tau Ceti only |
+| `native/src/host/shuttle_native.cc:691`, :884, :1305, :1373, :1894, :2869 (the service moved from `engine/systems/shuttle_service.py`) | Tau Ceti shuttles and their waypoints | pop / append | per tick (`gl.shuttles`, LP:101), Tau Ceti only |
 | `engine/systems/apply_map.py:249`, `arrival_points.py:41`, `appc/asteroid_field.py:62`, `appc/lights.py:103`, `appc/placement.py:163`, :184, `bridge_set.py:791` | system bodies, markers, lights, viewscreen | append | set build only (**inferred**) |
 | SDK `QuickBattle.py:2700-2702` (region change) | every ship: remove from old set, add to new, then `UpdateObject` (§2) | pop + append | QB region change |
 
 ### 1.3 Set lifetime and teardown
 
-- `SetManager.DeleteSet` / `RemoveSet` (SETS:654-658) only pop the name. The `SetClass`, its `_objects` and its `ProximityManager` live on while anything refers to them. 103 SDK files call `DeleteSet`. Neither method calls `contact_index.forget_set`.
+- `SetManager.DeleteSet` / `RemoveSet` pop the name (and `DeleteSet` releases the set's objects, see below). The `SetClass`, its `_objects` and its `ProximityManager` live on while anything refers to them. 103 SDK files call `DeleteSet`. Neither method calls `contact_index.forget_set`.
 - A carry-over mission change (`engine/core/mission_change.py:176-205`) runs `DeleteSet` + `contact_index.forget_set` for every set except `"bridge"` and `"warp"`.
-- A swap or reload (HL:4800 `contact_index.reset()`, HL:4824 `App.g_kSetManager._sets.clear()`; `tools/mission_harness.py:947`) drops the manager's references. The sets go when the GC collects them. The Set row is freed by its `weakref.finalize` (NC:1458-1460) at the next drain.
+- A swap or reload (HL `contact_index.reset()`, then `App.g_kSetManager.DeleteAllSets()` in `reset_sdk_globals`; `tools/mission_harness.py` `run_mission` does the same) drops the manager's references. The sets go when the GC collects them. The Set row is freed by its `weakref.finalize` (NC:1458-1460) at the next drain.
+- Since Stage 4c fixes Task 4, `DeleteSet` / `DeleteAllSets` also release every object in the deleted set (`objects.forget_deleted_with_sets`, no events) — ids, AI, ship_lifecycle, torpedoes — except a ship a playing WarpSequence holds (`DeleteSet` only). Spec `2026-11-15-native-app-stage4c-fixes-design.md` §5.
 - `SetClass.SetName` (SETS:161-165) renames in place (QuickBattle's "Dupe", SDK `QuickBattle.py:2678`) and pushes the frame. Membership is unchanged.
 - `AddSet` under an existing name orphans the old set (SETS:647-649) without touching its members.
 
@@ -130,13 +148,15 @@ Callers:
 
 ## 4. `location_is_stored` false cases (PT:48-58)
 
+> **Deleted rule (see the banner at the top):** the Python `location_is_stored` below is gone; the C build asks a type question, not the per-instance checks this section lists.
+
 It is true iff the object has a `__dict__` holding `_xform`, has no instance-level `GetWorldLocation`, and `type(obj).GetWorldLocation is ObjectClass.GetWorldLocation`.
 
 Classes that define their own `GetWorldLocation`:
 
 | Class | Line | Set member / AddObject'd? |
 |---|---|---|
-| `DebrisChunk` (not `ObjectClass`; `_loc`) | `debris_chunk.py:86` | **no**: no `AddObjectToSet` or `AddObject` call anywhere. It is a collision body (`collisions.iter_collidables`) only. |
+| `DebrisChunk` (not `ObjectClass`; `_loc`) | `debris_chunk.py:86` | **no**: no `AddObjectToSet` or `AddObject` call anywhere. It is a collision body (`tests/helpers/collision_diff.iter_collidables`) only. |
 | `ShipSubsystem` (not `ObjectClass`) | `subsystems.py:1028` | no |
 | `CameraObjectClass` (`_LoudStub`) | `bridge_set.py:485` | cameras go to `_cameras`, not `_objects` |
 | `_ObjectNodeRef` | OBJ:50 | no (a node handle) |

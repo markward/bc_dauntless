@@ -1,5 +1,6 @@
 // native/src/renderer/asset_path.cc
 #include <renderer/asset_path.h>
+#include <renderer/thread_role.h>
 
 #include <algorithm>
 #include <cctype>
@@ -137,13 +138,24 @@ std::string case_resolve(const std::string& path) {
 
 }  // namespace
 
+// The asset roots and overrides below are written on main only, while the
+// draw's lazy loads read them on the render thread. Not locked: each binding
+// that writes one (set_game_root, set_project_asset_root,
+// set_asset_overrides; boot after init() and the first-run paths.configure()
+// re-entry, render-thread spec 6.10) calls wait_for_render() first, so no
+// draw runs during the write.
 void set_asset_overrides(const std::map<std::string, std::string>& overrides) {
+    DAUNTLESS_ASSERT_MAIN();
     mutable_overrides() = overrides;
 }
 
-void clear_asset_overrides() { mutable_overrides().clear(); }
+void clear_asset_overrides() {
+    DAUNTLESS_ASSERT_MAIN();
+    mutable_overrides().clear();
+}
 
 void set_game_root(const std::string& root) {
+    DAUNTLESS_ASSERT_MAIN();
     // An empty root would silently produce "/data/..." -- an absolute path
     // into the filesystem root -- so fall back rather than accept it.
     mutable_game_root() = root.empty() ? "game" : root;
@@ -152,6 +164,7 @@ void set_game_root(const std::string& root) {
 const std::string& game_root() { return mutable_game_root(); }
 
 void set_project_asset_root(const std::string& root) {
+    DAUNTLESS_ASSERT_MAIN();
     mutable_project_asset_root() = root.empty() ? "native/assets" : root;
 }
 

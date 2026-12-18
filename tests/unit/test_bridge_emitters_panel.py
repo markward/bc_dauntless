@@ -15,7 +15,8 @@ INFO = {
         {"mesh": 1, "block": 7, "name": "redalertpanel",
          "node_chain": ["Scene Root", "Red On GlowAlpha"],
          "textures": ["redalertpanel.tga"], "material": 1,
-         "maps": {"roughness": True, "metalness": False, "normal": False}},
+         # One `_orm` map drives both channels: they are always equal.
+         "maps": {"roughness": True, "metalness": True, "normal": False}},
         # Stock DBridge: every shape is unnamed; the owning node names it.
         {"mesh": 2, "block": 11, "name": "",
          "node_chain": ["", "Gamma", "wall side pnls 11"],
@@ -172,9 +173,10 @@ def test_map_wins_and_is_reported(env_rt):
     p.open()
     click(p, h, (400.0, 300.0))
     p.dispatch_event("material-new")
+    p.dispatch_event("finish:metalness:0.8")          # a stored value loses to the map
     mat = payload(p)["selected"]["material_data"]["finish"]
-    assert mat["roughness"]["source"] == "map"
-    assert mat["metalness"]["source"] == "default"
+    assert mat["roughness"] == {"value": 1.0, "source": "map"}
+    assert mat["metalness"] == {"value": 0.0, "source": "map"}
 
 
 def test_light_add_places_at_the_hit_facing_the_normal(env_rt):
@@ -186,16 +188,6 @@ def test_light_add_places_at_the_hit_facing_the_normal(env_rt):
     assert light["position"] == [0, 10, 50]       # FakeIO's hit point
     assert light["direction"] == [0, -1, 0]       # FakeIO's hit normal
     assert (light["inner_deg"], light["outer_deg"], light["range"], light["intensity"]) == (30, 60, 200, 2000)
-
-
-def test_light_aim_uses_the_fly_camera_forward(env_rt):
-    p, io, h, *_ = env_rt
-    p.open()
-    click(p, h, (400.0, 300.0))
-    p.dispatch_event("light-add")
-    p.dispatch_event("light-aim:0")
-    d = payload(p)["selected"]["lights"][0]["direction"]
-    assert abs(d[1] - 1.0) < 1e-6                 # POSE looks along +Y
 
 
 def test_light_fields_clamp_and_keep_inner_le_outer(env_rt):
@@ -475,15 +467,16 @@ def test_an_unnamed_shape_round_trips_through_save_and_revert(env):
 
 
 def test_material_override_edit_and_sources(env):
-    # mesh 1 (redalertpanel) has a roughness MAP (see test_map_wins_and_is_reported
-    # for that case) -- metalness has no map, so it still exercises the plain
+    # mesh 2 (Map 20) has no maps (mesh 1's ORM map always reports "map": see
+    # test_map_wins_and_is_reported), so it exercises the plain
     # default -> override -> clear flow.
     p, io, h, *_ = env
     p.open()
+    io.layers = [2]
     click(p, h, (400.0, 300.0))
     p.dispatch_event("material-new")
     st = payload(p)["selected"]["material_data"]["finish"]
-    assert st == {"roughness": {"value": 1.0, "source": "map"},
+    assert st == {"roughness": {"value": 1.0, "source": "default"},
                   "metalness": {"value": 0.0, "source": "default"},
                   "emission": {"value": 0.0, "source": "default"}}
     assert p.dispatch_event("finish:metalness:0.35")
@@ -497,6 +490,7 @@ def test_material_override_edit_and_sources(env):
 def test_material_value_is_clamped_and_garbage_ignored(env):
     p, io, h, *_ = env
     p.open()
+    io.layers = [2]                           # no maps: the stored value shows
     click(p, h, (400.0, 300.0))
     p.dispatch_event("material-new")
     p.dispatch_event("finish:metalness:7")
@@ -508,11 +502,11 @@ def test_material_value_is_clamped_and_garbage_ignored(env):
 
 
 def test_undo_restores_the_previous_document(env):
-    # metalness, not roughness: mesh 1 has a roughness MAP (see
-    # test_map_wins_and_is_reported), which always reports "map" regardless
-    # of any stored override.
+    # mesh 2, not mesh 1: mesh 1's ORM map (see test_map_wins_and_is_reported)
+    # always reports "map" regardless of any stored override.
     p, io, h, *_ = env
     p.open()
+    io.layers = [2]
     click(p, h, (400.0, 300.0))
     p.dispatch_event("material-new")
     p.dispatch_event("finish:metalness:0.2")
@@ -524,19 +518,20 @@ def test_undo_restores_the_previous_document(env):
 
 
 def test_save_writes_the_project_file_and_revert_reloads(env):
-    # metalness: mesh 1's roughness MAP always reports "map" (its stored
-    # value never surfaces in the live state -- see test_map_wins_and_is_reported),
-    # so the round-trip-through-value check needs the unmapped channel.
+    # mesh 2: mesh 1's ORM map always reports "map" (its stored value never
+    # surfaces in the live state -- see test_map_wins_and_is_reported), so the
+    # round-trip-through-value check needs a mesh with no maps.
     p, io, h, t, tmp = env
     p.open()
+    io.layers = [2]
     click(p, h, (400.0, 300.0))
     p.dispatch_event("material-new")
     p.dispatch_event("finish:metalness:0.25")
     p.dispatch_event("save")
     path = tmp / "bridge_lighting" / f"{HASH}.json"
     saved = json.loads(path.read_text(encoding="utf-8"))
-    assert saved["materials"][saved["objects"]["7:redalertpanel"]["material"]] == {
-        "metalness": 0.25, "texture": "redalertpanel.tga"}
+    assert saved["materials"][saved["objects"]["11:"]["material"]] == {
+        "metalness": 0.25, "texture": "map 20.tga"}
     assert payload(p)["dirty"] is False
     p.dispatch_event("finish:metalness:0.9")
     p.dispatch_event("revert")
@@ -763,8 +758,16 @@ def test_finish_source_reports_map_material_default(env_rt):
     p.dispatch_event("material-new")
     p.dispatch_event("finish:metalness:0.8")
     fin = payload(p)["selected"]["material_data"]["finish"]
-    assert fin["roughness"]["source"] == "map"           # mesh 1 has a roughness map
+    assert fin["roughness"]["source"] == "map"           # mesh 1 has an ORM map
+    assert fin["metalness"]["source"] == "map"           # ...for both channels
+    io = env_rt[1]
+    io.layers = [2]                                      # mesh 2: no maps
+    click(p, h, (400.0, 300.0))
+    p.dispatch_event("material-new")
+    p.dispatch_event("finish:metalness:0.8")
+    fin = payload(p)["selected"]["material_data"]["finish"]
     assert fin["metalness"] == {"value": 0.8, "source": "material"}
+    assert fin["roughness"] == {"value": 1.0, "source": "default"}
 
 
 def test_every_edit_is_one_undo_step(env_rt):
@@ -958,6 +961,91 @@ def test_clicks_on_the_cog_or_the_open_settings_do_not_pick(env):
     assert payload(p)["selected"] is None
 
 
+# ── Room colour per status (spec 2026-12-16-bridge-ambient-colour) ──────────
+
+def _colours(p):
+    p._last_pushed = None
+    return {r["state"]: (r["colour"], r["colour_source"])
+            for r in payload(p)["settings"]["room_light"]}
+
+
+def test_every_room_light_row_carries_a_colour_white_until_the_bridge_sets_one(env):
+    p, io, h, *_ = env
+    p.open()
+    assert _colours(p) == {s: ([1.0, 1.0, 1.0], "default") for s in ld.STATES}   # no doc yet
+    p.handle_input(h)
+    assert _colours(p) == {s: ([1.0, 1.0, 1.0], "default") for s in ld.STATES}
+
+
+def test_room_colour_edits_need_no_selection_and_are_one_undo_step(env):
+    p, io, h, *_ = env
+    p.open()
+    p.handle_input(h)
+    assert p._selected is None
+    n = len(p._undo)
+    p.dispatch_event("room-colour:offline:1.0000,0.1000,0.1000")
+    assert p._doc["room_colour"] == {"offline": [1.0, 0.1, 0.1]}
+    assert "room_light" not in p._doc                 # the colour is not the level
+    assert len(p._undo) == n + 1
+    cols = _colours(p)
+    assert cols["offline"] == ([1.0, 0.1, 0.1], "bridge")
+    assert cols["green"] == ([1.0, 1.0, 1.0], "default")
+    assert _rooms(p)["offline"][1] == "default"       # the level stays the default
+    p.dispatch_event("undo")
+    assert "room_colour" not in p._doc
+
+
+def test_room_colour_clear_is_one_undo_step_back_to_white(env):
+    p, io, h, *_ = env
+    p.open()
+    p.handle_input(h)
+    p.dispatch_event("room:red:0.2")
+    p.dispatch_event("room-colour:red:1,0,0")
+    n = len(p._undo)
+    p.dispatch_event("room-colour-clear:red")
+    assert "room_colour" not in p._doc and p._doc["room_light"] == {"red": 0.2}
+    assert len(p._undo) == n + 1
+    assert _colours(p)["red"] == ([1.0, 1.0, 1.0], "default")
+    p.dispatch_event("undo")
+    assert p._doc["room_colour"] == {"red": [1.0, 0.0, 0.0]}
+
+
+@pytest.mark.parametrize("action", [
+    "room-colour:red:abc", "room-colour:red:1,1", "room-colour:red:", "room-colour:red",
+    "room-colour:purple:1,1,1", "room-colour:", "room-colour-clear:purple",
+    "room-colour-clear:green"])
+def test_a_malformed_room_colour_event_changes_nothing(env, action):
+    p, io, h, *_ = env
+    p.open()
+    p.handle_input(h)
+    p.dispatch_event("room-colour:offline:1,0,0")
+    before, n = json.loads(json.dumps(p._doc)), len(p._undo)
+    assert p.dispatch_event(action) is True           # ours, and ignored
+    assert p._doc == before and len(p._undo) == n
+
+
+def test_room_colour_events_before_the_document_loads_are_swallowed(env):
+    p, io, h, *_ = env
+    p.open()
+    assert p._doc is None
+    assert p.dispatch_event("room-colour:red:1,0,0") is True
+    assert p.dispatch_event("room-colour-clear:red") is True
+    assert p._doc is None
+
+
+def test_the_open_settings_region_covers_a_row_s_open_colour_wheel(env):
+    p, io, h, *_ = env
+    p.open()
+    click(p, h, (900.0, 400.0))                       # closed: this is the 3D view
+    assert payload(p)["selected"] is not None
+    p.dispatch_event("deselect")
+    p.dispatch_event("settings-toggle")
+    click(p, h, (900.0, 400.0))                       # open: inside 360 x 420 CSS px
+    assert payload(p)["selected"] is None
+    click(p, h, (860.0, 400.0))                       # left of it: the 3D view again
+    assert payload(p)["selected"] is not None
+
+
 def test_with_the_dock_open_the_cog_sits_left_of_it(env):
     p, io, h, *_ = env
     p.open()
@@ -996,10 +1084,16 @@ def test_place_and_aim_do_nothing_to_an_area_light(env_rt):
     p.dispatch_event("light-add:panel")
     before = payload(p)["selected"]["lights"]
     p.dispatch_event("light-place:0")
-    p.dispatch_event("light-aim:0")
+    p.dispatch_event("light-aim-click:0")
     lights = payload(p)["selected"]["lights"]
     assert "position" not in lights[0] and "direction" not in lights[0]
     assert lights == before
+    # Nothing was armed: the next click is an ordinary selecting click.
+    io.hit_mesh = 2
+    click(p, h, (400.0, 300.0))
+    p.invalidate()
+    assert payload(p)["selected"]["block"] == 11
+    assert p._doc["objects"]["7:redalertpanel"]["lights"] == before
 
 
 def test_saved_area_lights_validate(env_rt):
@@ -1041,3 +1135,573 @@ def test_add_strip_with_no_click_on_record_is_unsnapped(env_rt):
     p.dispatch_event("light-add:strip")
     light = payload(p)["selected"]["lights"][0]
     assert "anchor" not in light and light["edge"] == "top"
+
+
+# ── Aim at next click (spec 2026-12-14-bridge-spot-texture-projection) ──────
+
+def _state(p):
+    """The panel's current payload, whether or not it changed since the last."""
+    p.invalidate()
+    return payload(p)
+
+
+def _armed_spot(env_rt, lights=1):
+    """Open, select the red alert panel, add `lights` spots there and arm the
+    aim on light 0. FakeIO's hit is (0, 10, 50), so a light at (0, 10, 60)
+    aims straight down, [0, 0, -1]; an untouched one keeps its hit normal."""
+    p, io, h, t, tmp, rt = env_rt
+    p.open()
+    click(p, h, (400.0, 300.0))
+    for _ in range(lights):
+        p.dispatch_event("light-add")
+    for light in p._object()["lights"]:
+        light["position"] = [0, 10, 60]
+    p.dispatch_event("light-aim-click:0")
+    return p, io, h, rt
+
+
+def _directions(p):
+    return [light["direction"] for light in p._doc["objects"]["7:redalertpanel"]["lights"]]
+
+
+def test_aim_at_next_click_points_the_spot_at_the_clicked_point(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    before = _state(p)["selected"]
+    assert _state(p)["status"]                      # the armed prompt shows
+    pushes = len(rt.pushes)
+    io.hit_mesh = 2                                  # the target is another object
+    click(p, h, (400.0, 300.0))
+    # The click itself re-pushes to the renderer: no further event needed.
+    assert len(rt.pushes) == pushes + 1
+    sel = _state(p)["selected"]
+    assert [round(c, 6) for c in sel["lights"][0]["direction"]] == [0.0, 0.0, -1.0]
+    assert sel["block"] == before["block"]             # the selection did not move
+    assert _state(p)["can_undo"]
+    # One click only: the next is an ordinary selecting click again.
+    p._object()["lights"][0]["position"] = [0, 60, 50]
+    click(p, h, (400.0, 300.0))
+    assert _state(p)["selected"]["block"] == 11
+    assert [round(c, 6) for c in _directions(p)[0]] == [0.0, 0.0, -1.0]
+
+
+def test_an_armed_aim_is_cancelled_by_a_click_on_nothing(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    io.hit_mesh = None
+    click(p, h, (400.0, 300.0))
+    assert _directions(p) == [[0, -1, 0]]
+    assert _state(p)["selected"]["block"] == 7       # a cancel keeps the selection
+    io.hit_mesh = 1
+    click(p, h, (400.0, 300.0))                      # disarmed
+    assert _directions(p) == [[0, -1, 0]]
+
+
+def test_deselecting_drops_an_armed_aim(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    p.dispatch_event("deselect")
+    assert not _state(p)["status"]
+    click(p, h, (400.0, 300.0))                      # selects the same object again
+    assert _state(p)["selected"]["block"] == 7
+    assert _directions(p) == [[0, -1, 0]]
+
+
+def test_a_bridge_swap_drops_an_armed_aim(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    p._iid = lambda: "other"
+    p.handle_input(h)                                # re-attaches: nothing selected
+    assert _state(p)["selected"] is None
+    click(p, h, (400.0, 300.0))
+    assert _state(p)["selected"]["block"] == 7       # an ordinary selecting click
+
+
+def test_closing_the_editor_drops_an_armed_aim(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    p.close()
+    p.open()
+    click(p, h, (400.0, 300.0))
+    assert _state(p)["selected"]["block"] == 7       # an ordinary selecting click
+
+
+def test_revert_drops_an_armed_aim(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    p.dispatch_event("save")                         # the light survives the revert
+    p.dispatch_event("light-aim-click:0")
+    p.dispatch_event("revert")
+    click(p, h, (400.0, 300.0))
+    assert _directions(p) == [[0, -1, 0]]
+
+
+def test_undo_drops_an_armed_aim_so_a_new_light_is_not_re_aimed(env_rt):
+    p, io, h, rt = _armed_spot(env_rt)
+    p.dispatch_event("undo")                         # the armed light is gone
+    assert "7:redalertpanel" not in p._doc["objects"] or not _directions(p)
+    p.dispatch_event("light-add")                    # a different light, same index
+    p._object()["lights"][0]["position"] = [0, 10, 60]
+    click(p, h, (400.0, 300.0))
+    assert _directions(p) == [[0, -1, 0]]
+
+
+def test_removing_a_light_drops_an_armed_aim(env_rt):
+    p, io, h, rt = _armed_spot(env_rt, lights=2)
+    p.dispatch_event("light-remove:0")               # light 1 is now light 0
+    assert not _state(p)["status"]
+    click(p, h, (400.0, 300.0))
+    assert _directions(p) == [[0, -1, 0]]
+
+
+def test_a_stale_armed_aim_never_reaches_another_objects_light(env_rt):
+    """Belt and braces: the armed aim names its object, so even if the
+    selection moved without disarming it, the click cannot aim another
+    object's light of the same index."""
+    p, io, h, rt = _armed_spot(env_rt)
+    armed = p._aim_pending
+    p.dispatch_event("deselect")
+    io.hit_mesh = 2
+    click(p, h, (400.0, 300.0))
+    p.dispatch_event("light-add")
+    p._object()["lights"][0]["position"] = [0, 10, 60]
+    p._aim_pending = armed
+    click(p, h, (400.0, 300.0))
+    assert p._object()["lights"][0]["direction"] == [0, -1, 0]
+
+
+# ── Refresh (spec 2026-12-14-bridge-editor-refresh) ─────────────────────────
+# The bar's Refresh rebuilds the bridge model from the files on disk, under
+# the same instance. The editor's session survives it.
+
+import copy as _copy
+import re as _re
+from pathlib import Path as _Path
+
+
+class RefreshIO(FakeIO):
+    """FakeIO whose model can be reloaded: `after` is the identity the
+    renderer reports once reload_bridge_model has run."""
+
+    def __init__(self):
+        super().__init__()
+        self.info = INFO
+        self.after = INFO
+        self.result = {"textures": 12, "failed": [], "error": ""}
+        self.reloads = []
+        self.log = []
+
+    def model_identity(self, iid):
+        return self.info
+
+    def reload_bridge_model(self, iid):
+        self.reloads.append(iid)
+        self.log.append("reload")
+        if self.result is not None and not self.result["error"]:
+            self.info = self.after
+        return self.result
+
+
+class RefreshRuntime(FakeRuntime):
+    def __init__(self, log):
+        super().__init__()
+        self._log = log
+        self.reloaded = 0
+
+    def model_reloaded(self):
+        self.reloaded += 1
+        self._log.append("model_reloaded")
+
+    def push(self, doc, matched=None):
+        self._log.append("push")
+        return super().push(doc, matched)
+
+
+@pytest.fixture
+def env_refresh(tmp_path, monkeypatch):
+    monkeypatch.setattr(ld.paths, "game_asset_dirs", lambda rel: [tmp_path / "stock" / rel])
+    monkeypatch.setattr(ld.paths, "project_asset_root", lambda: tmp_path)
+    io = RefreshIO()
+    rt = RefreshRuntime(io.log)
+    p = bep.BridgeEmittersPanel(pose_provider=lambda: POSE,
+                                instance_provider=lambda: "iid",
+                                in_bridge_provider=lambda: True,
+                                clock=lambda: 0.0, io=io, runtime=rt)
+    return p, io, FakeH(), rt, tmp_path
+
+
+def _files(root):
+    return sorted(str(f.relative_to(root)) for f in root.rglob("*") if f.is_file())
+
+
+def test_refresh_reloads_the_attached_bridge_once(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    p.handle_input(h)
+    assert p.dispatch_event("refresh") is True
+    assert io.reloads == ["iid"]
+    assert rt.reloaded == 1
+
+
+def test_refresh_keeps_the_selection_tab_and_unsaved_edits(env_refresh):
+    p, io, h, rt, tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))
+    p.dispatch_event("material-new")
+    p.dispatch_event("finish:metalness:0.8")          # unsaved
+    p.dispatch_event("tab:material")
+    before = payload(p)
+    files = _files(tmp)
+
+    p.dispatch_event("refresh")
+
+    st = payload(p)
+    assert st["selected"]["key"] == before["selected"]["key"] == "7:redalertpanel"
+    assert st["selected"]["tab"] == "material"
+    assert st["selected"]["material_data"] == before["selected"]["material_data"]
+    assert st["dirty"] is True and st["can_undo"] is True
+    assert _files(tmp) == files                       # Refresh writes nothing
+    # ...and Undo still steps back through the edits made before it.
+    p.dispatch_event("undo")
+    assert "0.8" not in json.dumps(payload(p)["selected"]["material_data"]["finish"])
+
+
+def test_refresh_pushes_the_unsaved_document_to_the_reloaded_model(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))
+    p.dispatch_event("material-new")
+    p.dispatch_event("finish:metalness:0.8")
+    del io.log[:]
+    p.dispatch_event("refresh")
+    # The model is rebuilt, the runtime reads its identity again, and only
+    # then is the document applied.
+    assert io.log == ["reload", "model_reloaded", "push"]
+    doc, matched = rt.pushes[-1]
+    assert '"metalness": 0.8' in doc
+    assert matched.get("7:redalertpanel") == 1
+
+
+def test_refresh_follows_the_selection_to_its_new_mesh_index(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))                       # mesh 1, block 7
+    p.dispatch_event("material-new")                  # the document names it
+    moved = _copy.deepcopy(INFO)
+    moved["meshes"][1]["mesh"], moved["meshes"][2]["mesh"] = 2, 1
+    io.after = moved
+    p.dispatch_event("refresh")
+    p.handle_input(h)
+    assert payload(p)["selected"]["key"] == "7:redalertpanel"
+    assert io.highlights[-1][1] == 2                  # the highlight follows
+    assert rt.pushes[-1][1].get("7:redalertpanel") == 2
+
+
+def test_refresh_deselects_a_shape_that_is_gone(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))
+    gone = _copy.deepcopy(INFO)
+    del gone["meshes"][1]
+    io.after = gone
+    p.dispatch_event("refresh")
+    assert payload(p)["selected"] is None
+
+
+def test_refresh_shows_a_map_created_since_the_bridge_loaded(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))
+    assert payload(p)["selected"]["has_emission_map"] is False
+    mapped = _copy.deepcopy(INFO)
+    mapped["meshes"][1]["maps"] = {"roughness": True, "metalness": True,
+                                   "normal": True, "emissive": True}
+    io.after = mapped
+    p.dispatch_event("refresh")
+    assert payload(p)["selected"]["has_emission_map"] is True
+
+
+def test_refresh_keeps_the_fly_camera_and_the_previewed_state(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    p.handle_input(h)
+    p.dispatch_event("state:red")
+    h.held.add(FakeKeys.KEY_LEFT_SHIFT)
+    h.held.add(FakeKeys.KEY_W)
+    p._clock = iter([1.0, 1.05, 1.1, 1.15, 1.2]).__next__
+    p.handle_input(h)
+    p.handle_input(h)                                 # the camera has flown
+    pose = p.camera_pose()
+    assert pose != POSE
+    p.dispatch_event("refresh")
+    assert p.camera_pose() == pose
+    assert payload(p)["state"] == "red"
+
+
+def test_refresh_status_gives_the_count(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    p.handle_input(h)
+    p.dispatch_event("refresh")
+    assert "12" in payload(p)["status"]
+
+
+def test_refresh_status_names_the_files_that_did_not_decode(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    p.handle_input(h)
+    io.result = {"textures": 12, "failed": ["Map 3_orm.tga", "floor_normal.tga"], "error": ""}
+    p.dispatch_event("refresh")
+    status = payload(p)["status"]
+    assert "Map 3_orm.tga" in status and "floor_normal.tga" in status
+    # The rest of the bridge was refreshed all the same.
+    assert io.log[-1] == "push"
+
+
+def test_refresh_replaces_its_own_status_on_the_next_press(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    p.handle_input(h)
+    io.result = {"textures": 12, "failed": ["Map 3_orm.tga"], "error": ""}
+    p.dispatch_event("refresh")
+    io.result = {"textures": 12, "failed": [], "error": ""}
+    p.dispatch_event("refresh")
+    assert "Map 3_orm.tga" not in payload(p)["status"]
+
+
+def test_refresh_that_cannot_load_the_model_leaves_the_session_alone(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))
+    p.dispatch_event("material-new")
+    io.result = {"textures": 0, "failed": [], "error": "nif parse error at 12"}
+    del io.log[:]
+    assert p.dispatch_event("refresh") is True
+    st = payload(p)
+    assert "nif parse error at 12" in st["status"]
+    assert st["selected"]["key"] == "7:redalertpanel" and st["dirty"] is True
+    assert io.log == ["reload"]                       # nothing re-read, nothing pushed
+
+
+def test_refresh_of_a_bridge_that_cannot_be_reloaded_says_so(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    click(p, h, (400.0, 300.0))
+    io.result = None                                  # headless, or not an interior
+    del io.log[:]
+    assert p.dispatch_event("refresh") is True
+    st = payload(p)
+    assert st["status"] and st["selected"] is not None
+    assert io.log == ["reload"]
+
+
+def test_refresh_with_no_bridge_attached_does_nothing(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()                                          # no frame yet: nothing attached
+    assert p.dispatch_event("refresh") is True
+    assert io.reloads == [] and rt.pushes == []
+    p.handle_input(h)
+    p._iid = lambda: None                             # the bridge went away
+    assert p.dispatch_event("refresh") is True
+    assert io.reloads == []
+
+
+def test_refresh_does_not_reload_a_bridge_the_editor_is_not_attached_to(env_refresh):
+    p, io, h, rt, _tmp = env_refresh
+    p.open()
+    p.handle_input(h)                                 # attached to "iid"
+    p._iid = lambda: "another"                        # swapped; not attached yet
+    p.dispatch_event("refresh")
+    assert io.reloads == []
+
+
+def test_refresh_without_a_runtime_does_not_raise(env):
+    p, io, h, *_ = env
+    io.reload_bridge_model = lambda iid: {"textures": 3, "failed": [], "error": ""}
+    p.open()
+    click(p, h, (400.0, 300.0))
+    assert p.dispatch_event("refresh") is True
+    assert payload(p)["selected"] is not None
+
+
+def test_the_bar_width_matches_the_stylesheet():
+    """Clicks over the bar belong to the page: the panel's rectangle and the
+    stylesheet's must be the same size."""
+    css = (_Path(__file__).resolve().parents[2]
+           / "native/assets/ui-cef/css/bridge_emitters.css").read_text()
+    m = _re.search(r"\.be-top\s*\{[^}]*max-width:\s*(\d+)px", css)
+    assert m and int(m.group(1)) == bep.BAR_CSS_W
+
+
+# ── Overhead shadow (spec 2026-12-16-bridge-overhead-shadow §5.4) ───────────
+
+def _shadow(p):
+    p._last_pushed = None
+    st = payload(p)["settings"]
+    return st["shadow"], st["shadow_set"]
+
+
+def _attached(env_rt):
+    p, io, h, *_, rt = env_rt
+    p.open()
+    p.handle_input(h)                                 # attaches the bridge's document
+    return p, h, rt
+
+
+def test_the_settings_payload_carries_the_shadow_strength_default_until_set(env_rt):
+    p, io, h, *_ = env_rt
+    p.open()
+    assert _shadow(p) == (ld.DEFAULT_SHADOW, False)   # no doc yet
+    p.handle_input(h)
+    assert _shadow(p) == (ld.DEFAULT_SHADOW, False)
+
+
+def test_shadow_strength_needs_no_selection_pushes_and_is_one_undo_step(env_rt):
+    p, h, rt = _attached(env_rt)
+    assert p._selected is None
+    n, pushes = len(p._undo), len(rt.pushes)
+    assert p.dispatch_event("shadow:0.4") is True
+    assert p._doc["shadow"] == 0.4 and len(p._undo) == n + 1
+    assert len(rt.pushes) == pushes + 1
+    assert json.loads(rt.pushes[-1][0])["shadow"] == 0.4
+    assert _shadow(p) == (0.4, True)
+    p.dispatch_event("undo")
+    assert "shadow" not in p._doc and _shadow(p) == (ld.DEFAULT_SHADOW, False)
+
+
+def test_shadow_strength_takes_both_ends_of_its_range(env_rt):
+    p, h, rt = _attached(env_rt)
+    p.dispatch_event("shadow:0")
+    assert p._doc["shadow"] == 0.0
+    p.dispatch_event(f"shadow:{ld.MAX_SHADOW}")
+    assert p._doc["shadow"] == ld.MAX_SHADOW
+
+
+def test_the_default_shadow_strength_is_not_stored(env_rt):
+    p, h, rt = _attached(env_rt)
+    p.dispatch_event("shadow:0.4")
+    p.dispatch_event(f"shadow:{ld.DEFAULT_SHADOW}")
+    assert "shadow" not in p._doc and _shadow(p) == (ld.DEFAULT_SHADOW, False)
+
+
+def test_shadow_clear_is_one_undo_step_back_to_the_default(env_rt):
+    p, h, rt = _attached(env_rt)
+    p.dispatch_event("shadow:1.5")
+    n, pushes = len(p._undo), len(rt.pushes)
+    assert p.dispatch_event("shadow-clear") is True
+    assert "shadow" not in p._doc and len(p._undo) == n + 1
+    assert len(rt.pushes) == pushes + 1 and "shadow" not in json.loads(rt.pushes[-1][0])
+    p.dispatch_event("undo")
+    assert p._doc["shadow"] == 1.5
+
+
+@pytest.mark.parametrize("action", [
+    "shadow:abc", "shadow:9", "shadow:-0.5", "shadow:2.01", "shadow:nan", "shadow:inf",
+    "shadow:", "shadow", "no-shadow:x", "no-shadow:", "no-shadow", "no-shadow:2",
+    "no-shadow:1", "no-shadow:0"])
+def test_a_bad_shadow_event_or_one_with_nothing_selected_changes_nothing(env_rt, action):
+    p, h, rt = _attached(env_rt)
+    p.dispatch_event("shadow:0.4")
+    assert p._selected is None
+    before, n = json.loads(json.dumps(p._doc)), len(p._undo)
+    assert p.dispatch_event(action) is True           # ours, and ignored
+    assert p._doc == before and len(p._undo) == n
+
+
+@pytest.mark.parametrize("action", ["no-shadow:x", "no-shadow:", "no-shadow", "no-shadow:2"])
+def test_a_malformed_no_shadow_event_changes_nothing_with_a_selection(env_rt, action):
+    p, h, rt = _sel(env_rt)
+    p.dispatch_event("no-shadow:1")
+    before, n = json.loads(json.dumps(p._doc)), len(p._undo)
+    assert p.dispatch_event(action) is True
+    assert p._doc == before and len(p._undo) == n
+
+
+def test_shadow_events_before_the_document_loads_are_swallowed(env_rt):
+    p, io, h, *_ = env_rt
+    p.open()
+    assert p._doc is None
+    for action in ("shadow:0.4", "shadow-clear", "no-shadow:1"):
+        assert p.dispatch_event(action) is True
+    assert p._doc is None
+
+
+def _no_shadow(p):
+    p._last_pushed = None
+    return payload(p)["selected"]["no_shadow"]
+
+
+def test_no_shadow_marks_the_selected_object_pushes_and_is_one_undo_step(env_rt):
+    p, h, rt = _sel(env_rt)
+    assert _no_shadow(p) is False and "7:redalertpanel" not in p._doc["objects"]
+    n, pushes = len(p._undo), len(rt.pushes)
+    assert p.dispatch_event("no-shadow:1") is True
+    assert p._doc["objects"]["7:redalertpanel"]["no_shadow"] is True
+    assert len(p._undo) == n + 1 and len(rt.pushes) == pushes + 1
+    assert _no_shadow(p) is True
+    p.dispatch_event("undo")
+    assert "7:redalertpanel" not in p._doc["objects"] and _no_shadow(p) is False
+
+
+def test_no_shadow_on_an_unlisted_object_reaches_the_runtime_matched(env_rt):
+    """The runtime turns `no_shadow` into mesh indices through `matched`: a
+    newly made object entry must be in the map pushed with that edit."""
+    p, h, rt = _sel(env_rt)
+    assert "7:redalertpanel" not in rt.pushes[-1][1]
+    p.dispatch_event("no-shadow:1")
+    doc, matched = rt.pushes[-1]
+    assert matched == {"7:redalertpanel": 1}
+    assert ld.shadow_excluded(json.loads(doc), matched) == [1]
+
+
+def test_unticking_no_shadow_returns_the_document_to_its_old_shape(env_rt):
+    p, h, rt = _sel(env_rt)
+    before = json.loads(json.dumps(p._doc))
+    p.dispatch_event("no-shadow:1")
+    n = len(p._undo)
+    p.dispatch_event("no-shadow:0")
+    assert p._doc == before and len(p._undo) == n + 1
+    assert rt.pushes[-1][1] == {}
+    p.dispatch_event("no-shadow:0")                   # already off: no step
+    assert len(p._undo) == n + 1
+
+
+def test_no_shadow_keeps_the_objects_lights_and_saves_valid(env_rt):
+    p, h, rt = _sel(env_rt)
+    p.dispatch_event("light-add")
+    p.dispatch_event("no-shadow:1")
+    p.dispatch_event("shadow:0.4")
+    p.dispatch_event("no-shadow:0")
+    assert len(p._doc["objects"]["7:redalertpanel"]["lights"]) == 1
+    p.dispatch_event("no-shadow:1")
+    assert p._doc["shadow"] == 0.4
+    assert p._doc["objects"]["7:redalertpanel"]["no_shadow"] is True
+    p.dispatch_event("save")
+    assert p._status.startswith("Saved")
+    assert ld.load(HASH, INFO["source"]).doc == p._doc
+
+
+# ── The dock follows the CEF dsf, not framebuffer / window (#46) ──────────
+
+def test_dock_hit_test_uses_the_published_cef_scale_on_windows_150(env, monkeypatch):
+    # Windows at 150%: framebuffer == window (FakeHDsf1), so framebuffer /
+    # window says 1, but CEF lays the page out at 1.5 (engine/ui/ui_scale).
+    # The dock covers DOCK_CSS_PX * 1.5 = 540 px (x >= 1060).
+    from engine.ui import ui_scale
+    p, io, _h, *_ = env
+    h = FakeHDsf1()
+    p.open()
+    click(p, h, (400.0, 300.0))                       # select: the dock shows
+    io.layers = [0]
+    monkeypatch.setattr(ui_scale, "_cef_view", (1067, 800, 1.5))
+    click(p, h, (1100.0, 300.0))                      # inside the scaled dock
+    assert payload(p)["selected"]["key"] == "7:redalertpanel"
+    monkeypatch.setattr(ui_scale, "_cef_view", None)  # the old ratio: 360 px
+    click(p, h, (1100.0, 300.0))
+    assert payload(p)["selected"]["key"] == "3:floor"
+
+
+def test_dock_hit_test_on_retina_is_unchanged(env, monkeypatch):
+    # Retina: CEF's published dsf is framebuffer / window (2), as before.
+    from engine.ui import ui_scale
+    p, io, h, *_ = env
+    monkeypatch.setattr(ui_scale, "_cef_view", (800, 600, 2.0))
+    p.open()
+    click(p, h, (400.0, 300.0))
+    io.layers = [0]
+    click(p, h, (1000.0, 300.0))                      # inside the 720 px dock
+    assert payload(p)["selected"]["key"] == "7:redalertpanel"

@@ -10,7 +10,7 @@ from array import array
 
 import pytest
 
-from engine.appc.transform_store import PythonTransformStore, StaleHandleError
+from engine.appc.transform_store import StaleHandleError
 
 try:
     import _dauntless_host as _h
@@ -25,16 +25,13 @@ def _native():
     return NativeTransformStore(_h)
 
 
-BACKENDS = [
-    pytest.param(PythonTransformStore, id="python"),
-    pytest.param(_native, id="native", marks=pytest.mark.skipif(
-        not _HAS_NATIVE, reason="native transform_within_radius not built")),
-]
+pytestmark = pytest.mark.skipif(
+    not _HAS_NATIVE, reason="native transform_within_radius not built")
 
 
-@pytest.fixture(params=BACKENDS)
-def store(request):
-    s = request.param()
+@pytest.fixture
+def store():
+    s = _native()
     made = []
     yield s, made
     for h in made:
@@ -59,9 +56,10 @@ def _reference(xyz, p, r2):
 def test_flags_each_handle_in_order(store):
     s, made = store
     hs = [_put(s, made, xyz) for xyz in
-          [(1, 0, 0), (50, 0, 0), (3, 0, 0), (-2.9, 0, 0), (0, 0, 0)]]
+          [(1, 0, 0), (50, 0, 0), (3, 0, 0), (-2.9, 0, 0), (0, 0, 0),
+           (3.0000001, 0, 0)]]
     assert [bool(f) for f in s.within_radius(hs, 0.0, 0.0, 0.0, 9.0)] == \
-        [True, False, True, True, True]
+        [True, False, True, True, True, False]
     assert len(s.within_radius([], 0.0, 0.0, 0.0, 9.0)) == 0
 
 

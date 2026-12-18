@@ -2,10 +2,11 @@
 
 #include <array>
 #include <cstdint>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "dauntless/combat/mirror.h"
-#include "dauntless/combat/write_log.h"
 
 // The native hit and condition chain (native damage, spec docs/superpowers/
 // specs/2026-11-02-native-damage-design.md §4.2; damage-map.md §2-§3 is the
@@ -14,26 +15,24 @@
 //
 //   apply_hit      combat._apply_hit: the shield face (the hull-box rule),
 //                  the absorption ramp (ShieldSubsystem.ApplyDamage), the hull
-//                  and every overlapping subsystem (_splash_weight, mount
-//                  order), the immunity flags and the dev cheats, then the
+//                  and every overlapping subsystem (splash_falloff below,
+//                  the deleted Python _splash_weight; mount order), the
+//                  immunity flags and the dev cheats, then the
 //                  hit's HIT_PRESENT and WEAPON_HIT;
 //   damage_system  DamageableObject.DamageSystem;
 //   set_condition  ShipSubsystem._set_condition: the condition write, the
 //                  condition watchers (COND_WATCH), the threshold state
 //                  machine (SUBSYS_EVENT), the repair enqueue (REPAIR_ADD)
-//                  and death_check.note_write (ZERO_CROSS).
+//                  and NOTE_WRITE (ZERO_CROSS; host death_native.h).
 //
 // NO PYTHON. They read and write the Mirror only (and its TransformStore),
-// so a kernel may call them without the GIL. What a Python object must be
-// told is returned in a DamageOut:
-//   writes   the Python attribute writes, in order, in the kernels' write-log
-//            form (write_log.h): `_condition`, `_threshold_state` (plain
-//            stores), a condition watcher's `_value` (WatcherWrite on
-//            "_combined_watcher" / "_condition_watcher") and a face
-//            (SlotWrite on "_current_shields"). The mirror already holds
-//            every value;
+// so a kernel may call them without the GIL. The row OWNS every value they
+// write -- `_condition`, `_threshold_state` and a condition watcher's value
+// (Stage 3d), a face (`_current_shields`, Stage 3a; all our design) -- so
+// no write is delivered to Python: each is a mirror write with an undo
+// entry. What Python must be told is returned in a DamageOut:
 //   entries  the damage kinds' effect-queue entries (combat_effect_queue.h,
-//            THE FROZEN ENTRY CONTRACT, effect_queue.py OPERANDS), in the
+//            THE FROZEN ENTRY CONTRACT, effect_kind_operands), in the
 //            Python reference's emission order: per condition write
 //            COND_WATCH (combined, then condition), SUBSYS_EVENT,
 //            REPAIR_ADD, ZERO_CROSS; per hit the hull's, then each
@@ -46,14 +45,20 @@
 //            was handed, or a kernel's pre-resolved one, K1Held).
 //
 // FALLBACK. Like the geometry (weapon_geometry.h), a call throws
-// std::invalid_argument when it cannot answer exactly as the Python would: a
-// ref it reaches is unrepresentable or gone, a class the chain hands to
-// Python (dmg_class DMG_PYTHON, dmg_ship 0), a condition watcher it cannot
-// stand in for (-1), a face list that is not six long, a posed mount whose
-// slot is stale, a zero hull-box axis (Python's ZeroDivisionError). Before
-// throwing it RESTORES every mirror value it wrote and truncates `out` to
-// what it held at entry, so the caller runs the Python reference on an
-// untouched world.
+// std::invalid_argument when it cannot answer exactly as the deleted Python
+// would: a ref it reaches is unrepresentable or gone, a face list that is
+// not six long, a posed mount whose slot is stale, a zero hull-box axis
+// (Python's ZeroDivisionError). Before throwing it RESTORES every mirror
+// value it wrote and truncates `out` to what it held at entry. Since C
+// runtime phase 2 Task 12 no Python body stands behind a hit: the bindings
+// raise the fallback (a condition write's C caller raises float()'s error,
+// as before).
+//
+// THE SHIP RULES (Task 12; the deleted combat._apply_hit's hasattr /
+// implements answers): shields, the hull, the subsystem walk and the
+// immunity flag are a ShipClass's (is_ship_class); a hit on an Object row
+// of any other class only reports itself (HIT_PRESENT, WEAPON_HIT), as one
+// on a row-less target does (apply_hit_rowless).
 
 namespace dauntless::combat {
 
@@ -78,15 +83,21 @@ constexpr int64_t kSubsysDestroyed = 0, kSubsysDisabled = 1,
 constexpr int64_t kTransitionNone = 0, kTransitionDisabled = 1,
                   kTransitionDestroyed = 2;
 
-// dmg_class (native_combat.DMG_*).
-constexpr int64_t kDmgPython = -1, kDmgLeaf = 0, kDmgAggregate = 1;
-// cond_watch_checks / comb_watch_checks for no watcher / an unowned one.
-constexpr int64_t kWatchNone = -2, kWatchForeign = -1;
+// dmg_class (native_combat.DMG_*). Every Subsystem row is a ShipSubsystem's
+// (native_combat.register raises for any other class, Stage 3e), so a row
+// is one or the other.
+constexpr int64_t kDmgLeaf = 0, kDmgAggregate = 1;
+// cond_watch_checks / comb_watch_checks for no watcher (otherwise the
+// adopted watcher's check count: the subsystem's record, written by its C
+// watcher code, subsystems_native.cc THE WATCHERS).
+constexpr int64_t kWatchNone = -2;
 
 struct DamageOperand {
     // Handle: an R operand (a mirror handle, -1 None). Held: an H operand
-    // (see above). Number / Int / Bool: D / I / B.
-    enum class Type : uint8_t { Handle, Held, Number, Int, Bool };
+    // (see above). Target: the R operand of a row-less hit's target
+    // (apply_hit_rowless), the object the caller holds. Number / Int /
+    // Bool: D / I / B.
+    enum class Type : uint8_t { Handle, Held, Number, Int, Bool, Target };
     Type type = Type::Handle;
     union {
         int64_t handle = -1;  // Handle, Held
@@ -117,13 +128,11 @@ struct DamageUndo {
 };
 
 struct DamageOut {
-    std::vector<LoggedWrite> writes;
     std::vector<DamageEntry> entries;
-    // One per write, in write order: what it replaced. A fallback truncates
-    // it with the rest.
+    // One per mirror write, in write order: what it replaced. A fallback
+    // truncates it with the rest.
     std::vector<DamageUndo> undo;
     void clear() {
-        writes.clear();
         entries.clear();
         undo.clear();
     }
@@ -137,6 +146,12 @@ void undo_damage(Mirror& m, const std::vector<DamageUndo>& undo,
 // What apply_hit reads that is not mirrored state: dev_combat_cheats'
 // three getters (god_mode_active, double_player_weapons_active,
 // disable_npc_shields_active) and the current player (-1 none).
+// A player with no Object row (a test's game; C runtime phase 2 Task 12, no
+// Python body to hand it to): kRefUnrepresentable when it IS the hit's
+// source (the source's own unnamed handle, so source_is_player holds), else
+// kPlayerNoRow, which no handle matches.
+constexpr int64_t kPlayerNoRow = -3;
+
 struct DamageContext {
     int64_t player = -1;
     bool god_mode = false;
@@ -144,7 +159,7 @@ struct DamageContext {
     bool npc_shields_off = false;
 };
 
-// combat._apply_hit's arguments, as hit_present_operands encodes them: the
+// combat._apply_hit's arguments, as HIT_PRESENT encodes them: the
 // optional points behind presence flags, the weapon type as its two codes.
 struct HitInput {
     int64_t ship = -1;      // an Object handle
@@ -175,6 +190,13 @@ struct HitInput {
 void apply_hit(Mirror& m, const HitInput& in, const DamageContext& ctx,
                DamageOut& out);
 
+// The same hit on a target with NO Object row by design (a debris chunk, a
+// torpedo; `in.ship` unused): no shields, hull or subsystems, so the 2x
+// cheat and the report (HIT_PRESENT, WEAPON_HIT), their target operand a
+// Target the caller resolves to the object it holds.
+void apply_hit_rowless(Mirror& m, const HitInput& in,
+                       const DamageContext& ctx, DamageOut& out);
+
 // DamageableObject.DamageSystem(subsystem, amount, source): `ship` the
 // receiver (whom the write is charged to), `killer` the source (Held).
 void damage_system(Mirror& m, int64_t ship, int64_t subsystem, double amount,
@@ -185,6 +207,14 @@ void damage_system(Mirror& m, int64_t ship, int64_t subsystem, double amount,
 void set_condition(Mirror& m, int64_t subsystem, double value,
                    int64_t killer, int64_t ship, DamageOut& out);
 
+// ShipSubsystem.SetMaxCondition(value) past its float(): the condition
+// seeded to `value` when it equals the max, the max written, then
+// condition_changed (COND_WATCH, SUBSYS_EVENT), in the order the deleted
+// Python body had (Stage 3d spec §3.4; it is the only body since C runtime
+// phase 2 Task 9).
+void set_max_condition(Mirror& m, int64_t subsystem, double value,
+                       DamageOut& out);
+
 // Whether a kernel may apply a hit on `ship` natively (phase 6 follow-up
 // 3; spec 2026-11-05 Part A §3): `ship` names a live Object row, and each
 // handle in its mount order, `_hull` and `_shield_subsystem` is -1 (None)
@@ -193,9 +223,23 @@ void set_condition(Mirror& m, int64_t subsystem, double value,
 // patched method is not obeyed).
 bool dmg_target_representable(const Mirror& m, int64_t ship);
 
-// combat._shield_face_from_hit_point (the hull-box rule, DM H5): the face
-// index (ShieldSubsystem.FRONT_SHIELDS .. RIGHT_SHIELDS) `point` belongs to.
-// Exposed for the tests (damage_test.cc).
+// The one unrepresentable case THE DAMAGE ENTRY decides (C runtime phase 2
+// Task 12): `ship` is representable but for its shield generator, which the
+// mirror cannot name (a test's duck-typed generator; never stock: every
+// generator is a ShipSubsystem row).
+bool dmg_target_unnamed_shields_only(const Mirror& m, int64_t ship);
+
+// THE FACE RULE (the hull-box rule, DM H5; the authority comment is above
+// its definition in damage.cc): the face index (ShieldSubsystem.FRONT_SHIELDS
+// .. RIGHT_SHIELDS) `point` belongs to. Exposed for the tests (damage_test.cc
+// and the binding combat_test_shield_face).
 int shield_face(const Mirror& m, int64_t ship, const Vec3& point);
+
+// The deleted combat._splash_weight (DM H3; its frozen copy's answers are
+// tests/fixtures/apply_hit_vectors.json.gz's): the linear falloff, 1
+// inside the subsystem sphere, 0 at or past the combined edge, 0 for
+// r_hit <= 0. Also the death splash's weight (host death_native.h); binding
+// death_splash_weight.
+double splash_falloff(double r_sub, double r_hit, double d);
 
 }  // namespace dauntless::combat

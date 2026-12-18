@@ -13,6 +13,7 @@ from engine.appc.subsystems import (
     CloakingSubsystem, PowerSubsystem, PoweredSubsystem, PSM_BACKUP_ONLY,
 )
 from engine.appc.properties import PowerProperty
+from tests.helpers import sub_members
 from tests.helpers.subsystem_stage import tick_subsystem
 
 
@@ -78,7 +79,9 @@ def test_free_cloak_is_never_force_decloaked():
     """
     ship, power = _powered_ship()
     cloak = CloakingSubsystem("Free Cloak")
-    cloak.CLOAK_RESERVE_DRAIN_PER_SECOND = 0.0   # free (no direct-from-reserve draw)
+    # free (no direct-from-reserve draw): the record's member (T20 slice
+    # 20-NC), through the test-only raw write
+    sub_members.put(cloak, CLOAK_RESERVE_DRAIN_PER_SECOND=0.0)
     cloak.SetNormalPowerPerSecond(0.0)   # legacy field; no longer read by the B-path
     ship.SetCloakingSubsystem(cloak)   # the ship's cloak (also a consumer)
     power.SetBackupBatteryPower(0.0)

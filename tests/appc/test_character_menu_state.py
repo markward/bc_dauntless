@@ -64,3 +64,25 @@ def test_set_menu_none_and_falsy_normalize():
     ms = MenuState()
     ms.set_menu(None)
     assert ms.has_menu() is False and ms.menu_id() == 0
+
+
+def test_get_character_from_menu_takes_the_menu_object():
+    # The SDK passes the MENU itself, not an id:
+    # TacticalControlWindow.GetTacticalControlWindowCharacterName (:1768)
+    # `App.CharacterClass_GetCharacterFromMenu(pMenu)`.
+    ch = CharacterClass()
+    menu = STTopLevelMenu_CreateW("Helm")
+    ch.SetMenu(menu)
+    other = STTopLevelMenu_CreateW("Science")
+    assert CharacterClass_GetCharacterFromMenu(menu, candidates=[ch]) is ch
+    assert CharacterClass_GetCharacterFromMenu(other, candidates=[ch]) is None
+    assert CharacterClass_GetCharacterFromMenu(None, candidates=[ch]) is None
+
+
+def test_app_exports_get_character_from_menu():
+    # Was a _NamedStub on the App shim: a truthy stub "character" whose
+    # GetName() is another stub.
+    import App
+    from engine.appc import characters
+    assert (App.CharacterClass_GetCharacterFromMenu
+            is characters.CharacterClass_GetCharacterFromMenu)

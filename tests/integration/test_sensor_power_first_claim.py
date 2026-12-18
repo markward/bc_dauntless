@@ -24,6 +24,13 @@ from tests.helpers import headless_mission
 from tests.integration.test_sensor_power_blink import (_facility,
                                                        _over_asked_player,
                                                        _step)
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 SEVERE_MAIN_CONDUIT = 250.0     # ~81% short of the over-asked Galaxy's demand
 

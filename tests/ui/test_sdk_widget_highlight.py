@@ -122,8 +122,9 @@ def test_attention_and_highlight_are_separate_flags(panel_with_brex_menu):
 
 def test_non_widget_rows_are_not_silently_highlighted():
     """The repair pane's rows are ShipSubsystems, NOT TG widgets — they have
-    no _highlighted attribute. Reading the flag with getattr() would hand back
-    a truthy TGObject.__getattr__ _Stub and light every repair row forever.
+    no _highlighted attribute. Reading the flag with getattr() once handed
+    back a truthy _Stub (TGObject's catch-all, removed in Stage 4d) and lit
+    every repair row forever.
     apply() must read __dict__ directly. (See docs/stub_heatmap.md.)"""
     from engine.ui.eng_repair_pane import repair_pane_snapshot
     from tests.unit.test_eng_repair_pane import _ship_with_queue   # shared fixture builder

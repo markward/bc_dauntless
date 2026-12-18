@@ -125,7 +125,7 @@ def test_moving_asteroid_striking_the_facility_counts_as_a_station_hit(monkeypat
     What the ordering fixes is that the station hit is seen FIRST.
 
     Out of scope: whether the Facility's own scripted SetVelocity toward the
-    planet actually moves it (it does, via engine.appc.drift -- see
+    planet actually moves it (it does, via kernel M's drift step -- see
     test_e1m2_station_drift.py) -- this test only checks the event beats."""
     from engine.appc import collisions
     mod = _init_e1m2()
@@ -164,7 +164,7 @@ def test_asteroid_killed_against_haven_does_not_cascade():
     ET_PLANET_COLLISIONs). Within 2 s of the strike there must be only the
     parent and its first-generation pieces -- no "-1-1" names."""
     from engine.appc import collisions
-    from engine.appc.ship_iter import iter_rocks
+    from tests.helpers.rosters import iter_rocks
     from engine.rocks import breakup
     mod = _init_e1m2()
     haven, rock, name = _haven_and_first_rock(mod)
@@ -209,31 +209,33 @@ def test_asteroid_killed_against_haven_does_not_cascade():
     assert len(strikes) == 1
 
 
-class _NullRenderer:
-    def __init__(self):
-        self._n = 0
-
-    def __getattr__(self, name):
-        def f(*a, **k):
-            self._n += 1
-            return self._n
-        return f
-
-
-def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch):
+@pytest.mark.parametrize("ghosted", [True, False],
+                         ids=["ghosted", "unghosted-twin"])
+def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch,
+                                                           ghosted):
     """Scenario A of the 2026-10-01 cascade probe: E1M2's largest moving
     asteroid, alone in space, destroyed outright. Its pieces are born
     overlapping and drift apart over 1-8 s; with a fixed 1 s ghost every
     still-overlapping sibling pair ground every frame afterwards (3,520
     float-noise hit-VFX spawns in 10 s, live: every render frame). Ghosted
-    until separated, there must be no sibling grind VFX at all and no death
+    until separated, there must be no sibling grind at all and no death
     beyond the parent.
 
     kGrindMinDamageRate is pinned to 0 so this guards the ghosting ALONE:
-    the grind-rate cutoff would otherwise hide those noise grinds too."""
-    from engine.appc import collisions, debris_chunk, hit_vfx
+    the grind-rate cutoff would otherwise hide those noise grinds too.
+
+    The grind is the native collision stop's (collision_stops.cc), which
+    never calls the Python hit_vfx.spawn (nor any Python grind body: T20
+    slice 20-J deleted the Python pair loop), so
+    the live signal is the native step's own GRIND count
+    (native_collisions.counts()["grinds"]; nothing else is within reach of
+    the pieces). The unghosted twin (the ghosting a no-op) must grind
+    (checkpoint A sweep A4, CPA-11)."""
+    import _dauntless_host as _h
+    from engine.appc import collisions
     from engine.appc.ship_iter import iter_ships
     from engine.rocks import death
+    from engine.systems import frames
     mod = _init_e1m2()
     pSet = App.g_kSetManager.GetSet("Vesuvi6")
     mod.CreateMovingAsteroids()
@@ -254,52 +256,64 @@ def test_isolated_rock_breakup_does_not_grind_its_siblings(monkeypatch):
         player.SetTranslateXYZ(tl.x + 500, tl.y, tl.z)
         player.SetVelocity(App.TGPoint3(0, 0, 0))
 
-    grinding = [False]
-    grind_vfx = []
+    # Every rock death that breaks up: the break-up observer (T20 slice
+    # 20-R0, rocks_native.h THE ROCK-DEATH OBSERVERS) records it, then runs
+    # the break-up. begin() reaches it once per death (a re-begin of a
+    # dying or dead rock returns first), and every rock here sits in a set.
     deaths = []
-    real_grind, real_spawn, real_begin = (collisions._grind_contact,
-                                          hit_vfx.spawn, death.begin)
 
-    def grind(*a, **k):
-        grinding[0] = True
-        try:
-            return real_grind(*a, **k)
-        finally:
-            grinding[0] = False
+    def breakup(rock, pSet, name, killer, body):
+        deaths.append(name)
+        return body(rock, pSet, name, killer)
 
-    def spawn(*a, **k):
-        if grinding[0]:
-            grind_vfx.append(1)
-        return real_spawn(*a, **k)
-
-    def begin(rock, killer=None):
-        if not (death.is_dying_rock(rock) or rock.IsDead()):
-            deaths.append(rock.GetName())
-        return real_begin(rock, killer)
-
+    # The native step reads its constants from the table pushed at import
+    # (Stage 11+12 Task C1): a patched constant is pushed after the patch,
+    # and the module's value pushed back after the run.
+    from engine.appc import native_collisions
+    real_rate = collisions.kGrindMinDamageRate
     monkeypatch.setattr(collisions, "kGrindMinDamageRate", 0.0)
-    monkeypatch.setattr(collisions, "_grind_contact", grind)
-    monkeypatch.setattr(hit_vfx, "spawn", spawn)
-    monkeypatch.setattr(death, "begin", begin)
+    native_collisions.push_constants()
+    from tests.helpers import rock_breakup_seam
+    rock_breakup_seam.install_breakup(monkeypatch, breakup)
+    if not ghosted:
+        rock_breakup_seam.ghost(monkeypatch, lambda objs: None)
+    grinds0 = native_collisions.counts()["grinds"]
+    python0 = native_collisions.counts()["python_frames"]
+    native0 = native_collisions.counts()["native_frames"]
     target.DamageSystem(target.GetHull(), 1e9)
-    renderer = _NullRenderer()
     loop = GameLoop()
     dt = 1.0 / 60.0
-    for _ in range(600):                # 10 s
-        loop.tick()
-        debris_chunk.tick(dt, renderer)
-        collisions.tick_collisions(dt)
-        death.drain_death_vfx()
+    try:
+        for _ in range(600):                # 10 s
+            loop.tick()
+            # The chunks' frame (native since Stage 11+12 Task C2): the
+            # viewed set pushed, then the tick.
+            _h.frame_view_set(frames.viewing_set())
+            _h.chunks_tick(dt)
+            collisions.tick_collisions(dt)
+            death.drain_death_vfx()
+    finally:
+        collisions.kGrindMinDamageRate = real_rate
+        native_collisions.push_constants()
+    grinds = native_collisions.counts()["grinds"] - grinds0
+    # Every frame of the run was a native one: a frame that fell back to
+    # Python grinds without counting, so "0 grinds" would say nothing.
+    assert native_collisions.counts()["python_frames"] - python0 == 0
+    assert native_collisions.counts()["native_frames"] - native0 == 600
+    if not ghosted:
+        assert grinds > 0          # the twin: the signal is live
+        return
     assert deaths == [target.GetName()]
-    assert grind_vfx == []
+    assert grinds == 0
 
 
 def test_largest_asteroid_breaks_into_one_target_small_rocks_and_debris():
     """Remnant + capped small rocks (live test 2026-10-01, third): E1M2's
     largest moving asteroid breaks into one remnant -- the only target, when
     built at >= 2 GU -- at most 12 untargetable small rocks (the >= 1 GU
-    ones as RockClass, the rest debris minors in its free cloud)."""
-    from engine.appc.ship_iter import iter_rocks, iter_ships
+    ones as rocks, the rest debris minors in its free cloud)."""
+    from engine.appc.ship_iter import iter_ships
+    from tests.helpers.rosters import iter_rocks
     import zlib
     from engine.rocks import breakup, minors
     from engine.rocks import minor_dials as md
@@ -357,10 +371,10 @@ def test_destroying_an_e1m2_debris_rock_leaves_a_free_cloud_and_zero_rock_chunks
             obj, home = pSet.GetObject(name), pSet
     assert obj is not None
     minors._pending_free.clear()
-    live_before = list(debris_chunk._live)
+    live_before = debris_chunk.live()
     obj.DamageSystem(obj.GetHull(), 1e9)
     GameLoop().advance(60)
-    assert debris_chunk._live == live_before
+    assert debris_chunk.live() == live_before
     clouds = [s for s in minors._pending_free if s.rock_name == name]
     assert len(clouds) == 1
     assert clouds[0].pSet is home

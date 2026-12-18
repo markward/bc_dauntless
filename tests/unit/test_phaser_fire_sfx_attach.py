@@ -1,11 +1,17 @@
-"""PhaserBank._play_fire_sfx attaches Start + Loop sounds to the firing
-ship's scene node — required for positional 3D audio. A bare Play()
-with no attach_node lands the source at world origin (visible at
-listener offsets), so this is a regression guard."""
+"""The FIRE_SOUND delivery (the deleted PhaserBank._play_fire_sfx, C since
+C runtime phase 2 Task 11: weapons_native.cc b_fire_sound) attaches Start +
+Loop sounds to the firing ship's scene node -- required for positional 3D
+audio. A bare Play() with no attach_node lands the source at world origin
+(visible at listener offsets), so this is a regression guard. The bank, its
+system and the ship are real (the delivery reads their native records);
+the sound manager is the fake."""
 import pytest
 
-from engine.appc import subsystems
-from engine.appc.subsystems import _EnergyWeaponFireMixin
+import App
+import _dauntless_host as _h
+from engine.appc import effect_queue as eq
+from engine.appc.properties import PhaserProperty
+from engine.appc.weapon_subsystems import PhaserBank, PhaserSystem
 
 
 class _FakeSnd:
@@ -37,75 +43,55 @@ class _FakeMgr:
         return snd.Play() if snd else None
 
 
-class _FakeProperty:
-    def GetFireSound(self): return "Galaxy Phaser"
+def _bank(fire_sound, ship=True):
+    """A real PhaserBank under a real PhaserSystem, on a ship (or none),
+    whose property's fire sound is `fire_sound`."""
+    system = PhaserSystem("Phasers")
+    owner = None
+    if ship:
+        owner = App.ShipClass_Create("Firing ship")
+        owner.SetPhaserSystem(system)
+    bank = PhaserBank("Bank")
+    system.AddChildSubsystem(bank)
+    prop = PhaserProperty("Bank")
+    prop.SetFireSound(fire_sound)
+    bank.SetProperty(prop)
+    return bank, owner
 
 
-class _FakeLoc:
-    def __init__(self, x, y, z): self.x, self.y, self.z = x, y, z
+def _play(bank):
+    """The FIRE_SOUND delivery, now (outside any deferral)."""
+    assert not eq.deferring()
+    _h.effect_deliver_now(eq.FIRE_SOUND, bank)
 
 
-class _FakeShip:
-    def __init__(self, node_id):
-        # node_id kept only so existing call sites read naturally; the real
-        # anchor is GetNode() -> a ref exposing GetWorldLocation().
-        self._node_id = node_id
-        self._loc = _FakeLoc(float(node_id), 0.0, 0.0)
-    def GetWorldLocation(self):
-        return self._loc
-    def GetNode(self):
-        # Mirrors ObjectClass.GetNode(): a handle resolving GetWorldLocation.
-        return self
-
-
-class _FakeSystem:
-    def __init__(self, ship):
-        self._ship = ship
-    def GetParentShip(self):
-        return self._ship
-
-
-class _FakeBank(_EnergyWeaponFireMixin):
-    """Minimal subclass exposing just enough of the fire-sfx surface."""
-    def __init__(self, parent_sys, prop):
-        self._parent_sys = parent_sys
-        self._prop = prop
-        self._loop_handle = None
-    def GetParentSubsystem(self):
-        return self._parent_sys
-    def GetProperty(self):
-        return self._prop
+def _is_node_of(node, ship):
+    """`node` is ship.GetNode()'s kind of ref, anchored on `ship`."""
+    return node is not None and node.__class__ is ship.GetNode().__class__ \
+        and node._owner() is ship
 
 
 # ── tests ──────────────────────────────────────────────────────────────────
 
 def test_play_fire_sfx_attaches_start_and_loop_to_firing_ship_node(monkeypatch):
-    """Both Start and Loop must Play(attach_node=ship.GetNode()).
-
-    attach_node is now the real node ref (identically the firing ship, since
-    _FakeShip.GetNode() mirrors ObjectClass.GetNode() by returning self) —
-    NOT an integer id. Asserting identity against `ship` fails exactly the
-    way the GetSceneNodeId phantom did: if _firing_ship_node ever falls back
-    to None/0/a stub, this stops matching.
-    """
+    """Both Start and Loop must Play(attach_node=ship.GetNode()): the real
+    node ref, anchored on the firing ship -- NOT an integer id. If the
+    delivery ever falls back to None/0/a stub, this stops matching."""
     mgr = _FakeMgr()
     monkeypatch.setattr(
         "engine.audio.tg_sound.TGSoundManager.instance",
         classmethod(lambda cls: mgr),
     )
+    bank, ship = _bank("Galaxy Phaser")
 
-    ship = _FakeShip(node_id=12345)
-    sys_ = _FakeSystem(ship)
-    bank = _FakeBank(sys_, _FakeProperty())
-
-    bank._play_fire_sfx()
+    _play(bank)
 
     start = mgr.sounds["Galaxy Phaser Start"]
     loop = mgr.sounds["Galaxy Phaser Loop"]
     assert len(start.play_calls) == 1
-    assert start.play_calls[0]["attach_node"] is ship
+    assert _is_node_of(start.play_calls[0]["attach_node"], ship)
     assert len(loop.play_calls) == 1
-    assert loop.play_calls[0]["attach_node"] is ship
+    assert _is_node_of(loop.play_calls[0]["attach_node"], ship)
     assert loop._looping is True
 
 
@@ -116,12 +102,8 @@ def test_play_fire_sfx_degrades_to_world_origin_when_ship_missing(monkeypatch):
         "engine.audio.tg_sound.TGSoundManager.instance",
         classmethod(lambda cls: mgr),
     )
-
-    class _SysWithoutShip:
-        def GetParentShip(self): return None
-
-    bank = _FakeBank(_SysWithoutShip(), _FakeProperty())
-    bank._play_fire_sfx()
+    bank, _ship = _bank("Galaxy Phaser", ship=False)
+    _play(bank)
 
     start = mgr.sounds["Galaxy Phaser Start"]
     assert start.play_calls[0]["attach_node"] is None
@@ -134,13 +116,8 @@ def test_play_fire_sfx_with_no_fire_sound_property_is_noop(monkeypatch):
         "engine.audio.tg_sound.TGSoundManager.instance",
         classmethod(lambda cls: mgr),
     )
-
-    class _SilentProperty:
-        def GetFireSound(self): return ""
-
-    ship = _FakeShip(node_id=1)
-    bank = _FakeBank(_FakeSystem(ship), _SilentProperty())
-    bank._play_fire_sfx()
+    bank, _ship = _bank("")
+    _play(bank)
 
     assert mgr.sounds == {}
 
@@ -156,17 +133,13 @@ def test_play_fire_sfx_tractor_convention_uses_bare_name(monkeypatch):
         "engine.audio.tg_sound.TGSoundManager.instance",
         classmethod(lambda cls: mgr),
     )
-
-    class _TractorProperty:
-        def GetFireSound(self): return "Tractor Beam"
-
-    ship = _FakeShip(node_id=77)
-    bank = _FakeBank(_FakeSystem(ship), _TractorProperty())
-    bank._play_fire_sfx()
+    bank, ship = _bank("Tractor Beam")
+    _play(bank)
 
     # The current implementation calls GetSound(name+" Start") first;
     # since _FakeMgr always returns a sound (auto-vivifying), the
     # fallback branch isn't exercised. This test mainly asserts the
     # call attempted at attach_node=ship.GetNode() succeeded structurally.
     assert "Tractor Beam Start" in mgr.sounds
-    assert mgr.sounds["Tractor Beam Start"].play_calls[0]["attach_node"] is ship
+    assert _is_node_of(
+        mgr.sounds["Tractor Beam Start"].play_calls[0]["attach_node"], ship)

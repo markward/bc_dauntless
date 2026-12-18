@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -18,10 +20,18 @@ public:
     ViewscreenStaticPass(const ViewscreenStaticPass&) = delete;
     ViewscreenStaticPass& operator=(const ViewscreenStaticPass&) = delete;
 
-    /// Load/cache noise frames from absolute paths. No-op if the path set is
-    /// unchanged. Skips frames that fail to load.
+    /// Noise frames from absolute paths. No GL and no file I/O: the paths
+    /// are stored and the frames load at the next render(), on the render
+    /// thread (render-thread spec §4). No-op if the path set is unchanged.
+    /// Frames that fail to load are skipped.
     void set_textures(const std::vector<std::string>& paths);
-    bool has_textures() const { return !frames_.empty(); }
+    /// Frames loaded, or a set_textures still to load: frame() gates the
+    /// draw on it, and render() then loads (and early-outs if none loaded).
+    bool has_textures() const {
+        return !frames_.empty() || pending_.load(std::memory_order_acquire);
+    }
+    /// Test seam: noise frames loaded (GL textures made) so far.
+    int frame_count() const { return static_cast<int>(frames_.size()); }
 
     /// Draw the current noise frame over the bound framebuffer, alpha-blended
     /// at `intensity`. Saves/restores blend + depth + cull state.
@@ -32,6 +42,10 @@ public:
 
 private:
     void ensure_quad();
+    void apply_pending();   // render thread: load the stored paths if new
+    std::mutex requested_mutex_;
+    std::vector<std::string> requested_paths_;   // guarded by requested_mutex_
+    std::atomic<bool> pending_{false};
     std::vector<assets::Texture> frames_;
     std::vector<std::string> loaded_paths_;
     std::uint32_t vao_ = 0;

@@ -50,7 +50,7 @@ class _WeakNodeRef:
     """Mirrors ObjectClass._ObjectNodeRef: a WEAK handle back to the owner,
     same as every real ship's GetNode() returns. `_Ship.GetNode` above
     returns `self` directly for simplicity in the other tests in this file,
-    which would give attached_sources._attached a spurious STRONG reference
+    which would give the attached-source table a spurious STRONG reference
     and mask the exact leak test_ship_gc_without_teardown_stops_its_hum
     exists to catch."""
     def __init__(self, owner):

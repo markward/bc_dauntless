@@ -79,8 +79,8 @@ the instance form:
 getter = getattr(cloaked, "GetCloakingSubsystem", None)
 ```
 
-That never returns `None`: `TGObject.__getattr__` vends a truthy `_Stub` for any
-method the class does not define. On a planet/asteroid/station the whole guard chain
+That never returned `None`: `TGObject.__getattr__` (a catch-all, removed in
+Stage 4d) vended a truthy `_Stub` for any method the class did not define. On a planet/asteroid/station the whole guard chain
 passes and the event fires — `HelmMenuHandlers.CloakedCollision` plays a "we hit a
 cloaked ship" line for ramming a planet.
 

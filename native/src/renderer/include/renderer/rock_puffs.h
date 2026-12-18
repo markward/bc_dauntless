@@ -10,6 +10,7 @@
 // one uniform upload.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <vector>
 #include <glm/glm.hpp>
 #include <renderer/far_field.h>
@@ -60,13 +61,26 @@ public:
     void clear();
     // True when instances() changed since the last call (re-upload).
     bool take_dirty() { const bool d = dirty_; dirty_ = false; return d; }
-    const std::vector<PuffGpu>& instances() const { return instances_; }
+    const std::vector<PuffGpu>& instances() const { return *instances_; }
     glm::dvec3 origin_sys() const { return origin_; }
+    // What the draw reads (render-thread spec 6.3), as a value
+    // the frame packet carries. `version` moves wherever the field marks
+    // itself dirty; the draw uploads when it differs from the one it last
+    // uploaded. `instances` is shared, never copied.
+    struct DrawState {
+        std::uint64_t version = 0;
+        std::shared_ptr<const std::vector<PuffGpu>> instances;
+        glm::dvec3 origin_sys{0.0};
+        PuffDials dials;
+    };
+    DrawState draw_state() const { return {version_, instances_, origin_, dials_}; }
 private:
     void rebuild();
     PuffDials dials_;
     std::vector<far::DiscSource> sources_;
-    std::vector<PuffGpu> instances_;
+    std::shared_ptr<const std::vector<PuffGpu>> instances_ =
+        std::make_shared<const std::vector<PuffGpu>>();
+    std::uint64_t version_ = 1;   // dirty_ starts true: the first draw uploads
     glm::dvec3 origin_{0.0};
     bool dirty_ = true;
 };

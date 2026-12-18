@@ -78,38 +78,35 @@ int64_t containing_set(const Mirror& m, int64_t object) {
     return s;
 }
 
-// The frames.py helpers over this feed's table (frames_internal.h).
-std::optional<Vec3> offset_between(const Mirror& m, const BeamFeedCtx& ctx,
+// The frames.py helpers over the Set rows' frames (frames_internal.h).
+std::optional<Vec3> offset_between(const Mirror& m, const BeamFeedCtx&,
                                    int64_t a, int64_t b) {
-    return detail::offset_between(m, ctx.frames, a, b);
+    return detail::offset_between(m, a, b);
 }
 
 std::optional<Vec3> to_render(const Mirror& m, const BeamFeedCtx& ctx,
                               int64_t view, int64_t pset, const Vec3& p) {
-    return detail::to_render(m, ctx.frames, ctx.origin, view, pset, p);
+    return detail::to_render(m, ctx.origin, view, pset, p);
 }
 
 std::optional<Vec3> view_offset(const Mirror& m, const BeamFeedCtx& ctx,
                                 int64_t pset) {
-    return detail::view_offset(m, ctx.frames, ctx.view, pset);
+    return detail::view_offset(m, ctx.view, pset);
 }
 
 // ── combat.shields_block, for any target ────────────────────────────────────
-// A target whose GetShields is TGObject's stub (has_real_get_shields 0: a
-// plain DamageableObject, any non-ship) is answered here, as Python answers
-// it: `shields = ship.GetShields()` is a truthy _Stub; HasShields() and
-// IsOn() are truthy _Stubs (no early return); IsDisabled() is a truthy _Stub
-// -> return False. (An object that is no TGObject at all has no GetShields:
-// None -> False too.) A ShipClass is beam_geometry's shields_block; a
-// non-ShipClass with a REAL GetShields has no port and is skipped. The K2
-// kernel keeps beam_geometry's refusal for both: it hands such a target to
-// Python, which this feed cannot.
+// A target that is not a ShipClass (is_ship_class 0: a plain
+// DamageableObject, any non-ship) has TGObject's stub GetShields, answered
+// here as Python answers it: `shields = ship.GetShields()` is a truthy
+// _Stub; HasShields() and IsOn() are truthy _Stubs (no early return);
+// IsDisabled() is a truthy _Stub -> return False. (An object that is no
+// TGObject at all has no GetShields: None -> False too.) A ShipClass is
+// beam_geometry's shields_block. GetShields is ShipClass's alone in the
+// engine, so no class has a real one the feed cannot answer (Stage 3e).
 bool feed_shields_block(const Mirror& m, const BeamFeedCtx& ctx,
                         int64_t target) {
     const ObjectRow& t = obj(m, target);
-    if (!t.has_real_get_shields) return false;
-    if (!t.is_ship_class)
-        skip(BeamSkip::Shields, "a non-ShipClass target with a real GetShields");
+    if (!t.is_ship_class) return false;
     return shields_block(m, target, ctx.npc_shields_off, ctx.player);
 }
 
@@ -117,8 +114,8 @@ bool feed_shields_block(const Mirror& m, const BeamFeedCtx& ctx,
 
 // THE BLOCKER's inputs for one phaser walk (null for the tractor walk:
 // tractors are never blocked, spec section 3). `view_offsets` is
-// frames.view_offset(set) for every set of ctx.frames and None for -1, made
-// once per build from the same table the feed draws with.
+// frames.view_offset(set) for every live Set row and None for -1, made
+// once per build from the same rows the feed draws with.
 struct Blocking {
     const std::vector<int64_t>& ships;
     const std::unordered_map<int64_t, std::optional<Vec3>>& view_offsets;
@@ -162,7 +159,7 @@ Vec3 target_endpoint(Mirror& m, const BeamFeedCtx& ctx, int64_t target,
 
 // Where the drawn beam stops: the target's endpoint, unless the first object
 // in the path (beam_block.h first_blocker, the call the damage step makes:
-// host_loop._phaser_step_bank, k2_beams.cc BLOCK) is nearer -- then the
+// k2_beams.cc BLOCK) is nearer -- then the
 // blocker's shield bubble entry when it was met there, else its point (a
 // mesh hit, or a planet's). contact_dist is beam_blockers.contact_distance:
 // _dist(emitter, the target's endpoint), whose point is the damage step's
@@ -189,8 +186,7 @@ Vec3 beam_endpoint(Mirror& m, const BeamFeedCtx& ctx, int64_t ship,
                              ctx.npc_shields_off,
                              ctx.player,
                              blocking->ships,
-                             ctx.planets,
-                             &ctx.python_candidates};
+                             ctx.planets};
     std::optional<BeamBlocker> b;
     try {
         b = first_blocker(in, ship, target, emitter_pos, aim_unit,
@@ -208,8 +204,9 @@ Vec3 beam_endpoint(Mirror& m, const BeamFeedCtx& ctx, int64_t ship,
 // []. `ship_set` is the memo's set_of(ship). `blocking` (phasers only): the
 // beam may stop on the first object in its path, but only for a ship and
 // target in ONE set -- the only pair the damage step lands on
-// (host_loop._phaser_step_bank's _same_set stop), and the only one whose
-// emitter is in the shooter set's coordinates, which first_blocker works in.
+// (K2's same-set stop, as the frozen oracle's _phaser_step_bank has it), and
+// the only one whose emitter is in the shooter set's coordinates, which
+// first_blocker works in.
 
 using Pair = std::array<BeamOut, 2>;
 
@@ -219,7 +216,7 @@ std::optional<Pair> beam_pair(Mirror& m, const BeamFeedCtx& ctx, int64_t ship,
                               const Blocking* blocking, bool& blocker_python) {
     const SubsystemRow& b = sub(m, bank);
     // target = bank._target; if target is None: return []
-    const int64_t target = b._target;
+    const int64_t target = b.weapon()._target;
     if (target == -1) return std::nullopt;
     if (target < 0 || !m.object(target))
         skip(BeamSkip::TargetRow, "bank _target unnamed");
@@ -344,7 +341,7 @@ void build_one(Mirror& m, const std::vector<int64_t>& ships,
             // truthy (a patched GetWeapon / IsFiring is not honoured).
             const std::vector<int64_t> children = sub(m, sys)._children;
             for (const int64_t child : children)
-                if (sub(m, child)._firing) banks.push_back(child);
+                if (sub(m, child).weapon()._firing) banks.push_back(child);
             if (banks.empty()) return;
             // pSet = memo.set_of(ship)
             pset = set_of(m, ctx, ship);
@@ -396,15 +393,15 @@ void build_beam_feed(Mirror& m, const std::vector<int64_t>& ships,
     phasers.clear();
     tractors.clear();
     skips.fill(0);
-    // THE BLOCKER's view offsets: frames.view_offset(set) per set of the
-    // table (a set it cannot answer is left out: first_blocker then needs
-    // Python for a candidate there with an instance), None for no set.
+    // THE BLOCKER's view offsets: frames.view_offset(set) per live Set row
+    // (a set it cannot answer is left out: first_blocker then needs Python
+    // for a candidate there with an instance), None for no set.
     std::unordered_map<int64_t, std::optional<Vec3>> view_offsets{
         {-1, std::nullopt}};
     if (ctx.view != -1) {
-        for (const auto& entry : ctx.frames) {
+        for (const int64_t set : m.live_sets()) {
             try {
-                view_offsets[entry.first] = view_offset(m, ctx, entry.first);
+                view_offsets[set] = view_offset(m, ctx, set);
             } catch (const detail::FramesUnanswerable&) {
             }
         }

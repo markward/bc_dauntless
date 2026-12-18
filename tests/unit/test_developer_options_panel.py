@@ -3,6 +3,7 @@ Mirrors test_configuration_panel.py: covers state, dispatch (which must
 write through to engine.dev_combat_cheats), render_payload dedup, and
 keyboard input. Dev mode is forced on so the cheats getters reflect set
 values."""
+from tests.helpers import sub_members as _sm
 import json
 
 import pytest
@@ -293,13 +294,13 @@ def test_quick_repair_action_repairs_the_current_player(panel, monkeypatch):
     sensors = ship.GetSensorSubsystem()
     sensors.SetCondition(100.0)              # damaged + auto-enqueued
     effect_queue.boundary()             # the tick boundary
-    assert ship.GetRepairSubsystem()._queue
+    assert _sm.get(ship.GetRepairSubsystem(), "_queue")
 
     monkeypatch.setattr(App, "Game_GetCurrentPlayer", lambda: ship)
     assert p.dispatch_event("action:quick_repair") is True
 
     assert sensors.GetCondition() == sensors.GetMaxCondition()
-    assert ship.GetRepairSubsystem()._queue == []
+    assert _sm.get(ship.GetRepairSubsystem(), "_queue") == ()     # owned: a tuple
 
 
 def test_quick_repair_action_without_a_player_is_a_noop(panel, monkeypatch):
@@ -377,7 +378,7 @@ def test_bridge_debug_view_cycles(monkeypatch):
     calls = []
     monkeypatch.setattr(renderer, "set_bridge_debug_view", calls.append)
     p = DeveloperOptionsPanel()
-    for expected in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0):
+    for expected in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0):
         assert p.dispatch_event("action:bridge_debug_view")
         assert calls[-1] == expected
 
@@ -391,13 +392,15 @@ def test_bridge_debug_view_cycles_through_the_pbr_views(panel):
                            "Probe (mirror)", "Map normals"]
 
 
-def test_bridge_debug_view_names_end_with_reflection_layers(panel):
+def test_bridge_debug_view_names_end_with_layers_then_overhead_shadow(panel):
     """View 11 (spec 2026-10-17-bridge-reflection-layers §4.8): the
-    reflection layers alone, last in the cycle."""
+    reflection layers alone. Views 12 and 13 (spec
+    2026-12-16-bridge-overhead-shadow): the overhead shadow alone, and off."""
     p, _ = panel
     names = p.bridge_debug_view_names()
-    assert len(names) == 12
+    assert len(names) == 14
     assert names[11] == "Reflection layers"
+    assert names[12:] == ["Overhead shadow only", "Overhead shadow OFF"]
 
 
 def test_bridge_pbr_toggle_defaults_on_and_calls_the_binding(panel, monkeypatch):

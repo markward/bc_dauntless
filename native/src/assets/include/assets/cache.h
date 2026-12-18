@@ -1,9 +1,14 @@
 // native/src/assets/include/assets/cache.h
 //
-// Refcounted, NIF-path-keyed asset cache. Single-threaded by design;
-// caller must ensure a current GL 3.3 core context is on the calling thread
-// at load() time and at AssetCache destruction time (the destructor releases
-// GL handles via Texture / Mesh dtors).
+// Refcounted, NIF-path-keyed asset cache. Single-threaded by design (one
+// thread calls load / evict / the destructor). With the host's GPU hooks set
+// (assets/gpu_names.h) it needs no GL context at all: load() builds the CPU
+// side and returns at once, the textures' and meshes' GL objects are made by
+// jobs on the host's GPU resource queue, and the destructor's (and an
+// eviction's) GL deletes are deferred through the same queue until no frame
+// in flight can draw them. Without the hooks (tools, unit tests) uploads and
+// deletes run in the call, so a current GL 3.3 core context is needed at
+// load() time and at destruction, as before.
 #pragma once
 
 #include <assets/asset.h>
@@ -15,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace assets {
@@ -32,12 +38,19 @@ public:
 /// layers can never disagree about what "the same decal" means.
 std::string decal_request_key(const DecalRequest& d);
 
+/// What AssetCache::reload could not read: each file that was found on disk
+/// but did not decode (a half-written export), by file name.
+struct ReloadReport {
+    std::vector<std::string> failed_files;
+};
+
 class AssetCache {
 public:
     struct Config {
         bool keep_cpu_data = false;
         // Test-only injection points. Production callers leave both empty;
-        // the cache substitutes upload_image / upload_mesh.
+        // the cache substitutes upload_image / upload_mesh (deferred when the
+        // host's upload hook is set).
         std::function<Texture(const Image&, bool)> texture_uploader;
         std::function<Mesh(MeshCpu)>               mesh_uploader;
 
@@ -131,10 +144,11 @@ public:
                      float scale, bool geosphere, bool interior);
 
     /// Load as an interior model with an explicit sibling-overlay search
-    /// list for the bridge PBR roughness/metalness/normal maps (spec
+    /// list for the bridge PBR `_orm` (R occlusion, G roughness, B metalness)
+    /// and normal maps (spec
     /// 2026-10-09-bridge-pbr §9.2/§9.3): when `interior` is true AND the
     /// resolved albedo lives in the stock dir (the last entry of
-    /// `texture_search_paths`), a `_rough`/`_metal`/`_normal` sibling is
+    /// `texture_search_paths`), a `_orm`/`_normal` sibling is
     /// probed ONLY in `sibling_overlay_dirs`; otherwise ONLY beside the
     /// albedo itself. `sibling_overlay_dirs` is folded into the cache key
     /// like scale/geosphere/interior, so two loads differing only in it are
@@ -147,6 +161,30 @@ public:
                      const std::vector<DecalRequest>& decals,
                      float scale, bool geosphere, bool interior,
                      const std::vector<std::filesystem::path>& sibling_overlay_dirs);
+
+    /// Developer reload (the Bridge Editor's Refresh): build the model again
+    /// from the files on disk, whatever the cache holds, and make it the
+    /// cached entry for these arguments. Same arguments as the 8-argument
+    /// load. The NIF, its mesh fix and every texture are read again and the
+    /// directory listings are forgotten first, so a sibling map added since
+    /// the last load is found and a deleted one is gone. A texture file that
+    /// is found but does not decode keeps the PREVIOUS model's texture for
+    /// that file (shared, see Texture::share) when the previous model, still
+    /// alive, had one; else the load's usual fallback. Each such file is
+    /// named in `report`. The previous model is untouched: holders of its
+    /// handle keep drawing it until they let go. `previous` names it; null =
+    /// the entry cached for these arguments (which misses when a mesh fix
+    /// file appeared or went since, as that changes the key). The cache drops
+    /// its own pin on the previous model either way. Throws what load throws
+    /// (the previous entry then stays cached).
+    ModelHandle reload(const std::filesystem::path& nif_path,
+                       const std::vector<std::filesystem::path>& texture_search_paths,
+                       const std::vector<TextureReplacement>& texture_replacements,
+                       const std::vector<DecalRequest>& decals,
+                       float scale, bool geosphere, bool interior,
+                       const std::vector<std::filesystem::path>& sibling_overlay_dirs,
+                       ReloadReport* report = nullptr,
+                       ModelHandle previous = nullptr);
 
     /// Unpin every cached entry for `nif_path`, AT ANY SCALE. A glTF path's
     /// cache key carries a `#s=<scale>` suffix (see the 5-argument `load`
@@ -163,6 +201,15 @@ public:
     void evict_unused();
 
 private:
+    ModelHandle load_or_reload(
+        const std::filesystem::path& nif_path,
+        const std::vector<std::filesystem::path>& texture_search_paths,
+        const std::vector<TextureReplacement>& texture_replacements,
+        const std::vector<DecalRequest>& decals,
+        float scale, bool geosphere, bool interior,
+        const std::vector<std::filesystem::path>& sibling_overlay_dirs,
+        bool reload, ReloadReport* report, ModelHandle previous);
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

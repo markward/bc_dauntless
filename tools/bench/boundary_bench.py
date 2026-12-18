@@ -95,16 +95,14 @@ def main() -> int:
 
     from engine.appc import native_combat
     h = _h.combat_register(native_combat._kind("Object"), i, g, 1, 0)
-    fid = native_combat._fid("_radius")
-    code = native_combat._push_code("PUSH_FLOAT")
 
-    env = dict(get_store=get_store, TGPoint3=TGPoint3, i=i, g=g, h=h, fid=fid,
-               code=code, h_=_h, sink=sink, npt=npt, slot_pt=slot_pt,
+    env = dict(get_store=get_store, TGPoint3=TGPoint3, i=i, g=g, h=h,
+               h_=_h, sink=sink, npt=npt, slot_pt=slot_pt,
                view=view,
                tuple_fn=_h.bench_get_pos_tuple, new_fn=_h.bench_new_point, slots_fn=_h.bench_slots_point,
                fill_fn=_h.bench_fill_point, nat_fn=_h.bench_native_point,
                view_fn=_h.bench_position_view, noop=_h.bench_noop,
-               push=_h.combat_push_scalar)
+               push=_h.object_set_iid)
     env["xform"] = (i, g)
 
     # (name, timed body, body that also keeps every object it creates)
@@ -127,8 +125,9 @@ def main() -> int:
          "keep.append(TGPoint3(view[0], view[1], view[2]))"),
         ("read_x_native", "npt.x", "keep.append(npt.x)"),
         ("read_x_slots", "slot_pt.x", "keep.append(slot_pt.x)"),
-        ("push_scalar", "push(h, fid, code, 2.5)",
-         "keep.append(push(h, fid, code, 2.5))"),
+        # One family write by handle (the generic combat_push_scalar it
+        # replaced is gone: T20 slice 20-G5b).
+        ("family_set", "push(h, 2)", "keep.append(push(h, 2))"),
         ("noop", "noop()", "keep.append(noop())"),
     ]
 

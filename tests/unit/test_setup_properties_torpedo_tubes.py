@@ -5,7 +5,8 @@ TorpedoSystemProperty (per slot SetTorpedoScript + SetMaxTorpedoes, then
 SetNumAmmoTypes(N)) — NOT one type per tube.  Each type is named by its
 projectile module's GetName() (Photon/Quantum/Phased), not the class leaf.
 """
-from engine.appc.ships import ShipClass_Create, _resolve_torpedo_ammo
+from engine.appc.ships import ShipClass_Create
+from _dauntless_host import ship_resolve_torpedo_ammo as _resolve_torpedo_ammo
 from engine.appc.properties import (
     TorpedoTubeProperty, WeaponSystemProperty, TorpedoSystemProperty,
 )

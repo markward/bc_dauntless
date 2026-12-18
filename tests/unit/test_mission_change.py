@@ -1,5 +1,6 @@
 # tests/unit/test_mission_change.py
 """Mission change with carry-over (spec §2)."""
+import _dauntless_host as _h
 import sys
 import App
 from engine.core import mission_change
@@ -197,7 +198,7 @@ def test_old_mission_handlers_go_and_kept_world_handlers_stay():
     em.AddBroadcastPythonFuncHandler(App.ET_ENTERED_SET, mis, "_t.Old.H")
     em.AddBroadcastPythonFuncHandler(App.ET_ENTERED_SET, menu, "_t.Old.H")
     register_input_handlers(em)
-    n_input = sum(1 for lst in em._broadcast_handlers.values()
+    n_input = sum(1 for lst in em.GetBroadcastHandlers().values()
                   for _d, q, _t in lst
                   if q == "engine.appc.input._OnKeyboardEvent_Dispatch")
 
@@ -212,13 +213,13 @@ def test_old_mission_handlers_go_and_kept_world_handlers_stay():
 
     assert mission_change.change(mission="_t.New") is True
 
-    func_dests = [d for lst in em._broadcast_handlers.values() for d, _q, _t in lst]
+    func_dests = [d for lst in em.GetBroadcastHandlers().values() for d, _q, _t in lst]
     assert mis not in func_dests
     assert any(d is menu for d in func_dests)
-    assert sum(1 for lst in em._broadcast_handlers.values()
+    assert sum(1 for lst in em.GetBroadcastHandlers().values()
                for _d, q, _t in lst
                if q == "engine.appc.input._OnKeyboardEvent_Dispatch") == n_input
-    wrappers = [w for lst in em._method_handlers.values() for w, _m, _t in lst]
+    wrappers = [w for lst in em.GetBroadcastMethodHandlers().values() for w, _m, _t in lst]
     assert w_music in wrappers and w_cond not in wrappers
 
 
@@ -240,7 +241,6 @@ def test_the_kept_bridge_keeps_its_tactical_window_and_menus():
 
 
 def test_kept_sets_keep_their_contacts_and_waypoints():
-    from engine.appc import contact_index
     from engine.appc.placement import Waypoint_Create, _waypoint_registry
     game, player, _ = _world()
     _install("_t.Old", Terminate=lambda m: None)
@@ -248,9 +248,9 @@ def test_kept_sets_keep_their_contacts_and_waypoints():
     kept_wp = Waypoint_Create("Warp Point", "warp")
     Waypoint_Create("Beol Point", "Beol4")
     warp_set = App.g_kSetManager.GetSet("warp")
-    assert player in contact_index.ships_in(warp_set)
+    assert player in _h.set_index_ships(warp_set)
     assert mission_change.change(mission="_t.New") is True
-    assert player in contact_index.ships_in(warp_set)
+    assert player in _h.set_index_ships(warp_set)
     assert _waypoint_registry.get("Warp Point") is kept_wp
     assert "Beol Point" not in _waypoint_registry
 
@@ -352,8 +352,10 @@ def test_a_mission_change_clears_dying_rocks_and_queued_breakup_specs():
     _install("_t.Old", Terminate=lambda m: None)
     _install("_t.New", Initialize=lambda m: None)
     rock = App.ShipClass_Create()
-    death._dying.append({"rock": rock, "time_left": 0.5})
-    death._vfx_specs.append(object())
+    import _dauntless_host as _h
+    _h.rock_death_begin(rock, 0.5)
+    assert death.entries() != []
+    _h.rock_death_test_push_vfx(object())
     assert mission_change.change(mission="_t.New") is True
-    assert death._dying == []
+    assert death.entries() == []
     assert death.drain_death_vfx() == []

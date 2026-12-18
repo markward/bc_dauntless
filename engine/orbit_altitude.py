@@ -57,7 +57,7 @@ def _find_targets(root):
             for cond in get_conditions():
                 get_name = getattr(cond, "GetModuleName", None)
                 if callable(get_name) and get_name() == _IN_RANGE_MODULE:
-                    in_ranges.append(getattr(cond, "_instance", None))
+                    in_ranges.append(cond.GetConditionScript())
     if len(circles) != 1 or len(in_ranges) != 1:
         return None
     circle, in_range = circles[0], in_ranges[0]

@@ -34,4 +34,8 @@ float covered();
 /// glClear() calls in host_bindings.cc to the bar rectangle.
 void draw(int fb_width, int fb_height);
 
+// The same, with `covered` (as set_covered clamps it) passed in: the frame
+// packet's copy (render-thread spec 6.3), so the draw never reads main's.
+void draw(int fb_width, int fb_height, float covered);
+
 }  // namespace renderer::letterbox

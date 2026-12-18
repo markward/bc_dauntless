@@ -208,7 +208,7 @@ def test_discarded_owner_stops_receiving_and_its_handler_is_dropped():
         del owner
         _post(mgr)
         assert calls == [42]
-        assert mgr._method_handlers[42] == []
+        assert mgr.GetBroadcastMethodHandlers()[42] == []
     finally:
         gc.enable()
 
@@ -226,10 +226,10 @@ def test_dead_owners_never_pile_up_as_new_handlers_register():
         for _ in range(500):
             _Owner(mgr, calls)         # each discarded at once
         keeper = _Owner(mgr, calls)
-        assert len(mgr._method_handlers[42]) <= events._PRUNE_FLOOR
+        assert len(mgr.GetBroadcastMethodHandlers()[42]) <= events._PRUNE_FLOOR
         _post(mgr)
         assert calls == [42]
-        assert len(mgr._method_handlers[42]) == 1
+        assert len(mgr.GetBroadcastMethodHandlers()[42]) == 1
         del keeper
     finally:
         gc.enable()
@@ -296,22 +296,35 @@ class _Listener:
 
 
 def test_handler_whose_target_was_freed_is_dropped():
+    """A handler filtered on a freed target never runs and the dispatch
+    drops it. Registration drops dead entries only on a stale index key (a
+    new target reusing a freed one's id; test_method_handler_add_constant_
+    time.py) or once the list has doubled, so `live` is made while the dead
+    targets still exist: no id can be reused, no add prunes, and the
+    dispatch must drop all five. (The old form asserted one entry right
+    after the adds, which held only while each new _Dest happened to reuse
+    the freed one's address: it failed in ~1.4% of heap states.)"""
     import gc
+    from engine.appc import events
     gc.disable()
     try:
         mgr = _fresh_manager()
         listener = _Listener()
-        for _ in range(5):
-            mgr.AddBroadcastPythonMethodHandler(
-                42, listener.pEventHandler, "Hit", _Dest())   # freed at once
+        dead = [_Dest() for _ in range(5)]
         live = _Dest()
+        for d in dead:
+            mgr.AddBroadcastPythonMethodHandler(
+                42, listener.pEventHandler, "Hit", d)
+        del d, dead                     # all five freed at once
         mgr.AddBroadcastPythonMethodHandler(42, listener.pEventHandler, "Hit", live)
-        assert len(mgr._method_handlers[42]) == 1
+        assert len(mgr.GetBroadcastMethodHandlers()[42]) == 6, "premise: no add pruned"
         evt = TGEvent_Create()
         evt.SetEventType(42)
         evt.SetDestination(live)
         mgr.AddEvent(evt)
         assert listener.calls == 1
+        assert len(mgr.GetBroadcastMethodHandlers()[42]) == 1
+        assert mgr.GetBroadcastMethodHandlers()[42][0][2]() is live  # weak
     finally:
         gc.enable()
 
@@ -330,7 +343,7 @@ def test_target_filter_does_not_keep_the_target_alive():
         assert ref() is None
         _post(mgr)                      # an untargeted event never matched it
         assert listener.calls == 0
-        assert mgr._method_handlers[42] == []
+        assert mgr.GetBroadcastMethodHandlers()[42] == []
     finally:
         gc.enable()
 
@@ -342,9 +355,9 @@ def test_remove_matches_a_live_target():
     mgr.AddBroadcastPythonMethodHandler(42, listener.pEventHandler, "Hit", a)
     mgr.AddBroadcastPythonMethodHandler(42, listener.pEventHandler, "Hit", b)
     mgr.AddBroadcastPythonMethodHandler(42, listener.pEventHandler, "Hit", a)
-    assert len(mgr._method_handlers[42]) == 2
+    assert len(mgr.GetBroadcastMethodHandlers()[42]) == 2
     mgr.RemoveBroadcastHandler(42, listener.pEventHandler, "Hit", a)
-    assert len(mgr._method_handlers[42]) == 1
+    assert len(mgr.GetBroadcastMethodHandlers()[42]) == 1
     for dest in (a, b):
         evt = TGEvent_Create()
         evt.SetEventType(42)

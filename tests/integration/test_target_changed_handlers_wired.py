@@ -34,7 +34,7 @@ def _target_changed_handler_names(player):
     so each of those registrations lands under its own fresh id()-hashed
     _NamedStub key and is neither reachable again nor ever fired; it is
     irrelevant to this event and deliberately excluded here.)"""
-    return list(player._handlers.get(App.ET_TARGET_WAS_CHANGED, []))
+    return list(player.GetInstanceHandlers(App.ET_TARGET_WAS_CHANGED))
 
 
 def test_real_target_changed_handlers_registered_on_player():

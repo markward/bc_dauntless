@@ -14,57 +14,36 @@ This is a bounded, script-driven subset of the DEFERRED
 DamageableObject::update() (DamageableObject.md sec 4.4); the full per-frame
 damage-pool servicing is not reconstructed.
 """
-import engine.dev_mode as dev_mode
+import _dauntless_host as _h
 
-# Objects with a finite lifetime, ticked every frame. Holds the objects
-# themselves (not id()) so identity/strong-ref semantics match ship_death /
-# warp_core_breach and CPython id-reuse cannot skip a recycled address.
-_timed: list = []
-
-
-def register(obj) -> None:
-    """Register `obj` for lifetime countdown. Idempotent — a re-issued
-    SetLifeTime just refreshes the object's own _life_time, not the list."""
-    if obj is None:
-        return
-    if any(o is obj for o in _timed):
-        return
-    _timed.append(obj)
-
-
-def advance(dt: float) -> None:
-    """Tick every registered object's lifetime down by `dt`. Objects that reach
-    zero are retired and dropped from the registry."""
-    if not _timed:
-        return
-    survivors = []
-    for obj in _timed:
-        life = getattr(obj, "_life_time", None)
-        if life is None:
-            continue  # object lost its lifetime field somehow — drop it
-        life -= dt
-        obj._life_time = life
-        if life > 0.0:
-            survivors.append(obj)
-        else:
-            _expire(obj)
-    _timed[:] = survivors
-
-
-def _expire(obj) -> None:
-    """Retire an object whose lifetime ran out: faithful death splash, then
-    removal from the world. Raise-safe; a no-op on an already-dead object."""
-    try:
-        if hasattr(obj, "IsDead") and obj.IsDead():
-            return
-        from engine.appc import splash_damage
-        splash_damage.apply(obj)
-        from engine.appc import ship_death
-        ship_death.retire(obj)
-    except Exception as _e:
-        dev_mode.log_swallowed("expire lifetime object", _e)
-
-
-def reset() -> None:
-    """Clear the registry (mission swap / test teardown)."""
-    _timed.clear()
+# The registry is native (native App layer Stage 9+10 Task C2; spec
+# docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §6.2 "C2
+# countdowns"; native/src/host/countdown_walks.h): a C table of the objects
+# themselves (not id()), so identity/strong-ref semantics match ship_death /
+# warp_core_breach and CPython id-reuse cannot skip a recycled address. The
+# walk reads and writes a DamageableObject's life time in its native record
+# (objects_native.h; C runtime phase 2 Task 8) and EXPIRES each object that
+# runs out in C (native/src/host/death_native.h expire; Ruling OVR-1 slice
+# 4b, the deleted `_expire`): nothing for an object already dead
+# (`hasattr(obj, "IsDead") and obj.IsDead()`, the C IsDead), else its
+# faithful death splash (splash_damage.apply) then ship_death.retire, an
+# Exception swallowed as "expire lifetime object". No callout: a patch of
+# splash_damage.apply or ship_death.retire changes Python callers only.
+#
+#   register(obj)  `if obj is None: return`; idempotent by identity -- a
+#                  re-issued SetLifeTime just refreshes the object's own
+#                  _life_time, not the table
+#   advance(dt)    count every registered object's lifetime down by `dt`:
+#                  `life` = a DamageableObject's record life time, any
+#                  other object's `getattr(obj, "_life_time", None)` (None:
+#                  dropped),
+#                  `life -= dt`, written back, `life > 0.0` keeps it, else
+#                  the expiry; the table walked LIVE (an object registered
+#                  by an expiry is visited in the same walk), then only the
+#                  survivors kept
+#   reset()        clear the registry (mission swap / test teardown)
+#   entries()      the registry read back: its objects, in order
+register = _h.lifetime_register
+advance = _h.lifetime_advance
+reset = _h.lifetime_reset
+entries = _h.lifetime_entries

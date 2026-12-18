@@ -1,14 +1,24 @@
-"""Host-loop running-light wiring (running-lights spec §4.3)."""
+"""Host-loop running-light wiring (running-lights spec §4.3).
+
+The hull hides the lights mirror are the native hide mask's bits on the
+render roster's entries (native App layer Stage 11+12 Task D2): the session
+map here is an owner (tests/helpers/fake_instances), and the flush's pushes
+are read back (`_h.hide_last_flush`)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
+import _dauntless_host as _h
+
 import App
-from engine import host_loop
+from engine import host_loop, hull_visibility
 from engine.appc import running_light_dials
 from engine.appc.math import TGPoint3
 from engine.appc.properties import TGModelPropertySet
 from engine.appc.subsystems import CloakingSubsystem
-from tests.helpers import host_frame_source
+from tests.helpers import fake_instances, host_frame_source
 from tests.helpers.subsystem_stage import tick_subsystem
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 class _FakeRenderer:
@@ -26,8 +36,9 @@ class _FakeRenderer:
         self.dials = (size_gu_per_radius, min_px, intensity)
 
 
-class _Ship:
+class _Ship(ArtShip):
     def __init__(self, n_lights=2, name="USS Voyager", cloak=None, power=None):
+        super().__init__()
         self._pset = TGModelPropertySet()
         for i in range(n_lights):
             p = App.BlinkingLightProperty_Create("L%d" % i)
@@ -45,10 +56,24 @@ class _Ship:
 
 class _Session:
     def __init__(self, mapping):
-        self.ship_instances = dict(mapping)
+        # The session map's owner: item D and the hide mask walk its render
+        # roster (Stage 11+12 Tasks D1, D2).
+        self.ship_instances = fake_instances.make(mapping)
         self.ship_running_lights = {}
         self.ship_running_light_specs = {}
-        self.scope_hidden = set()
+
+
+def _flush(r):
+    """The frame's one flush; its pushes read back onto `r.visible`."""
+    hull_visibility.flush()
+    r.visible.update((i, bool(v)) for i, v in _h.hide_last_flush())
+
+
+@pytest.fixture(autouse=True)
+def _fresh_mask():
+    hull_visibility.clear()
+    yield
+    hull_visibility.clear()
 
 
 def test_register_sends_lights_once_with_phase():
@@ -86,7 +111,7 @@ def test_push_scope_hidden_ship_is_dark():
     ship = _Ship(2)
     s = _Session({ship: 3})
     host_loop._register_running_lights(r, s, ship, 3)
-    s.scope_hidden.add(3)
+    _h.hide_set(3, "scope", True)          # the render scope's persistent bit
     host_loop._push_running_lights(r, s)
     assert r.levels == [(3, 0.0)]
 
@@ -94,7 +119,7 @@ def test_push_scope_hidden_ship_is_dark():
 def test_push_reads_cloak_fraction():
     c = CloakingSubsystem("Cloak")
     c.StartCloaking()
-    tick_subsystem(c, c._transition_duration * 0.5)
+    tick_subsystem(c, _sm.get(c, '_transition_duration') * 0.5)
     frac = c.GetTransitionFraction()
     r = _FakeRenderer()
     ship = _Ship(2, cloak=c)
@@ -165,10 +190,12 @@ def test_bridge_view_player_lights_are_dark():
     ship = _Ship(2)
     s = _Session({ship: 3})
     host_loop._register_running_lights(r, s, ship, 3)
-    hidden = host_loop._apply_bridge_player_visibility(
+    hull_visibility.begin_frame()
+    host_loop._apply_bridge_player_visibility(
         r, 3, is_bridge=True, spv_open=False)
+    _flush(r)
     assert r.visible == {3: False}, "premise: bridge view hides the hull"
-    host_loop._push_running_lights(r, s, hidden_iids=hidden)
+    host_loop._push_running_lights(r, s)
     assert r.levels == [(3, 0.0)]
 
 
@@ -177,9 +204,10 @@ def test_player_outside_bridge_view_keeps_its_lights():
     ship = _Ship(2)
     s = _Session({ship: 3})
     host_loop._register_running_lights(r, s, ship, 3)
-    hidden = host_loop._apply_bridge_player_visibility(
+    hull_visibility.begin_frame()
+    host_loop._apply_bridge_player_visibility(
         r, 3, is_bridge=False, spv_open=False)
-    host_loop._push_running_lights(r, s, hidden_iids=hidden)
+    host_loop._push_running_lights(r, s)
     assert r.levels == [(3, 1.0)]
 
 
@@ -190,9 +218,10 @@ def test_bridge_view_with_spv_open_does_not_darken_the_lights():
     ship = _Ship(2)
     s = _Session({ship: 3})
     host_loop._register_running_lights(r, s, ship, 3)
-    hidden = host_loop._apply_bridge_player_visibility(
+    hull_visibility.begin_frame()
+    host_loop._apply_bridge_player_visibility(
         r, 3, is_bridge=True, spv_open=True)
-    host_loop._push_running_lights(r, s, hidden_iids=hidden)
+    host_loop._push_running_lights(r, s)
     assert r.levels == [(3, 1.0)]
 
 
@@ -227,27 +256,30 @@ def test_warp_hidden_ship_lights_are_dark_until_the_hide_ends(monkeypatch):
     sess.ship_instances[ship] = 5
     host_loop._register_running_lights(r, sess, ship, 5)
 
+    hull_visibility.begin_frame()
     _sync_with_warp(monkeypatch, r, sess, streak=1.0)
+    _flush(r)
     assert r.visible == {5: False}, "premise: the warp transit hid the hull"
     host_loop._push_running_lights(r, sess)
     assert r.levels == [(5, 0.0)]
 
     # Stop frame: the hide is lifted, so are the lights.
+    hull_visibility.begin_frame()
     _sync_with_warp(monkeypatch, r, sess, streak=0.0)
+    _flush(r)
     assert r.visible == {5: True}
     host_loop._push_running_lights(r, sess)
     assert r.levels == [(5, 1.0)]
 
 
-def test_run_feeds_both_hull_hides_to_the_running_light_push():
+def test_run_records_both_hull_hides_before_the_running_light_push():
     """Source-order guard (run() is one monolithic loop; cf.
     tests/host/test_scene_reconcile_ordering.py): the bridge-view hide's
     result reaches _push_running_lights, and the warp hide (inside
     _sync_instance_transforms) has run before it."""
     src = host_frame_source.run_source()
-    push = src.find("_push_running_lights(r, session, "
-                    "hidden_iids=_bridge_hidden_iids,")
-    bridge = src.find("_bridge_hidden_iids = _apply_bridge_player_visibility(")
+    push = src.find("_push_running_lights(r, session,")
+    bridge = src.find("_apply_bridge_player_visibility(")
     warp = src.find("_sync_instance_transforms(")
     assert push >= 0, "run() must pass the bridge-view hide to the push"
     assert 0 <= bridge < push
@@ -271,7 +303,7 @@ class _RiggedShip(_Ship):
             pt = TGPoint3(); pt.SetXYZ(*pos)
             p.SetPosition(pt)
             self._pset.AddToSet("Scene Root", p)
-        self._articulation_leaf = "birdofprey"
+        art_members.set_leaf(self, "birdofprey")
 
 
 def _wing_pose():
@@ -324,12 +356,11 @@ def test_a_part_already_posed_at_spawn_is_sent_posed():
 
 
 def test_lights_on_a_severed_part_are_dropped():
-    from engine.appc import part_severance
     r = _FakeRenderer()
     ship = _RiggedShip([_WING_LIGHT, _BODY_LIGHT])
     s = _Session({ship: 14})
     host_loop._register_running_lights(r, s, ship, 14)
-    part_severance.detached_parts(ship).add("left wing")
+    _h.death_detached_parts(ship).add("left wing")
     host_loop._push_running_lights(r, s)
     assert _sent_positions(r, 14) == [pytest.approx(_BODY_LIGHT)]
 

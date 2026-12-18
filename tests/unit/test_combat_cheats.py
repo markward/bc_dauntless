@@ -4,7 +4,7 @@ player weapon strength (player's outgoing damage doubled), and disable
 NPC shields (non-player shields stop absorbing). All cheats are no-ops
 when dev mode is off. Builds on the ship fixtures used by
 test_combat_skips_disabled_shields.py."""
-from unittest.mock import patch
+from tests.helpers.hit_present_spy import presented
 
 import pytest
 
@@ -14,6 +14,8 @@ from engine.appc.combat import apply_hit
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from engine.appc import effect_queue
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 def _ship(name, hull_max=2000.0, face_max=1000.0):
@@ -21,14 +23,14 @@ def _ship(name, hull_max=2000.0, face_max=1000.0):
     ship = ShipClass_Create(name)
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(hull_max)
-    ship._hull = hull
+    ship_members.put(ship, _hull=hull)
     ss = ShieldSubsystem("Shield Generator")
     ss.SetMaxCondition(100.0)
     ss.SetDisabledPercentage(0.25)
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, face_max)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 20.0
+    obj_members.put(ship, _radius=20.0)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 
@@ -61,7 +63,7 @@ def test_god_mode_player_takes_no_damage_but_feedback_fires(env):
     player, _ = env
     import engine.dev_combat_cheats as cheats
     cheats.set_god_mode(True)
-    with patch("engine.appc.hit_feedback.dispatch") as mock_dispatch:
+    with presented() as mock_dispatch:
         apply_hit(player, 5000.0, TGPoint3(0, 10, 0), source=None)
         effect_queue.boundary()             # the tick boundary
     # Shields and hull untouched.
@@ -140,26 +142,29 @@ def test_cheats_are_noops_when_dev_mode_off(env):
 
 def test_god_mode_player_gets_no_persistent_decal(env, monkeypatch):
     player, _ = env
-    from engine import host_io
+    import _dauntless_host as _h
     import engine.dev_combat_cheats as cheats
-    from engine.appc import damage_decals as dd
+    from tests.helpers import fake_instances, game_clock
+    from tests.helpers.hit_present_spy import observe
     # Deterministic clock so the decal path is fully exercised if (and only
-    # if) combat fails to pass persist_decal=False — making this a real guard.
-    monkeypatch.setattr(dd, "current_game_time", lambda: 42.0)
+    # if) combat fails to pass persist_decal=False -- making this a real
+    # guard. The scar is HIT_PRESENT's native decal (Stage 9+10 Task D5),
+    # observed; the player's row holds a real instance (the session map's
+    # door).
+    game_clock.pin(monkeypatch, 42.0)
     cheats.set_god_mode(True)
-
-    # The scorch decal routes through host_io.damage_decal_add; capture it there.
-    # world_to_body → None so the spark path never hits the strict real binding.
-    decals = []
-    monkeypatch.setattr(host_io, "damage_decal_add",
-                        lambda *a, **k: decals.append((a, k)))
-    monkeypatch.setattr(host_io, "hull_damage_add", lambda *a, **k: None)
-    monkeypatch.setattr(host_io, "hull_damage_add_body", lambda *a, **k: None)
-    monkeypatch.setattr(host_io, "world_to_body", lambda *a, **k: None)
-
-    # Drain a face so the hit would reach the hull (the decal path) absent god mode.
-    player.GetShields().SetCurrentShields(0, 0.0)
-    apply_hit(player, 500.0, TGPoint3(0, 10, 0), source=None,
-              normal=TGPoint3(0, 1, 0), ship_instances={player: 1})
-    assert decals == []                                 # god mode: no scar
+    calls = observe(monkeypatch)
+    iid = _h.create_instance(0)
+    try:
+        fake_instances.make({player: iid})
+        # Drain a face so the hit would reach the hull (the decal path)
+        # absent god mode.
+        player.GetShields().SetCurrentShields(0, 0.0)
+        apply_hit(player, 500.0, TGPoint3(0, 10, 0), source=None,
+                  normal=TGPoint3(0, 1, 0), ship_instances={player: iid})
+        effect_queue.boundary()             # the tick boundary
+    finally:
+        _h.destroy_instance(iid)
+    assert calls.hits, "the hit was presented"
+    assert calls.decals == []                           # god mode: no scar
     assert player.GetHull().GetCondition() == 2000.0    # and no damage taken

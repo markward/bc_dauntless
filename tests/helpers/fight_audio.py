@@ -10,8 +10,10 @@ differential. What decided it beyond the fight itself:
 
 * the SDK's recent-sound memory (``LoadTacticalSounds.g_dRecentSounds``):
   each pick is narrowed by it, and no mission load resets it;
-* hit_feedback's audio edge stamps (keyed by ``id(ship)``: a ship of this arm
-  can reuse a freed id of the last; they run on game time already);
+* hit_feedback's audio edge stamps (native since Stage 9+10 Task D5, keyed
+  by row handle: a ship of this arm can reuse a freed row slot's handle of
+  the last only with a new generation, but the stamps are an earlier
+  fight's; they run on game time already);
 * the WALL clock crew_speech / speak_queue's speech expiry runs on: a slower
   arm keeps an officer talking longer;
 * the bridge crew's announcement throttles (``reset_crew_timestamps``).

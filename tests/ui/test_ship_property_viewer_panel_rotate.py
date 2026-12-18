@@ -1,5 +1,6 @@
 """SPV rotate tool: rotate_values() + rotate_* dispatch (cylinder axis, box
 orientation)."""
+from tests.helpers.art_ship import ArtShip, real_ship_getter
 import json
 import math
 
@@ -14,7 +15,7 @@ def _payload_data(payload):
 
 
 def _panel_light(shape="Cylinder", axis=(0.0, -1.0, 0.0)):
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     p._descriptors = [{
         "name": "Port Warp", "kind": "subsystem",
@@ -89,7 +90,7 @@ def test_render_payload_carries_rotate_values():
 # ── Box light orientation (forward+up basis) ────────────────────────────────
 
 def _panel_box_light():
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     p._descriptors = [{
         "name": "Port Impulse", "kind": "subsystem",
@@ -135,7 +136,7 @@ from engine.appc.math import TGMatrix3, TGPoint3
 from engine.ui.ship_property_viewer import OrbitCamera, gizmo_length
 
 
-class _Ship:
+class _Ship(ArtShip):
     def GetWorldLocation(self): return TGPoint3(0.0, 0.0, 0.0)
     def GetWorldRotation(self): return TGMatrix3()
 

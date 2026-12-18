@@ -1,6 +1,7 @@
 """End-to-end: load Bridge.TacticalMenuHandlers.CreateTargetList,
 populate a real ship with subsystems via the bridge set, and verify
 the list row is flat and the target panel carries its subsystem families."""
+from tests.helpers import sub_members as _sm
 import json
 import App
 from engine.appc.ships import ShipClass_Create
@@ -46,7 +47,7 @@ def test_full_pipeline_real_sdk_real_ship_real_subsystems():
         row = menu.GetObjectEntry(kor)
         assert row is not None
         assert row.GetAffiliation() == "ENEMY"
-        assert len(row._children) > 0  # subsystems populated
+        assert len(_sm.get(row, '_children')) > 0  # subsystems populated
 
         # The list is flat now: a row carries no subsystem tree. The ship's
         # subsystems are the target panel's `families`.

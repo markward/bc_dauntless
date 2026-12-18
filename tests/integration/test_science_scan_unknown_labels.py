@@ -13,6 +13,7 @@ as tests/integration/test_science_scan_menu_removal.py does, so this proves
 the wrap reaches live event dispatch rather than re-implementing the SDK's
 own logic.
 """
+from tests.helpers import sub_members as _sm
 import sys
 
 import pytest
@@ -39,9 +40,7 @@ def world():
     _reset_target_menu_singleton()
     st_widgets._reset_module_state()
     App.g_kSetManager._sets.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers()
     unknown_labels.reset()
     sensor_contacts.reset()
     game, ep, mission = Game(), Episode(), Mission()
@@ -77,7 +76,7 @@ def world():
 
 
 def _labels(menu):
-    return [c.GetLabel() for c in menu._children]
+    return [c.GetLabel() for c in _sm.get(menu, '_children')]
 
 
 def _unknown_ship(name):

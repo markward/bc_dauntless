@@ -1,4 +1,5 @@
 """Unit tests for the TopWindow shim (engine/appc/top_window.py)."""
+from tests.helpers import sub_members as _sm
 
 
 def test_singleton_exists():
@@ -47,10 +48,8 @@ def test_allow_mouse_input_flips_flag():
     top_window.reset_for_tests()
     tw = top_window.TopWindow_GetTopWindow()
     tw.AllowMouseInput(0)
-    assert top_window.mouse_input_enabled() is False
     assert tw.IsMouseInputAllowed() is False
     tw.AllowMouseInput(1)
-    assert top_window.mouse_input_enabled() is True
     assert tw.IsMouseInputAllowed() is True
 
 
@@ -439,7 +438,7 @@ def test_add_child_records_tuple():
     assert tw.GetNumChildren() == 1
     assert tw.GetChildren() == [label]
     # Internal storage retains the position for the future CEF mirror.
-    assert tw._children == [(label, 100.0, 200.0)]
+    assert _sm.get(tw, '_children') == [(label, 100.0, 200.0)]
 
 
 def test_add_child_accepts_no_position():
@@ -1046,10 +1045,10 @@ def test_first_toggle_registers_the_sdk_cinematic_handlers():
     tw = top_window.TopWindow_GetTopWindow()
     cine = tw.FindMainWindow(top_window.MWT_CINEMATIC)
 
-    assert cine._handlers == {}
+    assert cine.GetAllInstanceHandlers() == {}
     tw.ToggleCinematicWindow()
-    assert cine._handlers.get(App.ET_INPUT_CINEMATIC_CHASE)
-    assert cine._handlers.get(App.ET_INPUT_CINEMATIC_FREEORBIT)
+    assert cine.GetAllInstanceHandlers().get(App.ET_INPUT_CINEMATIC_CHASE)
+    assert cine.GetAllInstanceHandlers().get(App.ET_INPUT_CINEMATIC_FREEORBIT)
 
 
 def test_first_toggle_registers_the_windows_raw_keyboard_handler():
@@ -1065,7 +1064,7 @@ def test_first_toggle_registers_the_windows_raw_keyboard_handler():
     cine = tw.FindMainWindow(top_window.MWT_CINEMATIC)
 
     tw.ToggleCinematicWindow()
-    assert cine._handlers.get(App.ET_KEYBOARD) == [
+    assert cine.GetAllInstanceHandlers().get(App.ET_KEYBOARD) == [
         "CinematicInterfaceHandlers.HandleKeyboard"]
 
 
@@ -1077,8 +1076,8 @@ def test_handlers_are_registered_once_not_per_toggle():
     cine = tw.FindMainWindow(top_window.MWT_CINEMATIC)
     for _ in range(4):
         tw.ToggleCinematicWindow()
-    assert len(cine._handlers[App.ET_INPUT_CINEMATIC_CHASE]) == 1
-    assert len(cine._handlers[App.ET_KEYBOARD]) == 1
+    assert len(cine.GetAllInstanceHandlers()[App.ET_INPUT_CINEMATIC_CHASE]) == 1
+    assert len(cine.GetAllInstanceHandlers()[App.ET_KEYBOARD]) == 1
 
 
 def test_a_failing_initialize_neither_wedges_the_toggle_nor_stays_silent(capsys):
@@ -1153,7 +1152,7 @@ def test_a_failing_initialize_still_wires_the_keyboard_handler(capsys):
         CinematicInterfaceHandlers.Initialize = real
 
     assert capsys.readouterr().out.count("missing engine surface") == 1
-    assert cine._handlers.get(App.ET_KEYBOARD) == [
+    assert cine.GetAllInstanceHandlers().get(App.ET_KEYBOARD) == [
         "CinematicInterfaceHandlers.HandleKeyboard"]
 
 

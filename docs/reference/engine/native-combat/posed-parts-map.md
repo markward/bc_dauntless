@@ -1,4 +1,14 @@
-> **Implemented 2026-11-01** on branch `ws/combat-posed-parts`, tip `9006951a8` (before docs). Outcome, counts and rulings: `docs/superpowers/specs/2026-11-01-native-combat-posed-parts-design.md` §10. The map below is the pre-build snapshot and is not updated (apart from the `steer_point_native` rename).
+> **Superseded in part (hygiene Task 5):** `physical_parents.explicit_parent` / `is_missing` / `source_for`, `articulation.target_pose` / `leaf_model` and `part_severance.sever` / `reset_ship` / `detached_parts` are deleted (slice 5L-5): their bindings are `_dauntless_host.art_explicit_parent` / `art_is_missing` / `art_source_for`, `art_target_pose` / `art_leaf_model` and `severance_sever` / `severance_reset_ship` / `death_detached_parts`.
+
+> **Superseded in part (hygiene Task 4):** `transform_buffer.advance_ticks` lost its `live_poses` argument and `set_previous` branch (slice 4.1: it always calls `buf.reseat_from_live()`), and `native_combat.k1_system` and `native_combat.push_posed_parts` are deleted (slice 4.3): the tests call `_dauntless_host.combat_k1_session_system` / `part_push_posed`.
+
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** `ShipSubsystem._emitter_world_position` / `_strip_emit_position` (the `SS:` lines cited for them below) are C (THE STRIP, `native/src/host/weapons_native.h`; T20 slice 20-Z2 A6; frozen in `tests/helpers/oracle_strip_geometry.py`, recorded as `tests/fixtures/weapon_geometry_vectors.json.gz` and deleted by hygiene slice 2.5), over THE MOUNT (the deleted `subsystems.subsystem_world_position` / `_subsystem_world_position`; slice 20-Xb). `host_io.model_nearest_part` is gone (C only, `mesh_queries::nearest_part`). There is no `DAUNTLESS_NATIVE_AUDIT` audit mode (slice 20-A).
+
+> **Superseded in part (2026-11-23, C runtime phase 2 Task 11 fix round 1):** the Python weapon geometry (`weapon_subsystems._emitter_world_direction`, `_emitter_in_arc`, `_same_set`, `_target_within_range_gu`) is deleted. There is ONE implementation, `native/src/combat/src/weapon_geometry.cc` (`emitter_world_direction`, `emitter_in_arc`, `within_range`), which the kernels' twins call and so do the SDK methods' C front-ends (`weapons_native.cc` geom: CalculateRoughDirection, PhaserBank.CanHit, PhaserSystem._can_engage, which read the emitter's record and the ship's GetWorldRotation / GetWorldLocation). The engine names are bound to those front-ends; the deleted bodies were frozen in `tests/helpers/oracle_weapon_geometry.py`, the differentials' reference, whose answers hygiene slice 2.5 recorded as `tests/fixtures/weapon_geometry_vectors.json.gz` before deleting it. Mentions of the Python helpers below are history.
+
+> **Superseded in part by C runtime phase 2 Task 16 (2026-11-22):** articulation is C (`native/src/host/articulation_native.h`). The ship's leaf and pose state are its native record's members (no `_articulation_leaf` / `_articulation_poses` / `_articulation_transitions` attribute; `PartLeafField`, `OwnedPoseMap`, `push_rig`, `push_art_leaf`, `push_art_dev_override` are deleted); the rig store, the template (`ArticulatedPartProperty` derives `_dauntless_host.ArticulatedPartBase`), the queries (`posed_part_names`, `pose_for_part`, `time_to_reach`, `part_transform_point` / `_vector`, the forced poses), the dev override and the pose math (`part_pose`) are C functions; the attribution (`part_for_point` / `part_for_mount` / `part_for_live_point`, `physical_parents.part_for_property` / `source_for`, the SPV preview) reads a per-leaf table learned at realize from the renderer's model. The part-slot resolution's bookkeeping (pending set, pose table) is still native_combat's Python, its inputs C. Rows below that name the deleted Python describe the code before that task.
+
+> **Implemented 2026-11-01** on branch `ws/combat-posed-parts`, tip `9006951a8` (before docs). Outcome, counts and rulings: `docs/superpowers/specs/2026-11-01-native-combat-posed-parts-design.md` §10. The map below is the pre-build snapshot and is not updated (apart from the `steer_point_native` rename). **Stage 3c supersedes its articulation facts:** `ship._articulation_poses` / `_articulation_transitions` are now C++-owned (`OwnedPoseMap`, whole-value writes, read-only mappings); a native step at the end of the subsystem walk replaces `tick_ship` (which runs only for a row-less ship); `_rigless_key`, `_rigless_gen` and the generation global are gone; `_sync_ship_articulation` runs after the walk. Spec `2026-11-14-native-app-stage3c-motion-design.md` §6.
 
 > Snapshot map written 2026-11-01 at commit `1c1ab9a12` (branch `ws/combat-posed-parts`, identical to `project/combat_threading`). Input to workstreams **B** (measure before moving more) and **C** (close the routine fallbacks; posed ships first) of `docs/superpowers/specs/2026-11-01-threaded-weapons-combat-roadmap.md`. Line numbers drift; re-check one before relying on it. Model documents: `k1-fire-control-map.md`, `k2-beams-map.md`, `k3-k4-map.md`. Nothing was run except a parse of the two K3+K4 profiler logs (C-246, C-247) in `~/Documents/dauntless-perf/`. Anything not read directly off the code is marked **inferred**.
 
@@ -22,7 +32,7 @@ File abbreviations:
 | **SHIPS** | `engine/appc/ships.py` |
 | **MATH** | `engine/appc/math.py` |
 | **LOOP** | `engine/core/loop.py` |
-| **TB** | `engine/core/transform_buffer.py` |
+| **TB** | `engine/core/transform_buffer.py` (`advance_ticks` only; the `TransformBuffer` class moved to `tests/helpers/transform_buffer_oracle.py` in C runtime phase 1, recorded as `tests/fixtures/transform_buffer_vectors.json.gz` and deleted by hygiene slice 2.12) |
 | **FP** | `engine/core/frame_profiler.py` |
 | **WG** | `native/src/combat/src/weapon_geometry.cc` |
 | **BG** | `native/src/combat/src/beam_geometry.cc` |
@@ -51,7 +61,7 @@ A ship is **posed** when `native_combat._posed_flag(ship)` is 1 (NC:1056-1081). 
 There is one primitive. `articulation.part_transform_point(ship, point, part=None, *, authored=True, prop=None)` (ART:718-756) returns `point` itself unless `_live_part` (ART:774-809) names a posable, non-detached part whose current pose is not identity. In that case it returns `part_pose.apply(pose, point)` (PP:72-75). It is reached through two transforms only:
 
 - **Mount** — `subsystems._subsystem_world_position(sub, ship)` (SS:62-88): `ship_pos + R_ship·part_transform_point(ship, local, prop=property_of(sub))`. No scale.
-- **Target offset** — `subsystems.target_offset_world(target, offset, mount_sub=_RESOLVE)` (SS:94-136): `pos + R_target·(scale · part_transform_point(target, offset, authored=mount_sub is not None, prop=property_of(mount_sub)))`. `mount_sub` is `part_severance.authored_mount_subsystem(target, offset)` (PS:502-514) when not given.
+- **Target offset** — `target_offset_world(target, offset, mount_sub=_RESOLVE)` (the deleted Python, once `subsystems.py`; C since: `weapon_geometry.cc` target_offset_world): `pos + R_target·(scale · part_transform_point(target, offset, authored=mount_sub is not None, prop=property_of(mount_sub)))`. `mount_sub` is `part_severance.authored_mount_subsystem(target, offset)` (PS:502-514) when not given.
 
 ### 1.1 K1 fire control (`cb.held_weapons`, and StartFiring's system sessions)
 
@@ -219,7 +229,7 @@ result = (ship_pos.x + offset.x, ship_pos.y + offset.y, ship_pos.z + offset.z)
 
 The pose applies BEFORE the ship rotation. There is no scale. `TGPoint3(px, py, pz)` calls `float()` on floats (exact). In the step it is memoised by `(id(sub), id(ship_arg))` (SS:48-54); the native twin is `SensorState::mounts` (WG:104-111).
 
-**P4. Target offset** (`target_offset_world`, SS:119-136):
+**P4. Target offset** (`target_offset_world`):
 
 ```
 (px,py,pz) = P1/P2(offset)                # in the TARGET's rest frame, unscaled

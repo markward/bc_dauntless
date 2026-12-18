@@ -47,7 +47,6 @@ class AnimRec:
 _NAME = object()
 
 # rows = existing category, cols = new category (spec §5, verbatim).
-_T = None  # filled below for readability
 _VERDICT_TABLE = [
     # new: 0BREATHE    1INTERRUPT  2NON_INT    3TURN       4TURN_BACK  5GLANCE     6GLANCE_BACK
     [REJECT_NEW, STOP_OLD,  STOP_OLD,  STOP_OLD,  STOP_OLD,  STOP_OLD,  STOP_OLD ],  # 0 BREATHE

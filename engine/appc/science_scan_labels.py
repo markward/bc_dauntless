@@ -80,8 +80,9 @@ def _unknown_label(obj):
         return None
     # CreateScanButton's own cloak check is gated on `App.ShipClass_Cast`
     # succeeding -- mirror that gate, not just the predicates, or a non-ship
-    # (planet, station) falls through to `TGObject.__getattr__`'s truthy
-    # `_Stub` for GetCloakingSubsystem and reads as permanently "cloaking"
+    # (planet, station) gets a truthy `_Stub` for GetCloakingSubsystem (an
+    # explicit BC stub; before Stage 4d TGObject's catch-all) and reads as
+    # permanently "cloaking"
     # (combat.cloak_shields_suspended resolves it off the INSTANCE, not the
     # class, so it has no stub guard of its own).
     from engine.appc.ships import ShipClass

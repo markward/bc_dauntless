@@ -25,6 +25,8 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
 from engine.appc import effect_queue
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 SQRT3 = math.sqrt(3.0)
 HALF = (232.0, 322.0, 70.0)
@@ -32,8 +34,8 @@ HALF = (232.0, 322.0, 70.0)
 
 def _target(at=(0.0, 0.0, 0.0), shields_up=True):
     s = ShipClass_Create("Target")
-    s._hull = HullSubsystem("Hull")
-    s._hull.SetMaxCondition(100000.0)
+    ship_members.put(s, _hull=HullSubsystem("Hull"))
+    s.GetHull().SetMaxCondition(100000.0)
     ss = ShieldSubsystem("Shield Generator")
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         ss.SetMaxShields(f, 100000.0)
@@ -41,8 +43,8 @@ def _target(at=(0.0, 0.0, 0.0), shields_up=True):
         ss.TurnOff()
     s.SetShieldSubsystem(ss)
     s.SetTranslateXYZ(*at)
-    s._shield_hull_box = ((0.0, 0.0, 0.0), HALF)
-    s._radius = 400.0
+    ship_members.put(s, _shield_hull_box=((0.0, 0.0, 0.0), HALF))
+    obj_members.put(s, _radius=400.0)
     return s
 
 
@@ -82,23 +84,44 @@ def test_shields_block_false_when_the_slot_is_empty():
 # ── the splash is anchored on the bubble ───────────────────────────────────
 
 class _Recorder:
-    """Captures the point handed to host_io.shield_hit."""
-    def __init__(self):
-        self.points = []
+    """The points of the shield flashes HIT_PRESENT's native body pushed
+    (Stage 9+10 Task D5: the host_io.shield_hit point, observed)."""
+    def __init__(self, calls):
+        self._calls = calls
 
-    def __call__(self, iid, point, rgba, intensity, radius=0.0):
-        self.points.append(point)
+    @property
+    def points(self):
+        return [c["point"] for c in self._calls.shield_hits]
 
 
-def _capture_shield_hits(monkeypatch):
-    rec = _Recorder()
-    monkeypatch.setattr(hit_feedback.host_io, "shield_hit", rec)
-    return rec
+_MADE = []
+
+
+@pytest.fixture(autouse=True)
+def _instances():
+    yield
+    import _dauntless_host as _h
+    for iid in _MADE:
+        _h.destroy_instance(iid)
+    _MADE.clear()
+
+
+def _capture_shield_hits(monkeypatch, ship):
+    """`ship`'s row given a real headless instance (the session map's door,
+    which the body reads); its flashes observed."""
+    import _dauntless_host as _h
+    from tests.helpers import fake_instances
+    from tests.helpers.hit_present_spy import observe
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    iid = _h.create_instance(0)
+    _MADE.append(iid)
+    fake_instances.make({ship: iid})
+    return _Recorder(observe(monkeypatch))
 
 
 def test_splash_is_anchored_at_the_bubble_not_the_hull(monkeypatch):
-    rec = _capture_shield_hits(monkeypatch)
     ship = _target()
+    rec = _capture_shield_hits(monkeypatch, ship)
     hull_point = TGPoint3(0.0, HALF[1], 0.0)               # nose, on the hull
     bubble_point = TGPoint3(0.0, HALF[1] * SQRT3, 0.0)     # nose, on the bubble
 
@@ -115,8 +138,8 @@ def test_splash_is_anchored_at_the_bubble_not_the_hull(monkeypatch):
 def test_splash_falls_back_to_the_hull_point_when_no_bubble_point(monkeypatch):
     """Collisions, splash damage and any caller without a ray pass nothing —
     behaviour must be exactly what it was."""
-    rec = _capture_shield_hits(monkeypatch)
     ship = _target()
+    rec = _capture_shield_hits(monkeypatch, ship)
     hull_point = TGPoint3(0.0, HALF[1], 0.0)
 
     combat.apply_hit(ship, 100.0, hull_point, source=None,

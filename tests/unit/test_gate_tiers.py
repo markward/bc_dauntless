@@ -25,6 +25,21 @@ def _gtest_binaries():
     return found
 
 
+def test_binary_name_drops_only_a_windows_exe():
+    assert gt.binary_name("/b/renderer_tests") == "renderer_tests"
+    assert gt.binary_name("C:\\b\\renderer_tests.exe") == "renderer_tests"
+    assert gt.binary_name("C:/b/renderer_tests.EXE") == "renderer_tests"
+    assert gt.binary_name("/b/exe_tests") == "exe_tests"
+
+
+def test_windows_artefacts_load_under_the_lists_binary_names(tmp_path):
+    (tmp_path / "pytest_durations.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "inproc_renderer_tests.exe.log").write_text(
+        "[       OK ] R.one (12 ms)\n", encoding="utf-8")
+    _durations, case_ms = gt.load_artefacts(str(tmp_path))
+    assert case_ms == {"renderer_tests": {"R.one": 12}}
+
+
 def test_every_deep_pytest_entry_names_a_real_test():
     stale = [e for e in gt.load_deep_pytest() if not gt.pytest_entry_exists(e)]
     assert not stale, ("deep_pytest.txt names tests that no longer exist -- "
@@ -81,3 +96,45 @@ def test_a_new_test_is_merge_tier_by_rule():
     assert not is_deep("tests/unit/test_some_file_added_tomorrow.py::test_x")
     assert not is_deep("tests/unit/test_gate_tiers.py::"
                        "test_a_new_test_is_merge_tier_by_rule")
+
+
+# An ORDERED file (module-level `pytestmark = pytest.mark.ordered`) holds tests
+# that read what an earlier test in the same file left behind: a split one
+# fails in the merge gate (the reader without its writer) or, worse, passes
+# there checking nothing. 2026-11-20: a regeneration demoted
+# test_conftest_frees_previous_tests_ships.py's test_b/test_c and the merge
+# gate failed test_d with KeyError 'ref'.
+_ORDERED_FIXTURE = "tests/unit/test_conftest_frees_previous_tests_ships.py"
+
+
+def test_the_ordered_rule_sees_the_known_ordered_files():
+    ordered = [f for f in gt.all_test_files() if gt.is_ordered(f)]
+    assert _ORDERED_FIXTURE in ordered, ordered
+    assert "tests/unit/test_gate_tiers.py" not in ordered
+
+
+def test_no_ordered_file_is_split_between_the_tiers():
+    is_deep = gt.deep_matcher(gt.load_deep_pytest())
+    split = []
+    for f in gt.all_test_files():
+        if gt.is_ordered(f):
+            deep = {is_deep(k) for k in gt.tests_in_file(f)}
+            if len(deep) > 1:
+                split.append(f)
+    assert not split, ("an ordered file is split between the tiers -- "
+                       "regenerate (tools/gate_tiers.py generate): %s" % split)
+
+
+def test_the_generator_demotes_an_ordered_file_whole_or_not_at_all():
+    """One slow test of an ordered file: the generator takes the whole file
+    (listed as the file) or none of it, never that test alone."""
+    keys = gt.tests_in_file(_ORDERED_FIXTURE)
+    assert len(keys) >= 3, keys
+    slow = keys[2]
+    durations = {k: 0.001 for k in keys}
+    durations[slow] = 1000.0
+    durations["tests/unit/test_gate_tiers.py::test_a_new_test_is_merge_tier_by_rule"] = 1.0
+    entries, remaining = gt.generate_pytest(durations, target_s=10.0)
+    assert slow not in entries
+    assert entries == [_ORDERED_FIXTURE], entries
+    assert remaining < 10.0

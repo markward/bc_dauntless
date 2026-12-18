@@ -10,7 +10,7 @@ makes a bug report unanswerable: with main moving as fast as it does, "last
 week's build" names nothing. So scripts/package.py records the commit it was
 staged from in the packaged marker, and `banner()` puts it in the log at boot.
 
-The COMMIT matters more than the number. 0.3.3 does not locate code; a hash
+The COMMIT matters more than the number. 0.4.0 does not locate code; a hash
 does. The number is for people, the hash is for us.
 
 A CHECKOUT has no marker and no recorded commit -- it is whatever the working
@@ -23,7 +23,7 @@ import json
 from typing import Any, Dict
 
 #: Semantic version of the engine. Bump on release; keep pyproject.toml in step.
-VERSION = "0.3.3"
+VERSION = "0.4.0"
 
 #: Marker keys scripts/package.py writes. Read defensively: a marker written by
 #: an older packaging script, or hand-edited, must not stop the game booting.
@@ -54,11 +54,22 @@ def read_build_info() -> Dict[str, Any]:
         return {}
 
 
+def display_version() -> str:
+    """The version a player sees (the boot notice's corner, the log banner).
+
+    The marker's version wins over VERSION: in a packaged build the marker is
+    what the packaging script actually stamped, and if the two disagree the
+    shipped file is the truth about the shipped bytes. A checkout has no
+    marker and shows VERSION. Never raises (read_build_info degrades to {}).
+    """
+    return str(read_build_info().get(_KEY_VERSION) or VERSION)
+
+
 def banner() -> str:
     """One line naming this build, for the top of the log.
 
-    Packaged:  BC Dauntless 0.3.3 (b5196e7a2, 2026-10-22T11:18:00Z, windows-x64)
-    Checkout:  BC Dauntless 0.3.3 (checkout)
+    Packaged:  BC Dauntless 0.4.0 (b5196e7a2, 2026-10-22T11:18:00Z, windows-x64)
+    Checkout:  BC Dauntless 0.4.0 (checkout)
     """
     info = read_build_info()
     if not info:
@@ -68,8 +79,4 @@ def banner() -> str:
         value = info.get(key)
         if value:
             bits.append(str(value))
-    # The marker's version wins over VERSION: in a packaged build the marker is
-    # what the packaging script actually stamped, and if the two disagree the
-    # shipped file is the truth about the shipped bytes.
-    version = info.get(_KEY_VERSION) or VERSION
-    return f"BC Dauntless {version} (" + ", ".join(bits) + ")"
+    return f"BC Dauntless {display_version()} (" + ", ".join(bits) + ")"

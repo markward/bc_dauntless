@@ -64,7 +64,7 @@ std::unique_ptr<assets::Texture> load_tga(const char* path) {
     }
     try {
         assets::Image img = assets::decode_tga(*bytes);
-        assets::Texture tex = assets::upload_image(img, /*generate_mipmaps=*/true);
+        assets::Texture tex = assets::upload_image_now(img, /*generate_mipmaps=*/true);
         return std::make_unique<assets::Texture>(std::move(tex));
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[target_reticle] decode/upload '%s' failed: %s\n",

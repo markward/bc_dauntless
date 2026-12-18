@@ -2,8 +2,11 @@
 
 Play-test values, not recovered BC numbers. Read at use. Tuned live with the
 shared / L O keys once Developer Options -> Diagnostics -> "Dial keys" selects
-"warp in" (engine/dev_dial_groups.py). Not persisted.
+"warp in" (engine/dev_dial_groups.py). Not persisted. The look dials are
+pushed to the native flash feed on every change (_push).
 """
+import _dauntless_host as _h
+
 DEFAULTS: dict = {
     "slide_radii": 10.0,
     "core_radii": 1.5,
@@ -32,9 +35,26 @@ _MIN = {"streak_end": 0.05, "ring_rise": 0.01}
 _dials: dict = dict(DEFAULTS)
 
 
+def _push() -> None:
+    """The look dials to the native warp-in flash feed (vfx_bindings.h,
+    warp_in_flash_set_params): pushed on change (Stage 9+10 Task D2), not
+    per frame."""
+    d = _dials
+    _h.warp_in_flash_set_params({
+        "core_radii": d["core_radii"],
+        "streak_radii": d["streak_radii"],
+        "ring_radii": d["ring_radii"],
+        "intensity": d["intensity"],
+        "streak_end": d["streak_end"],
+        "ring_rise": d["ring_rise"],
+        "tint": (d["tint_r"], d["tint_g"], d["tint_b"]),
+    })
+
+
 def reset() -> None:
     global _dials
     _dials = dict(DEFAULTS)
+    _push()
 
 
 def get(name: str) -> float:
@@ -49,8 +69,12 @@ def _step(name: str, direction: int) -> None:
     v = _dials[name] + (_STEP[name] if direction > 0 else -_STEP[name])
     _dials[name] = min(_MAX.get(name, float("inf")),
                        max(_MIN.get(name, 0.0), round(v, 4)))
+    _push()
 
 
 def register() -> None:
     from engine import dev_dial_groups
     dev_dial_groups.register_group("warp in", DIAL_ORDER, current, _step)
+
+
+_push()

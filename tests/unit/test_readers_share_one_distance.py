@@ -15,6 +15,7 @@ before PanelRegistry.render_all and refreshes every record's distance even on
 a frame that does not re-derive membership (perception.refresh_distances), so
 the two never actually diverge on screen.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -36,8 +37,8 @@ def _observer(pSet):
     ship.SetName("player")
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(2000.0)
     ship.SetSensorSubsystem(sensors)
     pSet.AddObjectToSet(ship, "player")

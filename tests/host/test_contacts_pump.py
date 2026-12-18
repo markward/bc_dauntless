@@ -11,6 +11,7 @@ without it, deleting the push from run() leaves the whole suite green while the
 bug this task fixed (contacts bound to a departed system) silently returns.
 """
 
+import _dauntless_host as _h
 import App
 from engine import host_loop
 from engine.appc import contact_index
@@ -134,8 +135,8 @@ def test_mission_swap_clears_the_contact_buckets():
     contact_index.reset()
     pSet = SetClass()
     pSet.AddObjectToSet(_ship("Galor"), "Galor")
-    assert contact_index.ships_in(pSet) != ()
+    assert _h.set_index_ships(pSet) != ()
 
     reset_sdk_globals()
 
-    assert contact_index.ships_in(pSet) == ()
+    assert _h.set_index_ships(pSet) == ()

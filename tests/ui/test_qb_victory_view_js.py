@@ -75,7 +75,7 @@ global.dauntlessEvent = e => events.push(e);
 
 function payload(o) {
   return {open: true, view: o.view || "victory", groups: [], draft: null, can_start: true,
-    summary: "", victory: o.victory, wings: o.wings};
+    summary: "", victory: o.victory, wings: o.wings, instincts: o.instincts};
 }
 function buttons(id) {
   const out = [];
@@ -351,3 +351,26 @@ def test_wing_commanders_click_sends_the_flip():
     (s,) = _run([_pushw(False),
                  {"click": ["qbs-vc-battle", "wings", "on"], "snap": 1}])
     assert s["events"] == ["quick-battle-setup/wings:on"]
+
+
+def _pushi(instincts):
+    p = _push()
+    p["push"]["instincts"] = instincts
+    return p
+
+
+def test_species_instincts_row_shows_the_switch():
+    on, off = _run([_step(_pushi(True), snap=1), _step(_pushi(False), snap=1)])
+    for s in (on, off):
+        assert ">Species instincts<" in s["battle"]
+        assert ">Each species fights in its own way<" in s["battle"]
+    assert re.search(r'class="cp-toggle cp-toggle--on"[^>]*data-action="instincts"'
+                     r'[^>]*data-arg="off"[^>]*>On<', on["battle"]), on["battle"]
+    assert re.search(r'class="cp-toggle"[^>]*data-action="instincts"'
+                     r'[^>]*data-arg="on"[^>]*>Off<', off["battle"]), off["battle"]
+
+
+def test_species_instincts_click_sends_the_flip():
+    (s,) = _run([_pushi(True),
+                 {"click": ["qbs-vc-battle", "instincts", "off"], "snap": 1}])
+    assert s["events"] == ["quick-battle-setup/instincts:off"]

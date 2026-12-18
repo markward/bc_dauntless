@@ -99,13 +99,13 @@ def test_tgobject_child_without_snapshot_is_not_serialized():
     """A bare TGObject child (e.g. QuickBattle's g_pPane TGPane on the
     TopWindow) must be treated as unrecognised, NOT serialized.
 
-    TGObject.__getattr__ returns a _Stub for any attribute, so a naive
-    hasattr(child, "_snapshot") is always True and calling the stub yields a
-    _Stub that json.dumps cannot serialize. The panel must detect a *real*
+    Before Stage 4d TGObject's catch-all __getattr__ returned a _Stub for any
+    attribute, so a naive hasattr(child, "_snapshot") was always True and
+    calling the stub yielded a _Stub that json.dumps cannot serialize. The panel must detect a *real*
     _snapshot via the MRO."""
     _seed_subtitle()
     from engine.core.ids import TGObject
-    pane = TGObject()  # no real _snapshot — only the __getattr__ stub
+    pane = TGObject()  # no real _snapshot
     top_window._the_top_window.AddChild(pane, 0.0, 0.0)
     p = SDKMirrorPanel()
     # Must not raise (the bug raised TypeError inside json.dumps because the

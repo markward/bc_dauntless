@@ -14,6 +14,7 @@ from engine.ui import ship_icons
 from engine.ui.species_icons import stem_for_ship
 from engine.ui.subsystem_tree import build_families, subsystem_state
 import engine.dev_mode as dev_mode
+from engine.core.ids import implements
 
 
 ROLE_PLAYER = "player"
@@ -162,6 +163,12 @@ class ShipDisplayPanel(Panel):
         self._minimized = bool(value)
         self._last_snapshot = None
 
+    def SetNotMinimized(self, *_args) -> None:
+        """BC's STStylizedWindow.SetNotMinimized (ShipDisplay derives it).
+        E1M2.DamageDisplay:5434-5435 restores both displays this way before
+        its tutorial step."""
+        self.SetMinimized(False)
+
     def IsMinimized(self) -> int:
         return 1 if self._minimized else 0
 
@@ -218,6 +225,9 @@ class ShipDisplayPanel(Panel):
     def SetFixedSize(self, *args, **kwargs) -> None: pass
     def SetMaximumSize(self, *args, **kwargs) -> None: pass
     def SetPosition(self, *args, **kwargs) -> None: pass
+    # TacticalControlWindow.RepositionUI:508 nudges the enemy display below
+    # the open officer menu (unguarded, whenever a menu is up).
+    def Move(self, *args, **kwargs) -> None: pass
     def Resize(self, *args, **kwargs) -> None: pass
     def AlignTo(self, *args, **kwargs) -> None: pass
     def Layout(self, *args, **kwargs) -> None: pass
@@ -721,7 +731,10 @@ def _range_and_speed_to(ship, player):
         if player is None or ship is None:
             return None, None
         range_km = surface_gu_to(ship, player) * GU_TO_KM
-        vel = ship.GetVelocityTG() if hasattr(ship, "GetVelocityTG") else None
+        # implements: a planet has no GetVelocityTG; TGObject's catch-all
+        # used to answer a stub whose speed read 0.0, as None does (Stage 4d
+        # R1).
+        vel = ship.GetVelocityTG() if implements(ship, "GetVelocityTG") else None
         if vel is None:
             speed_kph = 0.0
         else:

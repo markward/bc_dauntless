@@ -4,6 +4,7 @@ A pose (R, t) draws a body point x at R·x + t, R = Rz·Ry·Rx (degrees, body X
 then Y then Z), about the body ORIGIN -- never the anchor, which is what lets
 the anchor move without moving any authored pose (spec §2.3, option A).
 """
+import _dauntless_host as _h
 import math
 
 import pytest
@@ -42,7 +43,7 @@ def test_matrix_to_euler_round_trips():
     for e in [(10.0, 20.0, 30.0), (-45.0, 0.0, 0.0), (0.0, -80.0, 170.0),
               (0.0, 0.0, 0.0)]:
         R = pp.euler_to_matrix(*e)
-        R2 = pp.euler_to_matrix(*pp.matrix_to_euler(R))
+        R2 = pp.euler_to_matrix(*_h.part_pose_matrix_to_euler(R))
         for r1, r2 in zip(R, R2):
             assert r1 == pytest.approx(r2, abs=1e-9)
 

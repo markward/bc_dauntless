@@ -12,6 +12,7 @@ from engine.appc.ai import ConditionScript_Create
 from engine.appc.events import WeaponHitEvent
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import ship_members
 
 
 def test_add_timer_returns_the_objid():
@@ -30,16 +31,16 @@ def test_condition_attacked_records_its_forgiveness_timer():
     App.g_kSetManager._sets["S"] = pSet
 
     victim = ShipClass()
-    victim._hull = HullSubsystem("H")
-    victim._hull.SetMaxCondition(1000.0)
+    ship_members.put(victim, _hull=HullSubsystem("H"))
+    victim.GetHull().SetMaxCondition(1000.0)
     shields = ShieldSubsystem("Shields")
     shields.SetMaxShields(ShieldSubsystem.FRONT_SHIELDS, 100.0)
     victim.SetShieldSubsystem(shields)
     pSet.AddObjectToSet(victim, "Victim")
 
     shooter = ShipClass()
-    shooter._hull = HullSubsystem("H")
-    shooter._hull.SetMaxCondition(1000.0)
+    ship_members.put(shooter, _hull=HullSubsystem("H"))
+    shooter.GetHull().SetMaxCondition(1000.0)
     pSet.AddObjectToSet(shooter, "Shooter")
 
     # Thresholds high so a 10-damage hit against a 100-max shield (10%)

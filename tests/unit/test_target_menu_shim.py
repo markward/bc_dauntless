@@ -1,4 +1,5 @@
 """Unit tests for the target-list SDK shim (engine/appc/target_menu.py)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -282,7 +283,7 @@ def test_rebuild_ship_menu_populates_subsystem_children_in_phase2():
     target_menu.set_contacts(_listed(ship))
     row = target_menu.GetObjectEntry(ship)
     assert row is not None
-    assert len(row._children) > 0
+    assert len(_sm.get(row, '_children')) > 0
 
 
 def test_rebuild_ship_menu_populates_subsystem_rows():
@@ -301,8 +302,8 @@ def test_rebuild_ship_menu_populates_subsystem_rows():
     target_menu.set_contacts(_listed(ship))
     row = target_menu.GetObjectEntry(ship)
 
-    assert len(row._children) > 0, (
-        f"Expected subsystem rows, got {len(row._children)} children. "
+    assert len(_sm.get(row, '_children')) > 0, (
+        f"Expected subsystem rows, got {len(_sm.get(row, '_children'))} children. "
         "Did CT_SHIP_SUBSYSTEM dispatch get added to StartGetSubsystemMatch?"
     )
 

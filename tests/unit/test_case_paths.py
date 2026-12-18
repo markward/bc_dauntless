@@ -49,13 +49,6 @@ def test_resolve_returns_none_when_nothing_matches(tmp_path):
     assert case_paths.resolve(root, "Nowhere/Exact.py") is None
 
 
-def test_rglob_py_finds_a_differently_cased_file_anywhere(tmp_path):
-    root = _tree(tmp_path)
-    assert (case_paths.rglob_py(root, "DBridgeProperties")
-            == [root / "Bridge" / "dbridgeproperties.py"])
-    assert case_paths.rglob_py(root, "Missing") == []
-
-
 def test_game_asset_finds_a_differently_cased_stock_file(tmp_path, monkeypatch):
     from engine import mods, paths
     nif = tmp_path / "data" / "Models" / "Sets" / "DBridge" / "Dbridge.NIF"

@@ -5,7 +5,7 @@ decision M7, rulings R9 and R10; the proposal and its rows are
 docs/reference/engine/native-combat/k1-retirement-map.md §5.5).
 
 A scene is one of the former native-vs-Python differentials' fights, run
-as ONE arm: "native" (``DAUNTLESS_NATIVE_COMBAT=1``), the only one since
+as ONE arm: "native" (every kernel native), the only one since
 fire control's Python copy was deleted (fire control native only, Task 6,
 M3; scenes 1-5 were recorded from that Python arm, then checked native).
 Every scene also asserts that nothing failed to fire for want of the
@@ -28,8 +28,10 @@ are those fights themselves, imported, not copied:
   real host frames (``host_loop._run_frame_sim``, headless;
   tests/helpers/host_frame_fight.py), a tick-count cycle with ops, and one
   tick per frame;
-* ``motion_branches``: the live Python-vs-native motion branch scene
-  (``_motion_branches``);
+* ``motion_branches``: every motion branch (``_motion_branches``); its
+  rows with the motion stage in Python are recorded
+  (tests/fixtures/golden_motion_branches_vectors.json.gz, a vector, not a
+  golden);
 * ``native_subsystems_scene``: the subsystem-stage scene
   (``_native_subsystems``, tests/helpers/subsystems_scene).
 
@@ -81,25 +83,27 @@ import App
 from engine import host_loop
 from engine.appc import native_combat as nc
 from engine.appc import sensor_contacts
-from engine.appc import ship_motion
+from engine.appc import native_motion as _native_motion
 from engine.appc import weapon_subsystems as ws
+from tests.helpers.beams import in_arc  # the C arc gate
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.ship_iter import iter_ships
 from engine.core import loop as game_loop
 from engine.core.loop import TICK_DELTA
-from tests.helpers import k3_fight, posed_fight, subsystems_scene
+from tests.helpers import k3_fight, posed_fight
+from tests.helpers import dynamic_event_types, subsystems_scene
 from tests.helpers import k1_fight as k1d
+from tests.helpers import state_probe
 from tests.helpers.golden_rows import (  # noqa: F401  re-exported
     COMPONENTS, EVENT_FIELDS, FIELDS, describe, differences,
     first_difference, norm)
 
 #: The arms a scene can run as: native fire control always (it has no
-#: Python copy, M3; a scene runs as one arm).
-#: "python_motion" is the native arm with the motion stage in Python
-#: (DAUNTLESS_NATIVE_MOTION=0, native motion phase 2): the reference kernel
-#: M is checked against, live, in one process.
-ARMS = {"native": k1d.ON,
-        "python_motion": {**k1d.ON, "DAUNTLESS_NATIVE_MOTION": "0"}}
+#: Python copy, M3; a scene runs as one arm), as {arm: environment}. (The
+#: "python_motion" arm, the motion stage in the frozen Python oracle, is
+#: gone: its motion_branches rows are a recorded vector, C runtime phase 2
+#: hygiene slice 2.8.)
+ARMS = {"native": k1d.ON}
 
 
 class Scene(NamedTuple):
@@ -152,10 +156,11 @@ def _tractor_rows(ships, label):
         t = s.GetTractorBeamSystem()
         if t is None:
             continue
-        d = t.__dict__
-        rows.append(["tractor", label(t), d.get("_mode"),
-                     _engage_state(d.get("_engage_state")),
-                     d.get("_was_firing"), d.get("_next_emitter_index"),
+        def d(name, t=t):
+            return state_probe.read(t, name, None)
+        rows.append(["tractor", label(t), d("_mode"),
+                     _engage_state(d("_engage_state")),
+                     d("_was_firing"), d("_next_emitter_index"),
                      t.IsEngaged()])
     return rows
 
@@ -177,11 +182,12 @@ def _tube_rows(ships, label):
             w = torps.GetWeapon(i)
             if not isinstance(w, ws.TorpedoTube):
                 continue
-            timers = getattr(w, "_reload_timers", None)
+            timers = state_probe.read(w, "_reload_timers", None)
             rows.append(["tube", label(w),
                          None if timers is None else [_hex_or(float(t))
                                                       for t in timers],
-                         _hex_or(getattr(w, "_last_fire_time", None))])
+                         _hex_or(state_probe.read(w, "_last_fire_time",
+                                                  None))])
     return rows
 
 
@@ -208,10 +214,13 @@ def _stage_rows(ships):
     power, every subsystem's condition (subsystems.iter_subsystems' order:
     the hull, then each top-level subsystem followed by its children), the
     repair queue by name in order, the cloak's state and transition elapsed,
-    and the shield generator's charge accumulator. Read straight from each
-    object's ``__dict__`` (no getter, no stub), so recording changes nothing
-    it records. Appended after every other row of a tick, so the rows before
-    it keep their indices."""
+    and the shield generator's charge accumulator. Read through
+    tests/helpers/state_probe, not a getter (today an attribute read: a
+    field the C++ row owns, Stage 3a, has no __dict__ entry, its read is the
+    row's value; a missing `_` name raises rather than stubs), so recording
+    changes nothing it records, and a field moved into C keeps its row (the
+    task that moves it repoints the probe). Appended after every other row
+    of a tick, so the rows before it keep their indices."""
     from engine.appc import subsystems as subs
     rows = []
     for s in ships:
@@ -219,17 +228,21 @@ def _stage_rows(ships):
 
         def field(sub, attr):
             return None if sub is None else _stage_value(
-                sub.__dict__.get(attr))
+                state_probe.read(sub, attr, None))
 
         power = s.GetPowerSubsystem()
         repair = s.GetRepairSubsystem()
         cloak = s.GetCloakingSubsystem()
         shields = s.GetShieldSubsystem()
+        # Through the descriptor: the row owns `_condition` (Stage 3d).
         conditions = [["%s/%s" % (name, sub.GetName()),
-                       _stage_value(sub.__dict__.get("_condition"))]
+                       _stage_value(state_probe.read(sub, "_condition",
+                                                     None))]
                       for sub in subs.iter_subsystems(s)]
         queue = None if repair is None else [
-            _queued_label(name, q) for q in repair.__dict__.get("_queue", ())]
+            # Through the descriptor: the row owns `_queue` (Stage 7b).
+            _queued_label(name, q)
+            for q in state_probe.read(repair, "_queue", ())]
         rows.append(["stage", name,
                      field(power, "_main_battery_power"),
                      field(power, "_backup_battery_power"),
@@ -290,6 +303,8 @@ def _k1_state(scene):
 
 def _k1_take(scene, notes=()):
     assert len(scene.log) == len(scene.golden_extra)
+    # The K1 scenes fire no owned watcher (effect_split.Queued.assert_observed).
+    scene.queued.assert_observed(owned=False)
     return _Take(_k1_state(scene), scene.events, scene.queued.rows,
                  scene.calls, list(notes))
 
@@ -298,7 +313,6 @@ def _k1_take(scene, notes=()):
 
 def _check_native(scene):
     if scene.native:
-        assert scene.audit == [], scene.audit
         assert scene.counts["k1_records"] > 0, scene.counts
 
 
@@ -327,7 +341,7 @@ WARM_UP_TICKS = k1d.LOOP_TICKS
 
 
 def _k1_gameloop_ai(mp, env, spec):
-    k1d._loop_arm(mp, k1d.OFF, ticks=WARM_UP_TICKS)
+    k1d._loop_arm(mp, k1d.ON, ticks=WARM_UP_TICKS)
     gc.collect()
     scene = k1d._loop_arm(mp, env, ticks=spec.ticks)
     _check_native(scene)
@@ -346,15 +360,15 @@ def _k1_midwalk_handler(mp, env, spec):
 # ── Scene 4: the posed fight ─────────────────────────────────────────────────
 
 def _posed(mp, env, spec):
-    # posed_fight tells its arms apart by ITS constants (`env is ON`).
-    env = posed_fight.ON if env is k1d.ON else posed_fight.OFF
+    # posed_fight tells its arms apart by ITS constants (`env is ON`); both
+    # golden arms run its native arm (its Python-kernel arm went with the
+    # switch, Stage 3b).
+    env = posed_fight.ON
     scene = posed_fight.PosedFight(mp, env, spec.seed)
     try:
         scene.run(spec.tpf, ticks=spec.ticks)
     finally:
         scene.close()
-    if scene.native:
-        assert scene.audit == [], scene.audit
     rec = scene.rec
     n_sys, n_w = len(scene.systems), len(scene.weapons)
     n_extra = n_sys + n_w + 3 * len(scene.posed)
@@ -366,6 +380,7 @@ def _posed(mp, env, spec):
         state.append([[kinds[i] if i < len(kinds) else "posed"] + list(r)
                       for i, r in enumerate(row)] + extra)
     assert len(rec.log) == len(rec.golden_extra)
+    rec.queued.assert_observed(owned=False)     # (as the K1 scenes)
     return _Take(state, rec.events, rec.queued.rows, rec.calls, [])
 
 
@@ -382,7 +397,7 @@ def _posed(mp, env, spec):
 # broadcast handler on ET_TRACTOR_BEAM_STARTED_FIRING stops the beam once
 # (E8M2's OD1 TractorHandler, E8M2.py:1010-1034), and the SDK's own
 # ConditionFiringTractorBeam watches the ship (E1M2/E2M1's intercept AI).
-# The force runs where GameLoop's motion stage sits (ship_motion.tick_tractors,
+# The force runs where GameLoop's motion stage sits (native_motion.tick_tractors,
 # after the timer bump and before the subsystem updates: Mark 2026-11-04),
 # never the whole tick_all_ship_motion, which would start integrating the
 # scene's ships too. Native only
@@ -456,8 +471,7 @@ def _bears(tractors, ship, target):
     """Whether any projector's arc holds `target` (the walk's own test)."""
     for i in range(tractors.GetNumWeapons()):
         em = tractors.GetWeapon(i)
-        if ws._emitter_in_arc(em, ship, ws._resolve_bank_aim_world(em,
-                                                                    target)):
+        if in_arc(em, ship, target):
             return True
     return False
 
@@ -528,7 +542,8 @@ def _tractor_modes(mp, env, spec):
     target.SetVelocity(TGPoint3(0.5, 0.0, 0.0))   # HOLD damps it
     tractors = ship.GetTractorBeamSystem()
     tractors.TurnOn()
-    assert tractors.GetNumWeapons() == 4 and tractors._single_fire
+    assert (tractors.GetNumWeapons() == 4
+            and state_probe.read(tractors, "_single_fire"))
     notes = []
     tick = lambda: scene.tick                     # noqa: E731
     _TRACTOR.clear()
@@ -555,7 +570,7 @@ def _tractor_modes(mp, env, spec):
             if STARVE[0] <= t < STARVE[1]:
                 power.SetMainBatteryPower(0.0)
             App.g_kTimerManager._time += TICK_DELTA
-            ship_motion.tick_tractors(TICK_DELTA)
+            _native_motion.tick_tractors(TICK_DELTA)
             game_loop._update_ship_subsystems()
             ships = list(iter_ships())
             with host_loop._combat_effect_scope():
@@ -604,9 +619,6 @@ def _tractor_modes(mp, env, spec):
     assert {n.split()[0] for n in seen["emitters"]} == {"Aft", "Forward"}, seen
     statuses = {n[2] for n in notes if n[0] == "condition"}
     assert statuses == {0, 1}, notes
-    if scene.native:
-        nc.audit_mirror()
-        assert list(nc.audit_failures()) == []
     return _k1_take(scene, notes)
 
 
@@ -627,7 +639,7 @@ def _sdk_dumb_fire(mp, env, spec):
     90 degrees of the target."""
     from engine.dev_missions import combat_stress
     mp.setattr(combat_stress, "_AI_DIFFICULTY", DUMB_DIFFICULTY)
-    k1d._loop_arm(mp, k1d.OFF, ticks=WARM_UP_TICKS)
+    k1d._loop_arm(mp, k1d.ON, ticks=WARM_UP_TICKS)
     gc.collect()
     # The scene is what it claims: the SDK's FireDumb ran (past its warp-in
     # hold) and launched, counted by the kernel's dumb-fire sessions (fire
@@ -635,7 +647,6 @@ def _sdk_dumb_fire(mp, env, spec):
     nc._h.combat_k1_reset_counts()
     scene = k1d._loop_arm(mp, env, ticks=spec.ticks)
     assert scene.native
-    assert scene.audit == [], scene.audit
     logged = scene.counts["k1_logged"]
     assert logged["sdk_dumb_fire"] > 0, "the SDK never dumb-fired a tube"
     assert logged["dumb_launch"] > 0, logged
@@ -710,17 +721,21 @@ SCENES = {s.name: s for s in (
 )}
 
 # Event types the SDK takes from App's dynamic counter (App.py
-# Game_GetNextEventType, from 1200 up; every static ET_* constant is below
-# 1200 or at 0x800000 and up). The engine restarts the counter on every
-# mission load, while SDK modules keep what they took for the process: at
-# import (AI/PlainAI/Warp.py:22-23, Conditions/ConditionPulseReady.py:17,
-# ...) or on first use (LoadBridge.py:221-223,
-# Conditions/ConditionPowerBelow.py:18-20). So the NUMBER a scene sees
-# depends on what ran before it in the process (measured: the GameLoop
-# fight's power-fraction event was 1214 after another scene, 1215 as the
-# process's first). The rows name them by first sight in the scene instead
-# ("dyn#0", ...), as objects are: which events share a type is kept.
-_DYNAMIC_EVENT_TYPES = range(1200, 0x10000)
+# Game_GetNextEventType, from 1200 up). The counter is never reset (not by a
+# mission load since 27a9738dd, not by the per-test conftest reset since the
+# checkpoint A sweep R1), while SDK modules -- and engine caches such as
+# dash_helm and weapon_tactical_commands -- keep what they took for the
+# process: at import (AI/PlainAI/Warp.py:22-23,
+# Conditions/ConditionPulseReady.py:17, ...) or on first use
+# (LoadBridge.py:221-223, Conditions/ConditionPowerBelow.py:18-20). So the
+# NUMBER a scene sees depends on what ran before it in the process
+# (measured: the GameLoop fight's power-fraction event was 1214 after
+# another scene, 1215 as the process's first). The rows name them by first
+# sight in the scene instead ("dyn#0", ...), as objects are: which events
+# share a type is kept. Which numbers are dynamic:
+# tests/helpers/dynamic_event_types.py (the old [1200, 0x10000) range, and
+# above it what the allocator issued, never BC's fixed ET_* values).
+_DYNAMIC_EVENT_TYPES = dynamic_event_types.DYNAMIC
 
 
 # ── Canonical rows ───────────────────────────────────────────────────────────
@@ -768,8 +783,8 @@ def _canonical_rows(take):
 
 def run_scene(name: str, arm: str) -> list:
     """Run scene `name` as `arm` ("native": ARMS); its canonical per-tick
-    rows (module docstring). Asserts the scene's run had no no-fire and
-    dropped no row (k1_no_fire all zero, "dropped" included: R3)."""
+    rows (module docstring). Asserts the scene's run had no no-fire
+    (k1_no_fire all zero: R3)."""
     spec = SCENES[name]
     if arm not in ARMS:
         raise ValueError("golden arm %r: fire control is native only (M3), "
@@ -777,8 +792,6 @@ def run_scene(name: str, arm: str) -> list:
     env = ARMS[arm]
     gc.collect()
     with pytest.MonkeyPatch.context() as mp:
-        # The motion switch is the arm's, never the caller's shell's.
-        mp.delenv("DAUNTLESS_NATIVE_MOTION", raising=False)
         _patch_records(mp)
         random.seed(spec.seed)
         take = spec.run(mp, env, spec)

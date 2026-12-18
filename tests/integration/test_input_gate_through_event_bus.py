@@ -14,7 +14,7 @@ def test_keyboard_event_skipped_when_top_window_gate_off():
     top_window.reset_for_tests()
     # Wipe broadcast handlers from any prior test so only the engine's
     # registered keyboard trampoline is in play.
-    App.g_kEventManager._broadcast_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
     from engine.appc.input import register_input_handlers
     register_input_handlers(App.g_kEventManager)
 

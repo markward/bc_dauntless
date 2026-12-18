@@ -43,7 +43,8 @@ TEST(MaterialBuild, NiAlphaPropertyDecodesFlags) {
 }
 
 TEST(MaterialBuild, NiAlphaPropertyAdditiveBlend) {
-    // src=ONE (0x02 in D3DBLEND), dst=ONE — additive
+    // factor 2 is SRC_COLOR in NetImmerse's table (0 is ONE); the decode is
+    // verbatim either way, so this pins the bit positions only.
     nif::NiAlphaProperty alpha;
     alpha.flags = (0x02 << 1) | (0x02 << 5) | 0x0001;
     auto in = basic_inputs();
@@ -52,6 +53,29 @@ TEST(MaterialBuild, NiAlphaPropertyAdditiveBlend) {
     EXPECT_TRUE(m.blend_enabled);
     EXPECT_EQ(m.blend_src_factor, 0x02u);
     EXPECT_EQ(m.blend_dst_factor, 0x02u);
+}
+
+TEST(MaterialBuild, NiAlphaPropertyBit13IsNoSorter) {
+    {
+        nif::NiAlphaProperty alpha;
+        alpha.flags = 0x2001;
+        auto in = basic_inputs();
+        in.alpha = &alpha;
+        auto m = assets::detail::build_material(in);
+        EXPECT_TRUE(m.blend_enabled);
+        EXPECT_TRUE(m.no_sorter);
+    }
+    {
+        nif::NiAlphaProperty alpha;
+        alpha.flags = 0x00ED;
+        auto in = basic_inputs();
+        in.alpha = &alpha;
+        auto m = assets::detail::build_material(in);
+        EXPECT_EQ(m.blend_src_factor, 6u);
+        EXPECT_EQ(m.blend_dst_factor, 7u);
+        EXPECT_FALSE(m.alpha_test_enabled);
+        EXPECT_FALSE(m.no_sorter);
+    }
 }
 
 TEST(MaterialBuild, NiZBufferPropertyDecodesFlags) {

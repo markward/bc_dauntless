@@ -46,6 +46,7 @@ void FrameTimer::set_enabled(bool v) {
 }
 
 void FrameTimer::set_gpu_requested(bool v) {
+    if (!gpu_capable_) return;
     if (v == gpu_requested_) return;
     gpu_requested_ = v;
     // reset() also re-probes, so the next frame picks its timer from the new
@@ -166,7 +167,7 @@ void FrameTimer::begin_frame() {
     Record& next = ring_[frame_index_ % kRingDepth];
     if (next.pending) resolve(next);
 
-    if (!gpu_probed_) {
+    if (!gpu_probed_ && gpu_capable_) {
         // Here rather than in set_enabled(): this is the first point that is
         // guaranteed a current context. -1 survives a query the driver rejects,
         // and choose_gpu_timer reads it as "no counter".
@@ -225,6 +226,23 @@ void FrameTimer::end_frame() {
     current_->pending = true;
     current_ = nullptr;
     ++frame_index_;
+}
+
+void FrameTimer::drop_frame() {
+    if (!enabled_ || current_ == nullptr) return;
+    // A GL_TIME_ELAPSED query still running must end: the next begin's first
+    // depth-1 scope begins another on the same target.
+    if (elapsed_open_) end_segment();
+    open_.clear();
+    open_t0_.clear();
+    open_sample_.clear();
+    focus_open_ = false;
+    // Not pending and not counted: frame_index_ stays, so the next
+    // begin_frame re-initialises this slot (its queries back in the pool).
+    current_->pending = false;
+    current_->samples.clear();
+    current_->segments.clear();
+    current_ = nullptr;
 }
 
 void FrameTimer::push(const char* name) {
@@ -429,9 +447,49 @@ void FrameTimer::resolve(Record& rec) {
     ++frames_resolved_;
 }
 
-FrameTimer& frame_timer() {
-    static FrameTimer instance;
+FrameTimerView FrameTimer::view() const {
+    FrameTimerView v;
+    v.results = results_;
+    v.last_raw = last_raw_;
+    v.last_raw_cpu_ms = last_raw_cpu_ms_;
+    v.frame_cpu_ms = frame_cpu_ms_;
+    v.frame_gpu_ms = frame_gpu_ms_;
+    v.gpu_timer = gpu_timer();
+    v.gpu_queries_active = gpu_queries_active();
+    v.gpu_requested = gpu_requested_;
+    v.gpu_focus = gpu_focus_;
+    v.timestamp_bits = timestamp_bits_;
+    v.elapsed_bits = elapsed_bits_;
+    v.timestamp_queries = timestamp_queries_;
+    v.frames_resolved = frames_resolved_;
+    v.enabled = enabled_;
+    return v;
+}
+
+FrameTimer& frame_timer_main() {
+    static FrameTimer instance(/*gpu_capable=*/false);
     return instance;
+}
+
+FrameTimer& frame_timer_render() {
+    static FrameTimer instance(/*gpu_capable=*/true);
+    return instance;
+}
+
+namespace {
+thread_local FrameTimer* t_current = nullptr;
+}  // namespace
+
+FrameTimer& frame_timer() {
+    return t_current != nullptr ? *t_current : frame_timer_main();
+}
+
+ScopedCurrentFrameTimer::ScopedCurrentFrameTimer(FrameTimer& t) : prev_(t_current) {
+    t_current = &t;
+}
+
+ScopedCurrentFrameTimer::~ScopedCurrentFrameTimer() {
+    t_current = prev_;
 }
 
 }  // namespace renderer

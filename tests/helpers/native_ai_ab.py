@@ -131,16 +131,12 @@ def run_ab(scene, ticks=None):
     return run_ab_full(scene, ticks)[:3]
 
 
-def assert_native(stats, kind, allowed_python=(), allowed_object_fallbacks=()):
+def assert_native(stats, kind, allowed_python=()):
     """The native run really took the native path for `kind`: native > 0, no
     call went back to the SDK Python, except for the reasons in
-    `allowed_python` (a scene may legitimately hold a non-stock instance), and
-    no object inside a native call did, except for `allowed_object_fallbacks`."""
+    `allowed_python` (a scene may legitimately hold a non-stock instance)."""
     c = stats[kind]
     assert c["native"] > 0, ("%s never ran native" % kind, stats)
-    objs = {r: n for r, n in c.get("object_fallbacks", {}).items()
-            if r not in allowed_object_fallbacks and n}
-    assert not objs, ("%s objects fell back to Python" % kind, objs, stats)
     extra = {r: n for r, n in c["reasons"].items()
              if r not in allowed_python and n}
     assert not extra, ("%s fell back to Python" % kind, extra, stats)
@@ -255,6 +251,9 @@ def _child_setup():
     if _h is None or not hasattr(_h, "combat_k1_next"):
         pytest.skip("native K1 bindings not built")
     nc.reset()
+    # Live again at once, as production is from setup_sdk on (Stage 7a):
+    # a scene that builds its world before its GameLoop builds it live.
+    nc.configure()
     from engine.appc import ai_native
     ai_native._force_python = os.environ.get(PYTHON_ENV) == "1"
     ai_native.reset_stats()
@@ -284,7 +283,6 @@ def _stress(ticks, ships, gate, count_subsystem_rng=False):
     from tests.helpers import k1_fight as k1d
 
     with pytest.MonkeyPatch.context() as mp:
-        mp.delenv("DAUNTLESS_NATIVE_MOTION", raising=False)
         golden_fight._patch_records(mp)
         import random
         random.seed(k1d.SEED)
@@ -298,29 +296,26 @@ def _stress(ticks, ships, gate, count_subsystem_rng=False):
             ai_sensor_gate.install_ai_sensor_gate()
         rng_draws = [0, 0]             # [SDK ChooseTargetSubsystem, native]
         if count_subsystem_rng:
-            # Count by replacing only the wrapper's random.Random (same
-            # state, same stream): no SDK or engine method is patched, so the
-            # stock gate sees an unchanged surface on both sides. A draw
-            # counts when GetRandomNumber was called by the SDK's
-            # ChooseTargetSubsystem or, natively, straight from the binding
-            # under FireScript's engine Update (_fire_update: no Python frame
-            # in between, so the native ChooseTargetSubsystem drew it).
-            import random as _random
+            # The SDK's draws: counted by wrapping GetRandomNumber on the
+            # wrapper INSTANCE (the C game stream answers, same state); no
+            # SDK preprocessor or engine method is patched, so the stock
+            # gate sees an unchanged surface on both sides. A draw counts
+            # when the SDK's ChooseTargetSubsystem called it. The native
+            # ones: the host's own count at the draw
+            # (combat_ai_fire_rng_draws, Stage 5b B12); the native body
+            # draws the C GetRandomNumber directly (game_rng.h; C runtime
+            # phase 2 Task 4), never the attribute.
             import sys as _sys
+            import _dauntless_host as _host
+            real_draw = _host.rng_get_random_number
 
-            class CountingRandom(_random.Random):
-                def randrange(self, *a, **kw):
-                    f = _sys._getframe(1)             # GetRandomNumber
-                    caller = f.f_back.f_code.co_name if f.f_back else None
-                    if caller == "ChooseTargetSubsystem":
-                        rng_draws[0] += 1
-                    elif caller == "_fire_update":
-                        rng_draws[1] += 1
-                    return super().randrange(*a, **kw)
-            old = App.g_kSystemWrapper._rng
-            counting = CountingRandom()
-            counting.setstate(old.getstate())
-            mp.setattr(App.g_kSystemWrapper, "_rng", counting)
+            def counting(n):
+                if _sys._getframe(1).f_code.co_name == \
+                        "ChooseTargetSubsystem":
+                    rng_draws[0] += 1
+                return real_draw(n)
+            mp.setattr(App.g_kSystemWrapper, "GetRandomNumber", counting)
+            native_draws_before = _host.combat_ai_fire_rng_draws()
         packed = []
         while scene.tick < ticks:
             scene.tick += 1
@@ -336,9 +331,9 @@ def _stress(ticks, ships, gate, count_subsystem_rng=False):
             _pack_last_tick(scene, packed)
             sensor_contacts.tick(scene.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        nc.audit_mirror()
-        assert list(nc.audit_failures()) == []
         if count_subsystem_rng:
+            rng_draws[1] = (_host.combat_ai_fire_rng_draws()
+                            - native_draws_before)
             assert sum(rng_draws) > 0, "the subsystem-rating RNG branch never ran"
             from engine.appc import ai_native
             # Each side drew from its own ChooseTargetSubsystem only.
@@ -346,6 +341,9 @@ def _stress(ticks, ships, gate, count_subsystem_rng=False):
                 assert rng_draws[0] == 0 and rng_draws[1] > 0, rng_draws
             else:
                 assert rng_draws[1] == 0 and rng_draws[0] > 0, rng_draws
+        # The K1 scene fires no owned watcher, and its fire observer was
+        # never dropped (effect_split.Queued.assert_observed; E10).
+        scene.queued.assert_observed(owned=False)
         take = golden_fight._Take(_PackedTicks(scene, packed), scene.events,
                                   scene.queued.rows, scene.calls, [])
     # A generator: test_child writes the rows out one tick at a time.
@@ -373,12 +371,10 @@ def _rng_tail():
     in the NUMBER of draws shows here even if no row did."""
     import random
     import App
-    from engine.appc import collision_avoidance
     from engine.appc.math import TGPoint3_GetRandomUnitVector
     vec = TGPoint3_GetRandomUnitVector()
     return ["rng", random.random().hex(),
             App.g_kSystemWrapper.GetRandomNumber(1 << 30),
-            collision_avoidance._rng.random().hex(),
             [float(c).hex() for c in (vec.x, vec.y, vec.z)]]
 
 

@@ -8,7 +8,8 @@ combat_stress plus the second Bird of Prey and realizes every ship through
 host_loop's own `realize_set_objects`, as the K2/K3 host differentials do:
 radii and shield hull boxes from the models, the Bird of Prey's per-part
 boxes DERIVED from its model and its leaf model learned (so a mount is
-attributed by `model_nearest_part`, not the box rule), K2 and K3 tracing the
+attributed by the model's nearest part, C mesh_queries::nearest_part, not
+the box rule), K2 and K3 tracing the
 real hull meshes, and a severed wing handed to the renderer with the real
 instance id.
 
@@ -16,13 +17,15 @@ Review Focus 1 in the fight: the Bird of Prey's leaf model is forgotten
 before it (every slot then resolves by the box rule) and learned again at
 MODEL_AT, before the first shot -- the model-learned trigger bumps the
 part-map generation, every slot reads stale until the next step boundary
-re-resolves it by the model, and the arms stay equal from there.
+re-resolves it by the model, and the fight stays the recorded reference's
+from there (tests/fixtures/fight_posed_vectors.json.gz, hygiene slice
+2.3).
 
 RENDER SYNC as the K2/K3 host files: at the top of each frame every realized
 ship's instance is set to host_loop's `_ship_world_matrix`.
 
 Everything the headless file asserts holds here too (posed_fight's record,
-compared per tick; no posed hand-back; every posed branch run natively),
+held per tick; no posed hand-back; every posed branch run natively),
 plus the real-instance branches: the mesh tier and the shield bubble.
 
 The forced-part Galaxy (Friend-3: banks on "probe part" / "probe flat",
@@ -51,15 +54,14 @@ except ImportError:
     _h = None
 
 pytestmark = pytest.mark.skipif(
-    _h is None or not hasattr(_h, "combat_set_part_slot"),
+    _h is None or not hasattr(_h, "part_resolve"),
     reason="native posed-parts bindings not built")
 
 from engine.appc import articulation  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import part_severance  # noqa: E402
-from engine.appc import subsystems as ss  # noqa: E402
-from tests.helpers.posed_fight import (CRUISE_BOP, LEAF, both,  # noqa: E402
-                                       check_posed, report)
+from tests.helpers.posed_fight import (CRUISE_BOP, LEAF, native,  # noqa: E402
+                                       check_posed, mount_of, report)
+from tests.helpers import art_members
 
 BOP_NIF = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "BirdOfPrey"
            / "BirdOfPrey.nif")
@@ -112,10 +114,8 @@ def forget_model(scene, mp):
     """Before the fight: the Bird of Prey's leaf model (and the mount answers
     cached from it) forgotten, through `mp` (back when the arm closes), so
     every slot first resolves by the box rule."""
-    assert articulation.leaf_model(LEAF), "realize did not learn the model"
-    mp.delitem(articulation._leaf_models, LEAF)
-    for key in [k for k in part_severance._mount_parts if k[0] == LEAF]:
-        mp.delitem(part_severance._mount_parts, key)
+    assert _h.art_leaf_model(LEAF), "realize did not learn the model"
+    art_members.patch_forget_leaf(mp, LEAF)
     scene.stats["model_moved"] = 0
     scene.stats["model_hits_before"] = 0
 
@@ -130,13 +130,13 @@ def learn_model(scene):
     import App as _App
     scene.stats["model_hits_before"] = sum(
         1 for e in scene.rec.events if e[0] == _App.ET_WEAPON_HIT)
-    assert not articulation.leaf_model(LEAF)
+    assert not _h.art_leaf_model(LEAF)
     bop = scene.by_name[CRUISE_BOP]
-    before = [_hexes(ss._subsystem_world_position(s, a))
+    before = [_hexes(mount_of(s, a))
               for s, a in scene.mount_subs(bop)]
     articulation.part_boxes_for(LEAF, scene.iid(bop))
-    assert articulation.leaf_model(LEAF)
-    after = [_hexes(ss._subsystem_world_position(s, a))
+    assert _h.art_leaf_model(LEAF)
+    after = [_hexes(mount_of(s, a))
              for s, a in scene.mount_subs(bop)]
     scene.stats["model_moved"] = sum(1 for x, y in zip(before, after)
                                      if x != y)
@@ -144,14 +144,15 @@ def learn_model(scene):
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
-def test_posed_fight_matches_python_with_real_instances(
+def test_posed_fight_holds_its_recording_with_real_instances(
         monkeypatch, host, ticks_per_frame):
     t0 = time.perf_counter()
-    ref, nat = both(monkeypatch, ticks_per_frame, SEED, r=host,
-                    setup=forget_model, before_tick=learn_model)
+    nat = native(monkeypatch, "host/tpf%d" % ticks_per_frame,
+                 ticks_per_frame, SEED, r=host, setup=forget_model,
+                 before_tick=learn_model)
     report("posed host differential", ticks_per_frame,
-           time.perf_counter() - t0, ref, nat)
-    check_posed(ref, nat)
+           time.perf_counter() - t0, nat)
+    check_posed(nat)
     # Review Focus 1: the model was learned before any hit, the bump made
     # the slots stale (stale_seen counts it with the generation beats), and
     # no kernel read a slot resolved before it (posed fallbacks 0, above).
@@ -166,5 +167,5 @@ def test_posed_fight_matches_python_with_real_instances(
     n = nat.rec.tally.n
     for key in ("tier:mesh", "bubble", "normal", "steer_point:posed"):
         assert n.get(key, 0) > 0, (key, n)
-    hits = [e for e in ref.rec.events if e[0] == App.ET_WEAPON_HIT]
+    hits = [e for e in nat.rec.events if e[0] == App.ET_WEAPON_HIT]
     assert hits and all(e[4] is not None for e in hits)

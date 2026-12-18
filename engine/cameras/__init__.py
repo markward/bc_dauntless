@@ -109,7 +109,6 @@ def speed_fov_boost_rad(forward_speed_gups: float) -> float:
 # bounding-sphere radius (what GetRadius() returns); Min/MaximumDistance are
 # the same units and bound only the zoom step (FUN_0041F920).
 CHASE_DEFAULT_POSITION = (0.0, -1.0, 0.1)   # body frame: X right, Y fwd, Z up
-BC_CHASE_DISTANCE_RADII = 4.0               # BC's authored Distance — faithful
 CHASE_MIN_RADII        =  2.0
 CHASE_MAX_RADII        = 40.0
 # DELIBERATE DEVIATION (2026-09-16 live pass): the authored 4.0 is BC's exact
@@ -119,8 +118,8 @@ CHASE_MAX_RADII        = 40.0
 # Galaxy itself is -8%). Our 35° vertical FOV is also narrower than
 # Gamebryo's 41° default — and on a widescreen window the same
 # angular size reads as "too far out" (a Galaxy saucer is ~24% of the frame
-# width vs ~28% at 4:3). Mark asked for it closer. Set back to
-# BC_CHASE_DISTANCE_RADII to restore the original. Min/Max stay authored.
+# width vs ~28% at 4:3). Mark asked for it closer. Set back to 4.0 (BC's
+# authored Distance) to restore the original. Min/Max stay authored.
 CHASE_DISTANCE_RADII   =  3.0
 
 # CameraObjectClass.Zoom(f) → mode vt+0x84 → FUN_0041F920:

@@ -17,14 +17,6 @@ import math
 from engine.appc.math import TGMatrix3, TGPoint3
 
 
-def lerp_point(a: TGPoint3, b: TGPoint3, alpha: float) -> TGPoint3:
-    return TGPoint3(
-        a.x + alpha * (b.x - a.x),
-        a.y + alpha * (b.y - a.y),
-        a.z + alpha * (b.z - a.z),
-    )
-
-
 _EPS = 1e-9
 
 
@@ -115,12 +107,3 @@ def nlerp_rotation(a: TGMatrix3, b: TGMatrix3, alpha: float) -> TGMatrix3:
     out.SetCol(1, f)
     out.SetCol(2, u)
     return out
-
-
-def lerp_transform(
-    prev_loc: TGPoint3, prev_rot: TGMatrix3,
-    cur_loc: TGPoint3, cur_rot: TGMatrix3,
-    alpha: float,
-) -> tuple:
-    """Return interpolated (loc, rot) for a render frame."""
-    return lerp_point(prev_loc, cur_loc, alpha), nlerp_rotation(prev_rot, cur_rot, alpha)

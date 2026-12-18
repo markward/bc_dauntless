@@ -43,6 +43,7 @@ from engine.appc import target_menu
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ShipSubsystem
+from tests.helpers import event_posts
 
 
 @pytest.fixture
@@ -67,7 +68,7 @@ def scene():
 @pytest.fixture
 def posted(monkeypatch):
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
     return events
 
 

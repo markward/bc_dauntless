@@ -74,7 +74,7 @@ def test_published_equals_live_at_every_combat_step(monkeypatch):
     def at_entry(*a, **k):
         assert _h.combat_motion_published_open()
         for h, pos, rot, _vel in _h.combat_motion_published()[1]:
-            ship = native_combat._registry.get(h)
+            ship = native_combat.row_object(h)
             p = ship.GetWorldLocation()
             assert ([x.hex() for x in pos] ==
                     [x.hex() for x in (p.x, p.y, p.z)]), ship.GetName()

@@ -11,6 +11,7 @@ Initialize, CreateRegions, CreateStartingObjects, SetupAI,
 SetupEventHandlers, StartBriefingSequence. Expect this to surface
 mission-script-only API gaps that pure-AI tests never reach."""
 import pytest
+from tests.helpers import ship_members
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -69,6 +70,6 @@ def test_m3gameflow_600_ticks_with_combat(sdk_setup):
     # stretch — VFX/combat-hit propagation may not deliver damage in
     # 10s of game time given the BasicAttack closing-range cadence.
     assert (
-        galaxy1._speed_setpoint is not None
-        or galaxy2._speed_setpoint is not None
+        ship_members.get(galaxy1, "_speed_setpoint") is not None
+        or ship_members.get(galaxy2, "_speed_setpoint") is not None
     ), "no Galaxy wrote a speed setpoint over 600 ticks"

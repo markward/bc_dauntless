@@ -525,8 +525,10 @@ but `engine/appc/weapon_subsystems.py:684` records `CanHit`/`IsInArc` as
 they are "unspecifiable — their BC signatures cannot be recovered from the SDK".
 Both parts now need qualifying:
 
-- **We do not implement `PhaserBank.CanHit`.** The call therefore resolves via
-  `TGObject.__getattr__` to a truthy `_Stub`, which would make the arc test pass
+- **We did not implement `PhaserBank.CanHit`** (it is implemented since:
+  `engine/appc/weapon_subsystems.py`). The call therefore resolved via
+  `TGObject.__getattr__` (a catch-all, removed in Stage 4d) to a truthy
+  `_Stub`, which would make the arc test pass
   unconditionally and report "target in phaser firing arc" without checking the
   arc. `ConditionInPhaserFiringArc` is live AI code (`AI/Setup.py`,
   `AI/Compound/FedAttack.py`).

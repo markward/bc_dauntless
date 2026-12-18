@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 import math
 from engine.appc.camera_modes import CameraMode, LockedMode, SWEEP_TAU_S
 from engine.appc.math import TGPoint3, TGMatrix3
@@ -8,7 +9,7 @@ class _FakeTarget:
     def __init__(self, loc, rot=None, radius=1.0):
         self._loc = TGPoint3(*loc)
         self._rot = rot if rot is not None else TGMatrix3()  # identity
-        self._radius = radius
+        _sm.put(self, _radius=radius)
 
     def GetWorldLocation(self):
         return TGPoint3(self._loc.x, self._loc.y, self._loc.z)
@@ -17,7 +18,7 @@ class _FakeTarget:
         return self._rot
 
     def GetRadius(self):
-        return self._radius
+        return _sm.get(self, '_radius')
 
 
 def test_locked_mode_snap_identity_rotation():
@@ -343,8 +344,8 @@ class _NotDying:
 def test_target_alive_waypoint_reads_alive():
     # A Waypoint does not implement IsDying (DamageableObject surface) and
     # never dies, so it must read as alive. Decided on the MRO: hasattr /
-    # getattr cannot answer it, because TGObject.__getattr__ hands back a
-    # truthy _Stub for any unknown engine name.
+    # getattr cannot answer it where the class has the BC name as a stub (a
+    # truthy _Stub; before Stage 4d any unknown name was one).
     assert _target_alive(Waypoint()) is True
 
 
@@ -726,9 +727,11 @@ def test_drop_and_watch_target_without_velocity_surface_drops_at_its_position(
         monkeypatch):
     """GetVelocityTG is PhysicsObjectClass surface — a waypoint / placement
     target has none, and must simply drop with no anticipation term instead of
-    raising. Decided on the MRO: this target is TGObject-derived, so
-    hasattr/getattr are vacuously true and calling the vended _Stub would both
-    lie (its arithmetic collapses to 0) and burn a heatmap hit every frame."""
+    raising. Decided on the MRO: this target is TGObject-derived, and while
+    TGObject had its catch-all __getattr__ hasattr/getattr were vacuously true
+    and calling the vended _Stub would both lie (its arithmetic collapses to
+    0) and burn a heatmap hit every frame. Since Stage 4d the name raises, as
+    in BC."""
     from engine.core import ids as _ids
     from engine.core import stub_telemetry
 
@@ -742,7 +745,7 @@ def test_drop_and_watch_target_without_velocity_surface_drops_at_its_position(
         def GetRadius(self):         return 1.0
 
     t = _NoVelocityTarget()
-    assert hasattr(t, "GetVelocityTG")             # !!! true, and it is a _Stub
+    assert not hasattr(t, "GetVelocityTG")         # no catch-all (Stage 4d)
 
     hits = []
     monkeypatch.setattr(stub_telemetry, "ENABLED", True)
@@ -954,8 +957,10 @@ def test_drop_and_watch_orbits_a_target_with_no_physics_surface(monkeypatch):
     """GetVelocityTG / GetAngularVelocityTG are PhysicsObjectClass surface; a
     waypoint or placement target has neither and never moves, so it must read
     as stationary (drift ON) rather than raising. Decided on the MRO — this
-    target is TGObject-derived, so hasattr is vacuously true and calling the
-    vended _Stub would both lie and burn a heatmap hit every frame."""
+    target is TGObject-derived, and while TGObject had its catch-all
+    __getattr__ hasattr was vacuously true and calling the vended _Stub would
+    both lie and burn a heatmap hit every frame. Since Stage 4d the name
+    raises, as in BC."""
     from engine.core import ids as _ids
     from engine.core import stub_telemetry
 
@@ -965,7 +970,7 @@ def test_drop_and_watch_orbits_a_target_with_no_physics_surface(monkeypatch):
         def GetRadius(self):         return 1.0
 
     t = _NoPhysicsTarget()
-    assert hasattr(t, "GetAngularVelocityTG")      # !!! true, and it is a _Stub
+    assert not hasattr(t, "GetAngularVelocityTG")  # no catch-all (Stage 4d)
 
     hits = []
     monkeypatch.setattr(stub_telemetry, "ENABLED", True)
@@ -1005,6 +1010,7 @@ from engine.appc.camera_modes import (
     TorpCameraMode, TORP_DEFAULT_START_DISTANCE, TORP_DEFAULT_LATER_DISTANCE,
 )
 from engine.appc import projectiles as _projectiles
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture
@@ -1020,9 +1026,9 @@ def _fire(source, pos=(0.0, 100.0, 0.0), vel=(0.0, 19.0, 0.0)):
     weapon_subsystems._spawn_projectile does (it sets _source_ship then
     register()s). 19.0 GU/s is PhotonTorpedo.GetLaunchSpeed()."""
     t = _projectiles.Torpedo()
-    t._source_ship = source
+    _sm.put(t, _source_ship=source)
     t.SetTranslateXYZ(*pos)
-    t._velocity = TGPoint3(*vel)
+    obj_members.put(t, _velocity=TGPoint3(*vel))
     _projectiles.register(t)
     return t
 
@@ -1231,28 +1237,43 @@ def test_torp_cam_follows_the_torpedos_heading(torp_registry):
     m = _authored_torp_cam(ship)
     _eye, fwd, _up = m._ideal()
     assert fwd == (1.0, 0.0, 0.0)
-    torp._velocity = TGPoint3(0.0, 0.0, 19.0)
+    obj_members.put(torp, _velocity=TGPoint3(0.0, 0.0, 19.0))
     eye, fwd, _up = m._ideal()
     assert fwd == (0.0, 0.0, 1.0)
     assert eye == (0.0, 100.0, -TORP_DEFAULT_START_DISTANCE)
 
 
 def test_torp_cam_does_not_probe_stub_surface_on_the_torpedo(
-        torp_registry, monkeypatch):
-    """A Torpedo is TGObject-derived, so hasattr is vacuously true for every
-    engine name — the mode must decide optional surface on the MRO
-    (engine.core.ids.implements) instead of burning heatmap hits every frame."""
-    from engine.core import stub_telemetry
+        torp_registry):
+    """The mode reads only surface the torpedo has: it decides optional
+    surface on the MRO (engine.core.ids.implements), never by probing the
+    torpedo with hasattr. Since Stage 4d there is no TGObject catch-all, so
+    stub telemetry cannot see a probe; the live signal is the torpedo's own
+    attribute reads (a Torpedo subclass that records each read and each
+    AttributeError): the ride reads the torpedo, and no read misses
+    (checkpoint A sweep A4, CPA-11)."""
+    reads, missed = [], []
+
+    class Watched(_projectiles.Torpedo):
+        def __getattribute__(self, name):
+            reads.append(name)
+            try:
+                return super().__getattribute__(name)
+            except AttributeError:
+                missed.append(name)
+                raise
     ship = _FakeTarget((0.0, 0.0, 0.0))
-    _fire(ship, pos=(0.0, 100.0, 0.0))
-    hits = []
-    monkeypatch.setattr(stub_telemetry, "ENABLED", True)
-    monkeypatch.setattr(stub_telemetry, "record_attr",
-                        lambda owner, attr: hits.append((owner, attr)))
+    t = Watched()
+    _sm.put(t, _source_ship=ship)
+    t.SetTranslateXYZ(0.0, 100.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 19.0, 0.0))
+    _projectiles.register(t)
+    del reads[:]
     m = _authored_torp_cam(ship)
     m.Update()
     m.Update(1.0 / 60.0)
-    assert not hits, hits
+    assert {"GetWorldLocation", "GetVelocityTG"} <= set(reads), reads
+    assert missed == [], missed
 
 
 # -- _target_radius: the DRAWN radius (GetRadius() = base x GetScale) ------
@@ -1283,10 +1304,15 @@ def test_target_radius_of_a_scaled_rock_uses_the_hull_radius_fallback():
 def test_target_radius_ignores_a_bad_scale():
     from engine.appc.camera_modes import _target_radius
     from engine.appc.debris_chunk import DebrisChunk
+    from engine.appc.math import TGMatrix3, TGPoint3
     assert _target_radius(_scaled_ship(5.0, 0.0)) == pytest.approx(5.0)
-    chunk = DebrisChunk.__new__(DebrisChunk)
-    chunk.radius = 0.3
-    chunk.scale = 57.0
+
+    class _Parent:
+        pass
+    # A chunk's numbers live in its native record (Stage 11+12 Task C2).
+    parent = _Parent()
+    chunk = DebrisChunk(0, parent, 1, 1.0, 0.3, 57.0, None, TGPoint3(),
+                        TGMatrix3(), TGPoint3(), None, 0x7C0FFFFF)
     assert _target_radius(chunk) == pytest.approx(0.3)
 
 

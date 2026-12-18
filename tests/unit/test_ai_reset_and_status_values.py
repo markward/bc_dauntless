@@ -11,6 +11,7 @@ PlainAI scripts define a script-side Reset() and
 AI/Compound/TractorDockTargets.py:20 calls it.
 """
 from engine.appc.ai import ArtificialIntelligence, PlainAI_Create
+from tests.helpers import ai_fields
 
 
 def test_update_status_values_match_the_binary():
@@ -32,22 +33,22 @@ def test_reset_zeroes_the_cadence_and_reaches_the_script():
 
     ai = PlainAI_Create(None, "leaf")
     script = _Script()
-    ai._script_instance = script
+    ai_fields.set(ai, "_script_instance", script)
 
-    ai._status = ArtificialIntelligence.US_DONE
-    ai._next_update_time = 99.0
+    ai_fields.set(ai, "_status", ArtificialIntelligence.US_DONE)
+    ai_fields.set(ai, "_next_update_time", 99.0)
 
     ai.Reset()
 
-    assert ai._status == ArtificialIntelligence.US_ACTIVE
-    assert ai._next_update_time == 0.0, "must run on the very next tick"
+    assert ai_fields.attr(ai, "_status") == ArtificialIntelligence.US_ACTIVE
+    assert ai_fields.attr(ai, "_next_update_time") == 0.0, "must run on the very next tick"
     assert script.resets == 1
 
 
 def test_reset_on_a_node_with_no_script_does_not_raise():
     ai = PlainAI_Create(None, "bare")
     ai.Reset()
-    assert ai._next_update_time == 0.0
+    assert ai_fields.attr(ai, "_next_update_time") == 0.0
 
 
 def test_reset_reaches_the_real_followwaypoints_script_and_rewinds_the_cursor():
@@ -72,4 +73,4 @@ def test_reset_reaches_the_real_followwaypoints_script_and_rewinds_the_cursor():
 
     assert script.pcTargetWaypoint == "WP1", "Reset must rewind the cursor to the original waypoint"
     assert script.fUpdateTime == 0.25, "Reset must restore the script's own cadence default"
-    assert pai._next_update_time == 0.0, "Reset must also re-arm the node's own cadence"
+    assert ai_fields.attr(pai, "_next_update_time") == 0.0, "Reset must also re-arm the node's own cadence"

@@ -19,6 +19,8 @@ Torpedo evasion itself already worked, via the 1 Hz polling path
 driver). This does not replace that; it removes ~1 s of gate latency and
 makes BC's own condition and mission beats reachable.
 """
+import _dauntless_host as _h
+from tests.helpers import sub_members as _sm
 import App
 import pytest
 
@@ -26,6 +28,7 @@ from engine.appc import projectiles
 from engine.appc.projectiles import Torpedo
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
+from tests.helpers import event_posts
 
 
 @pytest.fixture(autouse=True)
@@ -50,7 +53,7 @@ def scene():
 
 def _fired_from(ship) -> Torpedo:
     torp = Torpedo()
-    torp._source_ship = ship
+    _sm.put(torp, _source_ship=ship)
     projectiles.register(torp)
     return torp
 
@@ -58,7 +61,7 @@ def _fired_from(ship) -> Torpedo:
 @pytest.fixture
 def posted(monkeypatch):
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
     return events
 
 
@@ -206,12 +209,11 @@ def test_torpedoes_do_not_broadcast_the_ship_set_events(scene, posted):
 def test_a_torpedo_is_not_a_contact(scene):
     """contact_index buckets set members for perception. Torpedoes must not
     become sensor contacts or they would appear in the target list."""
-    from engine.appc import contact_index
 
     kset, ship = scene
     torp = _fired_from(ship)
 
-    assert torp not in contact_index.ships_in(kset)
+    assert torp not in _h.set_index_ships(kset)
 
 
 # ── the accessors the newly-live SDK loop reads ─────────────────────────────
@@ -224,7 +226,7 @@ def test_a_homing_torpedo_reports_its_targets_id(scene):
     _kset, ship = scene
     victim = ShipClass()
     torp = _fired_from(ship)
-    torp._target_ship = victim
+    _sm.put(torp, _target_ship=victim)
 
     assert torp.GetTargetID() == victim.GetObjID()
 
@@ -262,7 +264,7 @@ def test_the_preprocessor_estimate_now_totals_inbound_damage(scene):
     for dmg, tgt in ((100.0, victim), (150.0, victim), (999.0, bystander)):
         t = _fired_from(ship)
         t.SetDamage(dmg)
-        t._target_ship = tgt
+        _sm.put(t, _target_ship=tgt)
 
     inbound = sum(t.GetDamage() for t in kset.GetClassObjectList(App.CT_TORPEDO)
                   if t.GetTargetID() == victim.GetObjID())

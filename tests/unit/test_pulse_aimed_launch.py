@@ -19,6 +19,7 @@ OrientationForward (slot +0x80).  Every stock pulse module authors
 GuidanceLifetime 0.0, so whatever direction the bolt leaves with is final —
 this launch solve IS the disruptor's whole targeting.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
@@ -66,18 +67,18 @@ def _cannon_ship(forward=(0.0, 1.0, 0.0)):
     prop.SetModuleName("Tactical.Projectiles.PulseDisruptor")
 
     sys_ = PulseWeaponSystem("Pulse")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     cannon = PulseWeapon("Port Cannon")
     cannon.SetProperty(prop)
-    cannon._max_charge = 3.8
-    cannon._charge_level = 3.8
-    cannon._min_firing_charge = 3.6
-    cannon._max_condition = 600.0
-    cannon._condition = 600.0
-    cannon._disabled_percentage = 0.75
+    _sm.put(cannon, _max_charge=3.8)
+    _sm.put(cannon, _charge_level=3.8)
+    _sm.put(cannon, _min_firing_charge=3.6)
+    _sm.put(cannon, _max_condition=600.0)
+    _sm.put(cannon, _condition=600.0)
+    _sm.put(cannon, _disabled_percentage=0.75)
     sys_.AddChildSubsystem(cannon)
     ship.SetPulseWeaponSystem(sys_)
     return ship, sys_, cannon
@@ -114,8 +115,8 @@ def test_targeted_bolt_launches_from_muzzle_toward_a_stationary_target():
 
     assert ok and bolt is not None
     to_target = target.GetWorldLocation() - _muzzle(cannon)
-    assert _angle_deg(bolt._velocity, to_target) < 0.1
-    assert bolt._velocity.Length() == pytest.approx(PULSE_SPEED, abs=1e-6)
+    assert _angle_deg(_sm.get(bolt, '_velocity'), to_target) < 0.1
+    assert _sm.get(bolt, '_velocity').Length() == pytest.approx(PULSE_SPEED, abs=1e-6)
 
 
 def test_targeted_bolt_leads_a_crossing_target():
@@ -135,10 +136,10 @@ def test_targeted_bolt_leads_a_crossing_target():
     v_eff = PULSE_SPEED + (TGPoint3(0, 0, 0) - target.GetVelocityTG()).Dot(u)
     t = (aim - muzzle).Length() / v_eff
     predicted = TGPoint3(aim.x + 6.0 * t, aim.y, aim.z)
-    assert _angle_deg(bolt._velocity, predicted - muzzle) < 0.1
+    assert _angle_deg(_sm.get(bolt, '_velocity'), predicted - muzzle) < 0.1
     # Physical check: closest approach of the straight-flying bolt to the
     # moving target, minimised over time.
-    rel_v = bolt._velocity - target.GetVelocityTG()
+    rel_v = _sm.get(bolt, '_velocity') - target.GetVelocityTG()
     rel_p = muzzle - aim
     s = -rel_p.Dot(rel_v) / rel_v.Dot(rel_v)
     miss = TGPoint3(rel_p.x + rel_v.x * s, rel_p.y + rel_v.y * s,
@@ -146,7 +147,7 @@ def test_targeted_bolt_leads_a_crossing_target():
     assert 1.5 < s < 2.5                          # ~1.8 s of flight
     assert miss < 1.0                             # a BoP is ~3 GU across
     # And it is genuinely a lead: not the line to the current position.
-    assert _angle_deg(bolt._velocity, aim - muzzle) > 3.0
+    assert _angle_deg(_sm.get(bolt, '_velocity'), aim - muzzle) > 3.0
 
 
 def test_aim_point_includes_the_local_subsystem_offset():
@@ -159,7 +160,7 @@ def test_aim_point_includes_the_local_subsystem_offset():
     assert ok and bolt is not None
     aim = target.GetWorldLocation()
     aim = TGPoint3(aim.x, aim.y, aim.z + 10.0)       # identity rotation, scale 1
-    assert _angle_deg(bolt._velocity, aim - _muzzle(cannon)) < 0.1
+    assert _angle_deg(_sm.get(bolt, '_velocity'), aim - _muzzle(cannon)) < 0.1
 
 
 def test_bolt_inherits_the_firing_ships_velocity():
@@ -170,7 +171,7 @@ def test_bolt_inherits_the_firing_ships_velocity():
     ok, bolt = _fire(cannon, target)
 
     assert ok and bolt is not None
-    rel = bolt._velocity - ship.GetVelocityTG()
+    rel = _sm.get(bolt, '_velocity') - ship.GetVelocityTG()
     assert rel.Length() == pytest.approx(PULSE_SPEED, abs=1e-6)
 
 
@@ -183,7 +184,7 @@ def test_targeted_fire_stamps_target_and_offset_on_the_bolt():
 
     assert ok and bolt is not None
     assert bolt.GetTargetID() == target.GetObjID()
-    assert (bolt._target_offset.x, bolt._target_offset.y, bolt._target_offset.z) == (1.0, 2.0, 3.0)
+    assert (_sm.get(bolt, '_target_offset').x, _sm.get(bolt, '_target_offset').y, _sm.get(bolt, '_target_offset').z) == (1.0, 2.0, 3.0)
 
 
 # ── Fire/no-fire gates ──────────────────────────────────────────────────────
@@ -195,7 +196,7 @@ def test_fire_refused_when_time_of_flight_exceeds_module_lifetime():
     ok, bolt = _fire(cannon, target)
 
     assert not ok and bolt is None
-    assert cannon._charge_level == 3.8               # nothing was spent
+    assert _sm.get(cannon, '_charge_level') == 3.8               # nothing was spent
 
 
 def test_fire_refused_when_target_outruns_the_bolt():
@@ -229,8 +230,8 @@ def test_no_target_anywhere_fires_along_the_cannons_orientation_forward():
     ok, bolt = _fire(cannon, None)
 
     assert ok and bolt is not None
-    assert _angle_deg(bolt._velocity, TGPoint3(0.0, 0.8, 0.6)) < 1e-6
-    assert bolt._target_ship is None
+    assert _angle_deg(_sm.get(bolt, '_velocity'), TGPoint3(0.0, 0.8, 0.6)) < 1e-6
+    assert _sm.get(bolt, '_target_ship') is None
 
 
 def test_weapon_without_target_falls_back_to_the_ships_current_target():
@@ -243,7 +244,7 @@ def test_weapon_without_target_falls_back_to_the_ships_current_target():
 
     assert ok and bolt is not None
     to_target = target.GetWorldLocation() - _muzzle(cannon)
-    assert _angle_deg(bolt._velocity, to_target) < 0.1
+    assert _angle_deg(_sm.get(bolt, '_velocity'), to_target) < 0.1
 
 
 # ── Through the system tick (the path the SDK's StartFiring drives) ─────────
@@ -261,7 +262,7 @@ def test_start_firing_threads_target_and_offset_to_the_launch_solve():
     assert len(spawned) == 1
     aim = target.GetWorldLocation()
     aim = TGPoint3(aim.x, aim.y, aim.z + 10.0)
-    assert _angle_deg(spawned[0]._velocity, aim - _muzzle(cannon)) < 0.1
+    assert _angle_deg(_sm.get(spawned[0], '_velocity'), aim - _muzzle(cannon)) < 0.1
 
 
 # ── ShipClass.GetTargetOffsetTG (was a heatmap stub, rank 21) ───────────────
@@ -275,7 +276,7 @@ def test_ship_target_offset_is_the_locked_subsystems_local_position():
     ship = ShipClass()
     sub = ShipSubsystem("Warp Core")
     sub.SetPosition(0.5, -2.0, 1.5) if hasattr(sub, "SetPosition") else None
-    sub._position = TGPoint3(0.5, -2.0, 1.5)
+    _sm.put(sub, _position=TGPoint3(0.5, -2.0, 1.5))
     ship.SetTargetSubsystem(sub)
 
     o = ship.GetTargetOffsetTG()

@@ -2,6 +2,7 @@
 the Preload deps it builds (each the SAME call realization makes, so the
 arrival hits what the tunnel loaded), and the guarded per-frame step."""
 import ast
+from tests.helpers import swallow_observer
 from types import SimpleNamespace
 
 import pytest
@@ -80,8 +81,8 @@ def test_step_swallows_a_preload_exception(monkeypatch):
         raise RuntimeError("boom")
     monkeypatch.setattr(warp_preload, "_active", SimpleNamespace(step=_boom))
     seen = []
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda what, e: seen.append((what, str(e))))
+    swallow_observer.intercept(monkeypatch,
+                               lambda what, e: seen.append((what, str(e))))
     host_loop._step_warp_preload()
     assert seen == [("warp preload step", "boom")]
 

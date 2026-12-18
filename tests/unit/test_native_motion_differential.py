@@ -19,17 +19,25 @@ origin (where a mis-ordered product in the translate survives the add) and
 thousands of GU out; rates are large and small, and the stage's dt is long or
 short, tick by tick, all in the same scene.
 
-Each seed runs fresh with the switch on, then off; the per-tick
-golden_fight._pose_rows + motion_fight.motion_rows, plus each ship's
-`_motion_vel`, commanded `_acceleration`, angular setpoint and whether its
-turn goal still owns it, must be equal, and the native arm hands no row to
-Python at all.
+Each seed runs fresh with kernel M; the per-tick golden_fight._pose_rows +
+motion_fight.motion_rows, plus each ship's `_motion_vel`, commanded
+`_acceleration`, angular setpoint and whether its turn goal still owns it,
+are held to the same scene's run with the stage all in Python, recorded
+from the frozen oracle (the deleted tests/helpers/oracle_motion.py, native
+App layer Stage 3c) as one case per seed of
+tests/fixtures/motion_kernel_vectors.json.gz (C runtime phase 2 hygiene,
+slice 2.8: per-tick digests, full rows at the first, last and every 60th
+tick); and the kernel hands no row to Python and refuses none. The seeds
+are the fixed 40 above.
 """
+import gc
 import random
+import weakref
 
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -40,14 +48,29 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_register"),
     reason="native combat bindings not built")
 
+from engine import host_loop  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_motion  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.ships import ShipClass, ShipClass_Create  # noqa: E402
 from engine.appc.subsystems import ShipSubsystem  # noqa: E402
 from engine.core.game import _set_current_game  # noqa: E402
 from tests.helpers import golden_fight, motion_fight  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
+from tests.helpers import sub_members as _sm
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_motion_differential.py::"
+    "test_native_holds_the_recorded_runs_of_random_scripted_ships":
+        "test_native_motion_differential.py::"
+        "test_native_equals_python_on_random_scripted_ships",
+})
 
 SEEDS = range(20261104, 20261104 + 40)
 TICKS = 180
@@ -166,7 +189,7 @@ def _beat(rng, ships, nan_left):
     elif op == 5:
         ship.CompleteStop()
     elif op == 6:
-        ship._speed_setpoint = None
+        ship_members.put(ship, _speed_setpoint=None)
     elif op == 7 and pods:
         pod = rng.choice(pods)
         pod.SetCondition(rng.choice((0.0, POD_MAX_CONDITION,
@@ -189,9 +212,9 @@ def _beat(rng, ships, nan_left):
     elif op == 14:
         ship.SetAngularVelocity(_rate(rng), rng.choice((MODEL, WORLD)))
     elif op == 15 and pods:
-        rng.choice(pods)._radiation_out = rng.random() < 0.5
+        _sm.put(rng.choice(pods), _radiation_out=rng.random() < 0.5)
     elif op == 16 and ies is not None:
-        ies._radiation_out = rng.random() < 0.3
+        _sm.put(ies, _radiation_out=rng.random() < 0.3)
     elif op == 17:
         ship.SetDying(1 if rng.random() < 0.2 else 0)
     elif op == 18:
@@ -219,22 +242,45 @@ def _beat(rng, ships, nan_left):
                                         _vec(rng, 1.0), _vec(rng, 1.0))
 
 
-def _run(seed, env):
+def _drop_scene(refs):
+    """Drop a run's scene as a mission swap does
+    (engine.host_loop.reset_mission_state, then reset_sdk_globals'
+    SetManager.DeleteAllSets, which releases every object of every set:
+    Stage 4c fixes Task 4), collect it, drain its rows' frees (as the game's tick boundary
+    does), and assert every ship of it was freed: never nc.reset(). Stage
+    3c needed nc.reset() here (an iids pin or an undelivered effect kept
+    every ship alive); since Stage 4c fixes §2 the scene goes with what
+    held it, and the 80 scenes of the seeds are not left to the teardown
+    (over PENDING_FREES_WARN pending row frees, "mirror frees pending")."""
+    host_loop.reset_mission_state(None)
+    App.g_kSetManager.DeleteAllSets()
+    host_loop.release_previous_game()   # the dev loader's next step
+    gc.collect()
+    nc.drain()
+    gc.collect()
+    assert [r().GetName() for r in refs if r() is not None] == []
+    assert _h.combat_pending_frees() == []
+
+
+def _run(seed):
     App.g_kSetManager._sets.clear()
     _set_current_game(None)
     rng = random.Random(seed)
     ships = _build(rng)
     nm.reset()
-    nm.configure(env)
     nan_left = [True]
     rows = []
     for _t in range(TICKS):
         for _ in range(rng.randrange(4)):
             _beat(rng, ships, nan_left)
-        ship_motion.tick_all_ship_motion(rng.choice(DTS))
+        native_motion.tick_all_ship_motion(rng.choice(DTS))
         rows.append(golden_fight._pose_rows(ships)
                     + motion_fight.motion_rows(ships) + _law_rows(ships))
-    return rows, nm.counts()
+    counts = nm.counts()
+    refs = [weakref.ref(s) for s in ships]
+    del ships
+    _drop_scene(refs)
+    return rows, counts
 
 
 def _hexes(t):
@@ -248,51 +294,164 @@ def _point(p):
 def _law_rows(ships):
     """The motion law's state the motion rows do not carry: the velocity
     vector, the commanded acceleration, the angular setpoint, and whether
-    the stored turn goal still owns it (``goal[1] is setpoint``)."""
+    the stored turn goal still owns it (the row bit
+    ``_turn_goal_owns_setpoint``, Python's former ``goal[1] is setpoint``).
+    Read through the descriptors: the row owns them (Stage 3c)."""
     rows = []
     for s in ships:
-        d = s.__dict__
-        av = d.get("_target_angular_velocity_setpoint")
-        goal = d.get("_turn_goal")
-        rows.append(["law", s.GetName(), _hexes(d.get("_motion_vel")),
-                     _hexes(d.get("_acceleration")), _point(av),
-                     goal is not None, goal is not None and goal[1] is av])
+        av = ship_members.get(s, "_target_angular_velocity_setpoint")
+        goal = ship_members.get(s, "_turn_goal")
+        rows.append(["law", s.GetName(), _hexes(ship_members.get(s, '_motion_vel')),
+                     _hexes(ship_members.get(s, '_acceleration')), _point(av),
+                     goal is not None,
+                     goal is not None and av is not None
+                     and ship_members.get(s, "_turn_goal_owns_setpoint")])
     return rows
 
 
-def _first_difference(a, b):
-    for t, (x, y) in enumerate(zip(a, b)):
-        if x != y:
-            for i, (r, s) in enumerate(zip(x, y)):
-                if r != s:
-                    return t, r, s
-    return None
+def _trace(rows):
+    """A run's per-tick rows as a vector trace."""
+    trace = fv.Trace()
+    trace.per_tick("rows", rows)
+    return trace
 
 
-def test_native_equals_python_on_random_scripted_ships():
-    totals = {"native_calls": 0, "warp_rows": 0, "turn_goal_rows": 0,
-              "steered": 0}
+def _hold(case, native):
+    """Hold the native run's rows to the recorded Python stage's (case
+    `case` of tests/fixtures/motion_kernel_vectors.json.gz, per-tick
+    digests)."""
+    bv.hold("motion_kernel", case, lambda: _trace(native), digested=True)
+
+
+def test_native_holds_the_recorded_runs_of_random_scripted_ships():
+    totals = {"native_calls": 0, "motion_warp_rows": 0, "steered": 0}
     for seed in SEEDS:
-        native, counts = _run(seed, {})
-        python, p_counts = _run(seed, {"DAUNTLESS_NATIVE_MOTION": "0"})
-        assert p_counts["native_calls"] == 0
-        assert native == python, (seed, _first_difference(native, python))
-        assert counts["python_rows"] == {}, (seed, counts)
-        assert counts["patched_stages"] == 0, (seed, counts)
-        # One call a tick, and one more after each row handed to Python.
-        assert counts["native_calls"] == TICKS + sum(
-            counts["python_rows"].values()), (seed, counts)
-        nc.audit_mirror()
-        assert nc.audit_failures() == [], seed
+        native, counts = _run(seed)
+        _hold(bv.case_name("seed%d" % seed), native)
+        assert not any(counts["motion_refusals"].values()), (seed, counts)
+        # One call a tick: nothing stopped the walk.
+        assert counts["native_calls"] == TICKS, (seed, counts)
         totals["native_calls"] += counts["native_calls"]
-        totals["warp_rows"] += counts["warp_rows"]
-        totals["turn_goal_rows"] += counts["python_rows"].get("TurnGoal", 0)
+        totals["motion_warp_rows"] += counts["motion_warp_rows"]
         # Ship-ticks a turn goal owned the setpoint at the end of.
         totals["steered"] += sum(1 for tick in native for r in tick
                                  if r[0] == "law" and r[-1])
     print("differential:", len(SEEDS), "seeds x", TICKS, "ticks x", SHIPS,
           "ships;", totals)
-    # Kernel M steered the turn goals itself: none was handed back, and
-    # plenty were steered.
-    assert totals["turn_goal_rows"] == 0
+    # Kernel M steered the turn goals itself: none was refused (no refusal
+    # of any reason, above; the turn_goal reason is gone since Stage 7c),
+    # and plenty were steered.
     assert totals["steered"] > 0
+
+
+# ── A warp row mid-set (Stage 3c Task 7, Review Focus 2) ─────────────────────
+
+WARP_SEED = 20261114
+WARP_TICKS = 120
+
+
+_WARP_HANDLER = __name__ + "._on_warp_end"
+
+
+def _retarget(ship):
+    """A real AI warp (InSystemWarp) at a setless target 13 GU along the
+    nose, 10 GU standoff: it arrives at its first tick."""
+    f = ship.GetWorldRotation().GetCol(1)
+    p = ship.GetWorldLocation()
+    t = _warp_step.target
+    t.SetTranslateXYZ(p.x + f.x * 13.0, p.y + f.y * 13.0, p.z + f.z * 13.0)
+    ship.StopInSystemWarp()             # the latch: one warp a cycle
+    assert ship.InSystemWarp(t, 10.0) == 1
+
+
+def _on_warp_end(_dest, event):
+    """W1's flight ended (its arrival, inside the motion walk: the native
+    flight's END post, ET_IN_SYSTEM_WARP False). The SDK-shaped handler
+    writes the NEXT ship of the set (which the native walk must read after
+    this row); on call 7 it takes the LAST ship out of the set (still
+    stepped this tick: the set was snapshotted when the stage reached it)
+    and on call 9 puts it back; then it RETARGETS the warping ship (a new
+    flight, begun inside the post: the re-entrancy of spec Review Focus 4)."""
+    if event.GetBool():
+        return
+    ship = App.ShipClass_Cast(event.GetDestination())
+    if ship is not _warp_step.ships[1]:
+        return
+    _warp_step.calls += 1
+    pSet = ship.GetContainingSet()
+    last = _warp_step.ships[3]
+    if _warp_step.calls == 7:
+        pSet.RemoveObjectFromSet("W3")
+    elif _warp_step.calls == 9:
+        pSet.AddObjectToSet(last, "W3")
+    nxt = _warp_step.ships[2]
+    nxt.SetSpeed(1.0 + (_warp_step.calls % 5), TGPoint3(0.0, 1.0, 0.0),
+                 MODEL)
+    _retarget(ship)
+
+
+class _warp_step:
+    calls = 0
+    ships = None
+    target = None
+
+
+def _run_warp():
+    App.g_kSetManager._sets.clear()
+    _set_current_game(None)
+    rng = random.Random(WARP_SEED)
+    pSet = App.SetClass_Create()
+    pSet.SetName("Warp")
+    App.g_kSetManager._sets["Warp"] = pSet
+    ships = []
+    for i in range(4):
+        ship = _galaxy("W%d" % i)
+        p = _position(rng, i)
+        ship.SetTranslateXYZ(p.x, p.y, p.z)
+        pSet.AddObjectToSet(ship, "W%d" % i)
+        ship.SetSpeed(_speed(rng, [False]), _vec(rng, 2.0), MODEL)
+        ship.SetTargetAngularVelocityDirect(_rate(rng))
+        ships.append(ship)
+    _warp_step.calls = 0
+    _warp_step.ships = ships
+    _warp_step.target = App.ShipClass_Create("Mark")
+    App.g_kEventManager.AddBroadcastPythonFuncHandler(
+        App.ET_IN_SYSTEM_WARP, App.g_kEventManager, _WARP_HANDLER)
+    try:
+        _retarget(ships[1])
+        nm.reset()
+        nan_left = [False]
+        rows = []
+        for _t in range(WARP_TICKS):
+            for _ in range(rng.randrange(3)):
+                _beat(rng, [ships[0], ships[2], ships[3]], nan_left)
+            native_motion.tick_all_ship_motion(rng.choice(DTS))
+            rows.append(golden_fight._pose_rows(ships)
+                        + motion_fight.motion_rows(ships) + _law_rows(ships))
+    finally:
+        App.g_kEventManager.RemoveBroadcastHandler(
+            App.ET_IN_SYSTEM_WARP, App.g_kEventManager, _WARP_HANDLER)
+    counts = nm.counts()
+    refs = [weakref.ref(s) for s in ships]
+    # This test's own holds on the scene: the handler's list, its
+    # target and the build loop's locals.
+    _warp_step.ships = None
+    _warp_step.target = None
+    del ships, ship, pSet
+    _drop_scene(refs)
+    return rows, counts
+
+
+def test_warp_row_mid_set():
+    """Ship 2 of 4 in one set flies an in-system warp that arrives every
+    tick: the walk stops there and flies it natively, its END post's
+    handler writing the next ship, taking the last one out and back, and
+    retargeting the warping ship; the walk then resumes on a re-read of the
+    set's tail, so ships 3 and 4 (and every other field) are bit-equal to
+    the recorded oracle arm's (which flew the same native flight), every
+    tick."""
+    native, counts = _run_warp()
+    _hold(bv.case_name(), native)
+    assert counts["motion_warp_rows"] == WARP_TICKS, counts
+    assert counts["native_calls"] == 2 * WARP_TICKS, counts
+    assert not any(counts["motion_refusals"].values()), counts

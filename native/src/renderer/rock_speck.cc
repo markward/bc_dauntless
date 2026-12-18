@@ -160,7 +160,7 @@ void SpeckBand::clear() {
     invalidate();
     cells_.clear();
     excluded_.clear();             // as NearField::clear: keys die with the sources
-    instances_.clear();
+    instances_ = std::make_shared<const std::vector<RockSpeckGpu>>();
     ++version_;                    // the host uploads the empty set
     dirty_ = true;
     has_last_ = false;
@@ -212,7 +212,7 @@ bool SpeckBand::take_result() {
     last_job_frames_ = std::max(job_frames_, 1);
     if (job_generation_ != generation_ || r.cancelled) { dirty_ = true; return false; }   // stale: re-run
     cells_ = std::move(r.cells);
-    instances_ = std::move(r.instances);
+    instances_ = std::make_shared<const std::vector<RockSpeckGpu>>(std::move(r.instances));
     origin_ = r.origin;
     ++version_;
     return true;

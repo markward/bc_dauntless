@@ -3,6 +3,7 @@
 Satisfies the SAME contract as SettingCoursePanel: produce a destination
 set-module, call on_course_set, close.
 """
+from tests.helpers import sub_members as _sm
 import json
 
 import pytest
@@ -13,7 +14,7 @@ from engine.ui.star_map_panel import StarMapPanel
 class _FakeMenu:
     def __init__(self, label, children=None, mission_name=""):
         self._label = label
-        self._children = children or []
+        _sm.put(self, _children=children or [])
         self._mission_name = mission_name
     def GetLabel(self):
         return self._label
@@ -660,7 +661,7 @@ def test_an_arrow_on_a_system_with_regions_marks_its_default_region(no_arrows):
     reaches (Systems/Utils.py:24) — so that row, Haven, is the objective."""
     from engine.ui import ui_attention
     menu = _e3m2_course_menu()
-    vesuvi = menu._children[0]
+    vesuvi = _sm.get(menu, '_children')[0]
     ui_attention.show_pointer_arrow(None, vesuvi)
     p = StarMapPanel()
     p.open(set_name="Starbase12", course_menu=menu)
@@ -795,7 +796,7 @@ def test_elimination_needs_the_offer_to_be_unambiguous():
 def test_a_named_system_still_wins_over_elimination():
     from engine.appc.tg_ui.st_widgets import SortedRegionMenu_CreateW
     menu = _e3m2_course_menu()
-    menu._children[0].SetMissionName("Maelstrom.Episode3.E3M2.E3M2")
+    _sm.get(menu, '_children')[0].SetMissionName("Maelstrom.Episode3.E3M2.E3M2")
     p = StarMapPanel()
     p.open(set_name="Vesuvi6", course_menu=menu)
     assert _payload(p.render_payload())["mission_systems"] == ["vesuvi"]
@@ -969,7 +970,7 @@ def test_the_outermost_module_follows_a_missions_set_region_name():
     where a click on the Set Course system row would — the live menu, not
     the offline bake."""
     menu = _e3m2_course_menu()
-    menu._children[0].SetRegionName("Systems.Vesuvi.Vesuvi4")
+    _sm.get(menu, '_children')[0].SetRegionName("Systems.Vesuvi.Vesuvi4")
     p = StarMapPanel()
     p.open(set_name="Starbase12", course_menu=menu)
     assert p._outermost_module("vesuvi") == "Systems.Vesuvi.Vesuvi4"
@@ -1095,3 +1096,95 @@ def test_a_broken_faction_lookup_leaves_the_map_working(monkeypatch):
     p.open(set_name="Starbase12")
     labels = _labels(p)
     assert labels and all(l["icons"] == [] for l in labels.values())
+
+
+def _available_rows(p):
+    data = _payload(p.render_payload())
+    return [w for w in data["warp_points"] if w["available"]], data
+
+
+def test_deep_space_offers_the_quick_battle_arena_once_loaded():
+    """#44: after warping out of a Quick Battle, Deep Space showed on the map
+    but had no destination, so there was no way back to the fight. Deep Space
+    has no charted warp point and no system module; the arena is the loaded
+    QuickBattleRegion set (sector_model maps it onto "deepspace"), which
+    carries its region module."""
+    import App
+    arena = App.SetClass_Create()
+    App.g_kSetManager.AddSet(arena, "QuickBattleRegion")
+    arena.SetRegionModule("Systems.QuickBattle.QuickBattleRegion")
+    try:
+        seen = []
+        p = StarMapPanel(on_course_set=seen.append)
+        p.open(set_name="Starbase12")
+        p.dispatch_event("select-system:deepspace")
+        rows, data = _available_rows(p)
+        assert [w["id"] for w in rows] == [
+            "Systems.QuickBattle.QuickBattleRegion"]
+        assert rows[0]["label"] == "Deep Space"
+        assert data["warp_note"] is None
+        assert p.dispatch_event("set-course:" + rows[0]["id"]) is True
+        assert seen == ["Systems.QuickBattle.QuickBattleRegion"]
+        # A double-click on the Deep Space star lands in the arena too.
+        assert (p._outermost_module("deepspace")
+                == "Systems.QuickBattle.QuickBattleRegion")
+    finally:
+        App.g_kSetManager.RemoveSet("QuickBattleRegion")
+
+
+def test_deep_space_without_a_loaded_arena_is_still_unavailable():
+    p = StarMapPanel()
+    p.open(set_name="Starbase12")
+    p.dispatch_event("select-system:deepspace")
+    rows, _ = _available_rows(p)
+    assert rows == []
+
+
+def test_loaded_sets_never_replace_a_charted_systems_rows():
+    """The loaded-set row is a fallback for a system with nothing else: a
+    loaded region set in a charted system (and the transit set "warp") adds
+    no row of its own."""
+    import App
+    extra = App.SetClass_Create()
+    App.g_kSetManager.AddSet(extra, "Vesuvi4")
+    extra.SetRegionModule("Systems.Vesuvi.Vesuvi4")
+    warp = App.SetClass_Create()
+    App.g_kSetManager.AddSet(warp, "warp")
+    warp.SetRegionModule("Systems.QuickBattle.QuickBattleRegion")
+    try:
+        p = StarMapPanel()
+        p.open(set_name="Starbase12")
+        p.dispatch_event("select-system:vesuvi")
+        ids = [w["id"] for w in _available_rows(p)[0]]
+        assert ids and all(not i.startswith("Systems.") for i in ids)
+        p.dispatch_event("select-system:deepspace")
+        assert _available_rows(p)[0] == []
+    finally:
+        App.g_kSetManager.RemoveSet("Vesuvi4")
+        App.g_kSetManager.RemoveSet("warp")
+
+
+def test_the_sdk_deep_space_set_adds_no_deep_space_row():
+    """Campaign missions (E7M1 and others) load the SDK's own DeepSpace set.
+    Only Quick Battle's arena stands in for Deep Space's missing destinations,
+    so a mission gets no destination it never offered, and the arena never
+    shares the system with a second "Deep Space" row."""
+    import App
+    deep = App.SetClass_Create()
+    App.g_kSetManager.AddSet(deep, "DeepSpace")
+    deep.SetRegionModule("Systems.DeepSpace.DeepSpace")
+    try:
+        p = StarMapPanel()
+        p.open(set_name="Starbase12")
+        p.dispatch_event("select-system:deepspace")
+        assert _available_rows(p)[0] == []
+        assert p._outermost_module("deepspace") is None
+        arena = App.SetClass_Create()
+        App.g_kSetManager.AddSet(arena, "QuickBattleRegion")
+        arena.SetRegionModule("Systems.QuickBattle.QuickBattleRegion")
+        p.invalidate()
+        assert [w["id"] for w in _available_rows(p)[0]] == [
+            "Systems.QuickBattle.QuickBattleRegion"]
+    finally:
+        App.g_kSetManager.RemoveSet("DeepSpace")
+        App.g_kSetManager.RemoveSet("QuickBattleRegion")

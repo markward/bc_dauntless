@@ -144,6 +144,64 @@ double dist3(const double a[3], const double b[3]) {
     return result;
 }
 
+// CPython 3.11.15 Modules/mathmodule.c `math_hypot` for two arguments.
+double py_hypot2(double x0, double x1) {
+    double coordinates[2];
+    double max = 0.0;
+    int found_nan = 0;
+    const double in[2] = {x0, x1};
+    for (int i = 0; i < 2; i++) {
+        double x = std::fabs(in[i]);
+        coordinates[i] = x;
+        found_nan |= std::isnan(x);
+        if (x > max) {
+            max = x;
+        }
+    }
+    return vector_norm(2, coordinates, max, found_nan);
+}
+
+// CPython 3.11.15 Objects/floatobject.c `float_rem`.
+double py_mod(double vx, double wx) {
+    double mod = std::fmod(vx, wx);
+    if (mod) {
+        /* ensure the remainder has the same sign as the denominator */
+        if ((wx < 0) != (mod < 0)) {
+            mod += wx;
+        }
+    } else {
+        mod = std::copysign(0.0, wx);
+    }
+    return mod;
+}
+
+// CPython 3.11.15 Modules/mathmodule.c `m_atan2`.
+double py_atan2(double y, double x) {
+    const double pi = 3.14159265358979323846;
+    if (std::isnan(x) || std::isnan(y)) return std::nan("");
+    if (std::isinf(y)) {
+        if (std::isinf(x)) {
+            if (std::copysign(1., x) == 1.)
+                /* atan2(+-inf, +inf) == +-pi/4 */
+                return std::copysign(0.25 * pi, y);
+            else
+                /* atan2(+-inf, -inf) == +-pi*3/4 */
+                return std::copysign(0.75 * pi, y);
+        }
+        /* atan2(+-inf, x) == +-pi/2 for finite x */
+        return std::copysign(0.5 * pi, y);
+    }
+    if (std::isinf(x) || y == 0.) {
+        if (std::copysign(1., x) == 1.)
+            /* atan2(+-y, +inf) = atan2(+-0, +x) = +-0. */
+            return std::copysign(0., y);
+        else
+            /* atan2(+-y, -inf) = atan2(+-0., -x) = +-pi. */
+            return std::copysign(pi, y);
+    }
+    return std::atan2(y, x);
+}
+
 // sensor_occlusion._segment_hits, verbatim.
 bool segment_hits(double ax, double ay, double az, double bx, double by,
                   double bz, double cx, double cy, double cz, double r) {

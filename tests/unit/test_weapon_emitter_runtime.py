@@ -2,6 +2,7 @@
 defaults and the getter surface; Pass 4 (Task 3) populates these from
 property copies, PR 2 will fill/drain them.
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import (
     PhaserBank, PulseWeapon, TractorBeam, TorpedoTube,
 )
@@ -23,14 +24,14 @@ def test_phaser_bank_charge_percentage_handles_zero_max():
 
 def test_phaser_bank_charge_percentage_partial():
     b = PhaserBank("Dorsal Phaser 1")
-    b._max_charge = 5.0
-    b._charge_level = 2.5
+    _sm.put(b, _max_charge=5.0)
+    _sm.put(b, _charge_level=2.5)
     assert b.GetChargePercentage() == 0.5
 
 
 def test_phaser_bank_set_charge_level_clamps():
     b = PhaserBank("Dorsal Phaser 1")
-    b._max_charge = 5.0
+    _sm.put(b, _max_charge=5.0)
     b.SetChargeLevel(10.0)
     assert b.GetChargeLevel() == 5.0
     b.SetChargeLevel(-1.0)
@@ -67,7 +68,7 @@ def test_torpedo_tube_num_ready_setters():
     # default tube has MaxReady=0 and therefore cannot hold anything. See
     # tests/unit/test_torpedo_tube_invariants.py — unclamped, SetNumReady(5) on
     # a 1-slot tube launched FOUR torpedoes and then bricked the tube.
-    t._max_ready = 3
+    _sm.put(t, _max_ready=3)
     t._resize_slots()
 
     t.SetNumReady(2)
@@ -80,7 +81,7 @@ def test_torpedo_tube_num_ready_setters():
 
 def test_torpedo_tube_num_ready_setters_clamp_to_max_ready():
     t = TorpedoTube("Forward Torpedo 1")
-    t._max_ready = 1
+    _sm.put(t, _max_ready=1)
     t._resize_slots()
 
     t.SetNumReady(5)            # SDK surface (App.py:6018) — a mission can do this

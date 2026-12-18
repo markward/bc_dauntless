@@ -16,7 +16,7 @@ import _dauntless_host as _h  # noqa: E402
 
 from engine import host_io  # noqa: E402
 from engine.appc.objects import ObjectClass  # noqa: E402
-from engine.core.handover_smoother import SMOOTH_DURATION_S  # noqa: E402
+from tests.helpers.handover_smoother import SMOOTH_DURATION_S  # noqa: E402
 from engine.core.native_transform_buffer import NativeTransformBuffer  # noqa: E402,E501
 from engine.host_loop import (_drive_handover_smoother,  # noqa: E402
                               _make_render_pose_provider)

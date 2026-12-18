@@ -1,5 +1,6 @@
 """ShipDisplayPanel snapshot + payload tests. See spec
 docs/superpowers/specs/2026-05-28-ship-display-panel-design.md."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -123,6 +124,30 @@ def test_sdk_layout_calls_are_noops():
     assert panel.GetInteriorPane() is not None
     assert panel.GetMaximumInteriorWidth() > 0
     assert panel.GetMaximumInteriorHeight() > 0
+
+
+def test_sdk_move_is_a_layout_noop():
+    """TacticalControlWindow.RepositionUI:504-508 nudges the enemy ship
+    display below the open officer menu with `pEnemyShipDisplay.Move(0.0,
+    DEFAULT_ST_INDENT_VERT, 0)`, unguarded, whenever a menu is up. Like
+    SetPosition/AlignTo it is BC pixel layout, which CSS owns here."""
+    from engine.ui.ship_display_panel import ShipDisplayPanel, ROLE_TARGET
+    panel = ShipDisplayPanel(ROLE_TARGET)
+    before = (panel.GetLeft(), panel.GetTop(), panel._snapshot())
+    panel.Move(0.0, 0.01, 0)
+    assert (panel.GetLeft(), panel.GetTop(), panel._snapshot()) == before
+
+
+def test_sdk_set_not_minimized_restores_the_panel():
+    """E1M2.DamageDisplay:5434-5435 un-minimizes both ship displays with
+    `SetNotMinimized(0)` before the Damage Display tutorial step. Missing, it
+    raised, and the step's info box, arrows, Picard's lines and the Manual
+    Fire step after it never ran."""
+    from engine.ui.ship_display_panel import ShipDisplayPanel, ROLE_PLAYER
+    panel = ShipDisplayPanel(ROLE_PLAYER)
+    panel.SetMinimized(1)
+    panel.SetNotMinimized(0)
+    assert panel.IsMinimized() == 0
 
 
 def test_sdk_addchild_and_subview_positioning_are_noops():
@@ -336,7 +361,7 @@ def test_damage_states_filter_to_positioned_subsystems_only():
         eng = player.GetImpulseEngineSubsystem()
         # Stamp a fake hardpoint coord so the descriptor walk picks it up
         # — _damage_icon_descriptors filters out (0, 0).
-        eng._position_2d = (50.0, 30.0)
+        _sm.put(eng, _position_2d=(50.0, 30.0))
         eng.SetDamaged(1)
         panel = ShipDisplayPanel(ROLE_PLAYER)
         snap = panel._snapshot()
@@ -389,7 +414,7 @@ def test_render_payload_damage_icons_descriptor_shape():
     _, player, _ = _setup_game_with_player()
     try:
         sensors = player.GetSensorSubsystem()
-        sensors._position_2d = (64.0, 10.0)
+        _sm.put(sensors, _position_2d=(64.0, 10.0))
         sensors.SetDamaged(1)
 
         panel = ShipDisplayPanel(ROLE_PLAYER)
@@ -723,7 +748,7 @@ def _foe_with_phasers(name="Foe", n=2):
     for i in range(n):
         c = ShipSubsystem("Bank %d" % i)
         c.SetMaxCondition(100.0); c.SetCondition(100.0)
-        c._position_2d = (10.0 + i, 20.0)
+        _sm.put(c, _position_2d=(10.0 + i, 20.0))
         ph.AddChildSubsystem(c)
     foe.SetPhaserSystem(ph)
     return foe

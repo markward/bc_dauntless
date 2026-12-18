@@ -133,7 +133,12 @@ def resolve_builder(character, key):
         seq = func(character)
     except Exception:
         return None
-    if seq is None or not _actions_of(seq):
+    if seq is None:
+        return None
+    if not _actions_of(seq):
+        # Rejected, so nothing will play it: release it (release_unplayed).
+        from engine.appc.actions import release_unplayed
+        release_unplayed(seq)
         return None
     return seq
 
@@ -169,6 +174,20 @@ def capture_registered_clip(character, suffix):
     seq = _resolve_builder_sequence(character, suffix)
     if seq is None:
         return None
+    try:
+        return _registered_clip_of(seq)
+    finally:
+        _release_read_builder(seq)
+
+
+def _release_read_builder(seq):
+    """The capture_* helpers only READ a builder's clip names; nothing plays
+    the sequence, so it is released from the id registry (release_unplayed)."""
+    from engine.appc.actions import release_unplayed
+    release_unplayed(seq)
+
+
+def _registered_clip_of(seq):
     # Seated TurnCaptain sequences interleave the officer's BODY clip (on the
     # character's anim node, kind="character") with the CHAIR clip (on the
     # bridge set node, kind="object") — and the chair comes LAST. Pick the last
@@ -212,6 +231,13 @@ def capture_chair_clip(character, suffix):
     seq = _resolve_builder_sequence(character, suffix)
     if seq is None:
         return None
+    try:
+        return _chair_clip_of(seq)
+    finally:
+        _release_read_builder(seq)
+
+
+def _chair_clip_of(seq):
     action = None
     for a in reversed(_actions_of(seq)):
         if getattr(getattr(a, "_anim_node", None), "kind", None) == "object":

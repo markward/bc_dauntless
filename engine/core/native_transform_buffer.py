@@ -6,19 +6,36 @@ live in C++ (`dauntless::InterpBuffer` behind the host's `interp_*`
 bindings), keyed by render instance id and fed by one frame-end capture from
 the live transform store. This keeps only the Python-side set of tracked
 iids, so `has()` and `prune()` cost no boundary crossing, and gives `sample()`
-the same `(TGPoint3, TGMatrix3) | None` shape as
-`engine.core.transform_buffer.TransformBuffer.sample`, which stays as the
-pure-Python twin oracle. `advance_ticks` drives `roll()` and
+the same `(TGPoint3, TGMatrix3) | None` shape as the deleted pure-Python
+twin's `TransformBuffer.sample` (its lerp's answers are recorded test
+vectors, tests/fixtures/transform_buffer_vectors.json.gz). `advance_ticks`
+drives `roll()` and
 `reseat_from_live()`.
 """
 
+import weakref
+
 from engine import host_io
 from engine.appc.math import TGMatrix3, TGPoint3
+
+#: Every live buffer (the host loop's one, and tests'), for forget().
+_live = weakref.WeakSet()
+
+
+def forget(iid) -> None:
+    """`iid` left the session map: every buffer tracking it untracks it.
+    The session map's drop hook calls this (host_loop.MissionSession.
+    _instance_dropped; native App layer Stage 11+12 Task D1): the per-frame
+    prune of the sync before it, at the door instead."""
+    for buf in list(_live):
+        if iid in buf._tracked:
+            buf.untrack(iid)
 
 
 class NativeTransformBuffer:
     def __init__(self):
         self._tracked = set()
+        _live.add(self)
 
     def has(self, iid) -> bool:
         return iid in self._tracked
@@ -41,6 +58,12 @@ class NativeTransformBuffer:
         interp_compose."""
         self._tracked.add(iid)
         host_io.interp_track(iid, True, bool(compose))
+
+    def note_tracked(self, iids) -> None:
+        """`iids` were tracked natively already (the native ship render
+        feed, engine/appc/native_render_feed.py): record them here so
+        `has`, `sample` and `prune` see them."""
+        self._tracked.update(iids)
 
     def untrack(self, iid) -> None:
         self._tracked.discard(iid)

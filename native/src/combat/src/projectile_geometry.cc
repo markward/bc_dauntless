@@ -34,17 +34,8 @@ using detail::world_location;
 
 using St = GuideResult::Status;
 
-constexpr uint32_t bit(TorpField f) { return 1u << static_cast<int>(f); }
-
-// Every torpedo field _guide reads (all but _ttl, which only update_all's
-// TTL test reads). An unrepresentable one is Python's whole _guide.
-constexpr uint32_t kGuideReads =
-    bit(TorpField::_age) | bit(TorpField::_guidance_lifetime) |
-    bit(TorpField::_guidance_initial) | bit(TorpField::_max_angular_accel) |
-    bit(TorpField::_velocity) | bit(TorpField::_target_offset) |
-    bit(TorpField::_last_seen_target_pos) | bit(TorpField::_last_target_vel) |
-    bit(TorpField::_target_ship) | bit(TorpField::_source_ship) |
-    bit(TorpField::_containing_set) | bit(TorpField::_mount_key);
+// (kGuideReads, the fields whose unrepresentable bit sent the guide to
+// Python, went in Task 5 slice 5G with the row's bits: no writer set them.)
 
 GuideResult need_guide(const char* why) {
     GuideResult r;
@@ -79,11 +70,12 @@ bool torp_translate(const Mirror& m, const TorpedoRow& row, Vec3& out) {
     return true;
 }
 
-// The OffsetStatus `missing` names no set: the first of the two without a
-// frame-table entry is the one to ask for (offset_between looks up `a`
+// The OffsetStatus `missing` names no set: the first of the two whose row
+// frame is unresolved is the one to ask for (offset_between reads `a`
 // first).
-int64_t missing_set(const StepScan& frames, int64_t a, int64_t b) {
-    return frames.frame(a) == nullptr ? a : b;
+int64_t missing_set(const Mirror& m, int64_t a, int64_t b) {
+    const SetRow* r = m.set(a);
+    return r != nullptr && r->set_frame_sys == kFrameUnresolved ? a : b;
 }
 
 // projectiles.py:1154-1176, from `to_aim = aim - torp_pos` to the
@@ -129,7 +121,7 @@ void turn(const TorpedoRow& row, double dt, double speed, const Vec3& torp_pos,
 
 }  // namespace
 
-// ── combat.py:916 bubble_bound_radius (K3M B1) ──────────────────────────────
+// ── bubble_bound_radius (K3M B1; tests/helpers/combat_geometry_twins.py) ──
 
 double bubble_bound_radius(const Mirror& m, int64_t ship) {
     const ObjectRow& o = obj(m, ship);
@@ -159,7 +151,7 @@ double bubble_bound_radius(const Mirror& m, int64_t ship) {
     return py_max(radius, centre_len + max_semi);
 }
 
-// ── combat.py:14 sphere_hit (K3M A8) ────────────────────────────────────────
+// ── sphere_hit (K3M A8; tests/helpers/combat_geometry_twins.py) ────────────
 
 bool sphere_hit(const Vec3& p, const Vec3& c, double r) {
     const double dx = p[0] - c[0];
@@ -236,8 +228,6 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
     // target = torpedo._target_ship; if target is None: return
     const int64_t target = m.torpedo_ref(row, TorpField::_target_ship);
     if (target == -1) return {};
-    if (row.unrepresentable & kGuideReads)
-        return need_guide("unrepresentable torpedo field");
     if (target < 0) return need_guide("_target_ship");
     const ObjectRow& tr = *m.object(target);  // torpedo_ref: live
 
@@ -249,14 +239,15 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
         case OffsetStatus::ok: break;
         case OffsetStatus::none: return {};  // ballistic, BEFORE IsDead
         case OffsetStatus::missing:
-            return need_frame(missing_set(frames, tset, gset));
+            return need_frame(missing_set(m, tset, gset));
         case OffsetStatus::unrepresentable:
             return need_guide("torpedo or target set");
     }
 
     // if hasattr(target, "IsDead") and target.IsDead(): return
-    if (!tr.has_real_is_dead) return need_guide("target has no real IsDead");
-    if (tr._dead) return {};
+    // A target with no real IsDead (a stub, truthy in Python) is dead: the
+    // native answer K1 and K2 give too (Stage 3b spec §4.3).
+    if (!tr.is_damageable || tr._dead) return {};
 
     // G1
     const double speed = length(row.vel);
@@ -267,7 +258,7 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
 
     // _target_visible (projectiles.py:1031): can_detect from the FIRING
     // ship. Its `except Exception: return True` is not reproduced: whatever
-    // the mirror cannot vouch for is Python's whole _guide instead.
+    // the mirror cannot vouch for is need_guide (K3 refuses the guide).
     bool visible = true;
     const int64_t src = m.torpedo_ref(row, TorpField::_source_ship);
     if (src != -1) {
@@ -275,9 +266,9 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
         const int64_t sset = m.object(src)->_containing_set;
         Vec3 soff{0.0, 0.0, 0.0};
         const OffsetStatus os = offset_between(m, frames, sset, gset, soff);
-        // A missing frame is the whole _guide, not a frame ASK: Python's
+        // A missing frame is need_guide, not need_frame: Python's
         // offset_between raise here is swallowed into True
-        // (projectiles.py:1052-1062), so Python must decide it.
+        // (projectiles.py:1052-1062), which the kernel cannot reproduce.
         if (os == OffsetStatus::missing)
             return need_guide("source or target frame");
         if (os == OffsetStatus::unrepresentable)
@@ -291,7 +282,7 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
             } else {
                 // G10: in the SOURCE's frame; never memoised. use_memo is
                 // false, as sensor_detection.can_detect's delegation passes
-                // it whenever dist_sq_gu is given (sensor_detection.py:527).
+                // it whenever dist_sq_gu is given (the rule's memo condition).
                 const Vec3 o = world_location(m, obj(m, src));
                 const Vec3 p = shifted(world_location(m, tr), soff);
                 const double dx = p[0] - o[0], dy = p[1] - o[1],
@@ -327,11 +318,18 @@ GuideResult guide_torpedo(Mirror& m, const TorpedoRow& row, double dt,
         // authored_mount_subsystem(target, (x, y, z)))`. A NaN never
         // matches. The mirror attributes it too (round trips, Task 4),
         // unless it cannot tell (kMountUnknown: an entry it cannot name
-        // before a match, or a target that is not a ShipClass).
+        // before a match). A target that is not a ShipClass has no mount
+        // order: the offset is a plain body point, kNoMount, as K1 and K2
+        // aim at one (weapon_geometry.cc, beam_geometry.cc), answered
+        // natively every tick and NOT attributed (no `_mount_key` write;
+        // Stage 3b Task 4 review, our design: Python would attribute
+        // None).
         const Vec3& o = row.target_offset;
         const Vec3& k = row.mount_offset;
-        if (!row.mount_attributed || !(k[0] == o[0]) || !(k[1] == o[1]) ||
-            !(k[2] == o[2])) {
+        if (!tr.is_ship_class) {
+            mount_sub = kNoMount;
+        } else if (!row.mount_attributed || !(k[0] == o[0]) ||
+                   !(k[1] == o[1]) || !(k[2] == o[2])) {
             mount_sub = authored_mount_subsystem(m, tr, o);
             if (mount_sub == kMountUnknown)
                 return steer_ask(ask, SteerWhy::unattributed);

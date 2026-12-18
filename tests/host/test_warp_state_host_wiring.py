@@ -4,6 +4,7 @@ swap must not strand a mid-warp ship as permanently non-collidable."""
 import inspect
 
 import App
+import _dauntless_host as _h
 import pytest
 from engine.appc import warp_state
 from engine.appc.ships import ShipClass
@@ -78,21 +79,21 @@ def test_mission_swap_clears_a_mid_warp_ship():
     hc._drain_pending_swap()
 
     assert warp_state.get_state(s) == WarpEngineSubsystem.WES_NOT_WARPING
-    assert warp_state.flythrough_ship() is None
+    assert _h.warp_flythrough_ship() is None
     # A fresh ship in the new mission is collidable.
-    from engine.appc.collisions import _collisions_enabled
+    from tests.helpers.collision_twins import collisions_enabled
     fresh = ShipClass()
     fresh.SetWarpEngineSubsystem(WarpEngineSubsystem("Warp Engines"))
-    assert _collisions_enabled(fresh) is True
+    assert collisions_enabled(fresh) is True
 
 
 def test_sync_flythrough_releases_the_ship_when_the_animator_stops():
-    from engine.appc.collisions import _collisions_enabled
+    from tests.helpers.collision_twins import collisions_enabled
     s = ShipClass()
     s.SetWarpEngineSubsystem(WarpEngineSubsystem("Warp Engines"))
     warp_state.begin_flythrough(s)
     warp_state.set_state(s, WarpEngineSubsystem.WES_DEWARP_ENDING)
-    assert _collisions_enabled(s) is False
+    assert collisions_enabled(s) is False
 
     warp_state.sync_flythrough(False)       # what the host loop calls each frame
-    assert _collisions_enabled(s) is True
+    assert collisions_enabled(s) is True

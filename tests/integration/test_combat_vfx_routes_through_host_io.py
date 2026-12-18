@@ -5,8 +5,11 @@ Task 3 of the host_io façade refactor: _advance_combat used to call
 host_io's wrappers so the manifest-validated façade owns every native touch.
 Since phase 6 follow-up 4 the torpedoes, the dynamic lights and both beam
 feeds are built natively (native_combat.torpedo_feed / beam_feed write their
-vectors themselves, with no Python fallback); the shockwaves, hit VFX and
-particles still go through host_io's setters."""
+vectors themselves, with no Python fallback), and since Stage 9+10 Tasks
+D2 / D3 so are the shockwaves, the warp-in flashes, the hit VFX and the
+particle emitters (native_combat.vfx_feed): no feed goes through a host_io
+setter any more."""
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -15,6 +18,7 @@ from engine import host_io
 from engine.appc.math import TGPoint3
 from engine.host_loop import _advance_combat
 from tests.helpers.viewed_set import place_in_viewed_set, release_viewed_set
+from tests.helpers import obj_members  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -26,12 +30,6 @@ def clear_torpedo_registry():
     release_viewed_set()
 
 
-def _capture_setter(name, calls):
-    def _fn(data):
-        calls[name] = list(data)
-    return _fn
-
-
 def _h():
     if host_io._h is None:
         pytest.skip("native host not built")
@@ -40,10 +38,8 @@ def _h():
 
 def test_advance_combat_publishes_every_vfx_feed(monkeypatch):
     from engine.appc import native_combat
-    calls = {}
-    names = ("set_shockwaves", "set_hit_vfx", "set_particle_emitters")
     native = []
-    for feed in ("torpedo_feed", "beam_feed"):
+    for feed in ("torpedo_feed", "vfx_feed", "beam_feed"):
         orig = getattr(native_combat, feed)
 
         def spy(*a, _orig=orig, _n=feed, **k):
@@ -53,19 +49,13 @@ def test_advance_combat_publishes_every_vfx_feed(monkeypatch):
         monkeypatch.setattr(native_combat, feed, spy)
     _h()
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
-        with patch.multiple(
-            host_io,
-            **{n: _capture_setter(n, calls) for n in names},
-        ):
-            # The setters must still fire (they no longer gate on a raw host
-            # module). ship_instances=None is fine — no hits queued.
-            _advance_combat([], dt=0.1, ship_instances=None)
+        # ship_instances=None is fine — no hits queued.
+        _advance_combat([], dt=0.1, ship_instances=None)
 
-    for n in names:
-        assert n in calls, f"host_io.{n} was not called by _advance_combat"
-    # Both native feeds ran, and pushed (True: a native host).
-    assert native == ["torpedo_feed", "beam_feed"]
+    # The native feeds ran, and pushed (True: a native host).
+    assert native == ["torpedo_feed", "vfx_feed", "beam_feed"]
     assert native_combat.torpedo_feed_counts()["native"] == 1
+    assert _h().combat_vfx_feed_counts()["native"] == 1
     assert native_combat.beam_feed_counts()["native"] == 1
 
 
@@ -77,11 +67,11 @@ def test_advance_combat_publishes_torpedo_descriptors_natively():
     t = Torpedo()
     t.SetTranslateXYZ(1.0, 2.0, 3.0)
     place_in_viewed_set(t)   # the render feeds carry only the viewed frame
-    t._velocity = TGPoint3(0.0, 0.0, 0.0)
-    t._ttl = 30.0
-    t._age = 0.0
-    t._source_ship = None
-    t._damage = 10.0
+    obj_members.put(t, _velocity=TGPoint3(0.0, 0.0, 0.0))
+    _sm.put(t, _ttl=30.0)
+    _sm.put(t, _age=0.0)
+    _sm.put(t, _source_ship=None)
+    _sm.put(t, _damage=10.0)
     register(t)
 
     try:
@@ -123,7 +113,7 @@ def test_advance_combat_publishes_dynamic_light_descriptors_natively():
     )
     t.SetTranslateXYZ(1.0, 2.0, 3.0)
     place_in_viewed_set(t)   # the render feeds carry only the viewed frame
-    t._velocity = TGPoint3(0.0, 0.0, 0.0)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 0.0, 0.0))
     register(t)
 
     try:

@@ -63,6 +63,10 @@ def _scene():
 
 
 def _sync(r, session, player, buf, alpha=0.5, **kw):
+    # The ships are row-less stand-ins (`_Obj`), which the render feed
+    # refuses since native App layer Stage 3e Task 6: every iid is sent to
+    # the Python body these pin (the SPV's forced path, python_iids).
+    kw.setdefault("python_iids", set(session.ship_instances.values()))
     host_loop._sync_instance_transforms(
         r, session, player, buf, alpha, game_time=1.0, model_scale=2.0, **kw)
 

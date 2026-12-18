@@ -1,8 +1,22 @@
+> **Superseded in part (hygiene Task 4):** `native_combat.k1_system` is deleted (slice 4.3): StartFiring's C runs the system session directly; its binding is `_dauntless_host.combat_k1_session_system`.
+
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** there is no `DAUNTLESS_NATIVE_AUDIT` audit mode (T20 slice 20-A) and no descriptor (slice 20-G1): every weapon field below is a member of the subsystem's native record.
+
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 11c slice 3):** TorpedoAmmoType is native (`native/src/host/ammo_native.{h,cc}`): its counts (`_unlimited`, `_available`, `_max_torpedoes`) are its Ammo row's, or its parked record's (`native_base::Object::ammo_parked`) while it has none, and its App methods are C (`methods/weapon.def`). The three `OwnedScalar` descriptors are deleted; native readers of `_unlimited` (the launch, the fire gates, startfire's fallback) read the record through `ammo::unlimited`.
+
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 11c):** SetupProperties' ten weapon writes (`_max_charge`, `_min_firing_charge`, `_normal_discharge_rate`, `_recharge_rate`, `_charge_level`, `_cooldown_time`, `_immediate_delay`, `_reload_delay`, `_max_ready`, `_num_ready`) go into the weapon record from C (`native/src/host/ships_native.cc` `copy_weapon_field`, through the weapon member setters). Their `Owned*` descriptors (and `OwnedMaxReady`'s slot fit, subsumed by the tube's C `_resize_slots` that SetupProperties calls) and `ships_native.cc`'s weapon-join branch are deleted: no weapon field is a descriptor any more.
+
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 11):** the weapons are native. Their state is the Subsystem row's weapon parts and kind records (`dauntless/combat/subsystem_members.h`: `SubsystemWeapon`, `SubsystemWeaponSystem`, `SubsystemEnergyWeapon`, `SubsystemPulseWeapon`, `SubsystemTube`, `SubsystemTorpedoSystem`, `SubsystemPhaserSystem`, `SubsystemTractorSystem`; a row is one kind). Their App surface is C (`native/src/host/methods/weapon.def`, `weapons_native.{h,cc}`). `UpdateCharge` is the C K0 step on one weapon (`step_energy` / `step_pulse` / `pulse_watch`). The Python bodies this page names (`_EnergyWeaponFireMixin.UpdateCharge`, `_discharge_rate_per_second`, `PulseWeapon.UpdateCharge`, `TractorBeam.UpdateCharge`, the StopFiring bodies) were frozen in `tests/helpers/oracle_k0.py` and deleted from the engine; that oracle's runs are recorded in `tests/fixtures/k0_kernel_vectors.json.gz` (`tests/helpers/k0_vectors.py`) and the oracle is deleted (C runtime phase 2 hygiene slice 2.4). No weapon field is a descriptor any more: SetupProperties' ten private writes moved in Task 11c (the note above), and the pulse charge watcher and its check count are the cannon's record's (ruling T10-2: the C `weapon_init` makes and adopts the watcher).
+
+> **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
+
 > **Implemented 2026-11-02** on branch `ws/combat-weapon-state` (tip `1d714e767`): C-applied write logs, the one-call scalar push and kernel K0 (charging and reloading). Outcome, measurements and rulings: `docs/superpowers/specs/2026-11-02-native-weapon-state-design.md` §10. The rows below are the pre-build snapshot (§4.1's `K1Write` field note was updated since).
 
 > Snapshot map written 2026-11-02 at commit 9102c2f34 (branch `ws/combat-native-damage`). It covers weapon charging and reloading (`sim.weapons`) and the weapon fields the K1/K2 kernels log back to Python. It is the factual input for "charging native + native-owned logged fields". It maps facts and does not design anything. Line numbers drift. "Inferred" marks anything not read directly in code or measured.
 
 # Weapon state map: charging, reloading and the logged fields
+
+> **Superseded in part (2026-11-22, C runtime phase 2 Task 13):** ShipClass's non-motion surface is C (`native/src/host/ships_native.{h,cc}`, `methods/ship.def`): SetupProperties (its passes and `_resolve_torpedo_ammo`), SetTarget and the target offsets, SetAI / ClearAI (the deleted `_retire_ai_tree` / `_deactivate_ai_tree`), the subsystem slots and `_attach_subsystem`, SetAlertLevel / ProcessEvent's alert step, GetWeaponSystemGroup, StopFiringWeapons, the identity and flags and the death script. The `engine/appc/ships.py` line numbers below for those bodies name code that no longer exists there; the behaviour is unchanged.
 
 Paths are relative to the worktree root. `WS` = `engine/appc/weapon_subsystems.py`, `NC` = `engine/appc/native_combat.py`, `HL` = `engine/host_loop.py`, `PW` = `engine/appc/passive_weapons.py`, `PS` = `engine/appc/passive_state.py`, `SDK` = `paths.sdk_scripts()`. On this machine that is `/Users/mward/Documents/Star Trek Bridge Commander/sdk/Build/scripts`, from `settings.json` `paths.sdk`.
 
@@ -169,7 +183,7 @@ SDK counts exclude `App.py` (`grep -rn --include='*.py' "\.<M>("`).
 | `SetForceUpdate` | TacticalInterfaceHandlers.py:363; TacticalControlHandlers.py:130 (player fire); E8M2.py:6467 (on a warp set, not a weapon) | player key press |
 | `StartFiring` / `StopFiring` / `StopFiringAtTarget` | 6 sites in 5 files / 16 sites in 9 files (Preprocessors FireScript :173-469; StarbaseAttack.py:115; E3M1) | AI FireScript per AI update (AI tree may sleep up to 4 ticks, CLAUDE.md perf-cadence row) |
 | `IsInTargetList` | AI/PlainAI/StarbaseAttack.py:114 | per AI update |
-| `GetTargetList` | AI/PlainAI/Warp.py:415 (`pTractor.GetTargetList()[0]`). Not defined on our WeaponSystem, so it hits the `__getattr__` stub (inferred; grep of WS) | rare |
+| `GetTargetList` | AI/PlainAI/Warp.py:415 (`pTractor.GetTargetList()[0]`). Not defined on our WeaponSystem, so it hits a stub (before Stage 4d the `__getattr__` catch-all's; now the explicit BC stub where BC's class has the name; inferred; grep of WS) | rare |
 | `UpdateCharge`, `ReloadTorpedo` | 0 SDK callers. SWIG surface: `EnergyWeapon.UpdateCharge`, `PhaserBank.UpdateCharge`, `TorpedoTube.ReloadTorpedo` (SDK App.py:6440, 6510, 6029). `UpdateReload` is our own name and not SWIG. | — |
 | Set/Inc/DecNumReady, Get/SetLastFireTime, GetReloadDelay, GetMaxReady, Get/SetGroupFireMode, GetForceUpdate, GetNumTargets, IsBeamOn, Get/SetPowerSetting, GetCooldownTime | 0 SDK callers | — |
 
@@ -274,8 +288,8 @@ Tests that touch the logged fields directly: **45 files**. Charge/reload fields:
 |---|---|---|
 | Handle | int64 = index, generation << 32, kind << 60; stale handles throw `invalid_argument` (ValueError) | mirror.h:22-28 |
 | Object → handle | `obj.__dict__["_nslot"]` | NC:342-346, 957-959 |
-| Handle → object | `_registry` (WeakValueDictionary) and K1/K2 walk pins | NC:65, 2635-2722 |
-| Registration | `register(obj, kind)` in `__init__` (rows exist whenever bindings are built, even with the switch off; pushes only when enabled); finalizer unregisters | NC:945-973, 999-1005 |
+| Handle → object | the native row object table (`row_object`; Stage 7e, was `_registry` WeakValueDictionary) and K1/K2 walk pins | NC:65, 2635-2722 |
+| Registration | `register(obj, kind)` in `__init__` (rows exist whenever bindings are built, even with the switch off; pushes only when enabled); row token's free (Stage 7e; was a finalizer) unregisters at the drain | NC:945-973, 999-1005 |
 | Switch-on resync | `configure` → `resync()` pushes every row | NC:114-132, 1942 |
 | Python id | Object rows carry `py_id` (K3/K4 name objects back by it) | mirror.h:146-149 |
 
@@ -352,7 +366,7 @@ Tests that touch the logged fields directly: **45 files**. Charge/reload fields:
 | B8 | Types: Python stores real `bool` for `_firing`, `_force_update`, `_depleted` and the kernels log bool. A value read back from an int64 row must come back with the same Python type (`_unchanged` compares types; tests use `is True` style checks via `_t`, inferred). | k1_fire_control.cc:311-316; PS:93-102 |
 | B9 | Rollback: K1/K2 undo only the writes not yet returned. With native-owned fields the mirror is the only copy, so `abandon()` after a Python raise mid-record leaves nothing to compare against (open). | k1_fire_control.h:87-99; NC:2764-2843 |
 | B10 | Row drop: `_drop(obj)` makes an object take the Python path (an unencodable value). A native-owned field on a dropped row would have to be materialised into `__dict__` first, or its value is lost (inferred). | NC:349-380 |
-| B11 | Mission swap and fresh world: rows die with their objects (finalizer), and `combat_clear`/`forget_rows` drop all handles in tests. Native-owned values then vanish with no Python copy (inferred hazard for tests that read fields after a clear). | NC:976-1005; tests/conftest.py:957-967 |
+| B11 | Mission swap and fresh world: rows die with their objects (row token, freed at the drain; Stage 7e), and `combat_clear`/`forget_rows` drop all handles in tests. Native-owned values then vanish with no Python copy (inferred hazard for tests that read fields after a clear). | NC:976-1005; tests/conftest.py:957-967 |
 | B12 | Write-log cost today: per write, one tuple, one `py::str` field name and one boxed value in the binding, plus `_apply_write` (two dict lookups, a ref map, a setter call). Which part of the 0.35 ms is binding construction and which is apply is **not measured**. | host_bindings.cc:10679-10697; NC:2813-2823 |
 | B13 | No save path exists today, but `__dict__`-walking serialisation is the stated assumption (39 SDK classes round-trip via `__getstate__`). Native-owned fields would be invisible to it. | subsystems.py:2101-2106 |
 

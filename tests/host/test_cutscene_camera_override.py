@@ -4,6 +4,7 @@ overrides the bridge render pass and drives the main-scene camera, without ever
 mutating the bridge flag. Models the E1M1 drydock undock shot."""
 import App
 import Camera
+import _dauntless_host as _h
 from engine.appc.math import TGPoint3
 from engine.appc.bridge_set import CameraObjectClass_Create
 from engine.appc.top_window import bridge_flag
@@ -88,25 +89,27 @@ def test_player_ship_visible_while_cutscene_camera_active_in_bridge_state():
     cc = _active_cutscene_camera()
     assert cc is not None
 
-    class _R:
-        def __init__(self):
-            self.calls = []
-
-        def set_visible(self, iid, vis):
-            self.calls.append((iid, vis))
+    from engine import hull_visibility
+    from tests.helpers import fake_instances
+    # The player's instance is a session-map entry (the hide mask's bits
+    # live on the render roster's entries: native App layer Stage 11+12
+    # Task D2).
+    owner = fake_instances.make({ship: 7})
 
     # On the bridge in state (is_bridge True) BUT a cutscene camera owns the
-    # frame → effective is_bridge False → ship visible.
-    r = _R()
-    _apply_bridge_player_visibility(r, 7, is_bridge=(True and cc is None),
+    # frame → effective is_bridge False → no hide reason, ship visible.
+    hull_visibility.clear()
+    _apply_bridge_player_visibility(None, 7, is_bridge=(True and cc is None),
                                     spv_open=False)
-    assert r.calls == [(7, True)]
+    assert _h.hide_hidden_iids(()) == frozenset()
 
     # No cutscene camera → the normal hide-on-bridge still applies.
-    r2 = _R()
-    _apply_bridge_player_visibility(r2, 7, is_bridge=(True and None is None),
+    hull_visibility.clear()
+    _apply_bridge_player_visibility(None, 7, is_bridge=(True and None is None),
                                     spv_open=False)
-    assert r2.calls == [(7, False)]
+    assert _h.hide_hidden_iids(()) == frozenset({7})
+    hull_visibility.clear()
+    owner.clear()
     App.g_kSetManager.DeleteSet("DryDock")
 
 

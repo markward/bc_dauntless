@@ -5,6 +5,7 @@ MissionLib attribute writes don't pollute the real module across tests.
 conftest no longer pre-stubs Bridge.HelmMenuHandlers — the real module loads
 normally; these helpers perform the swap themselves at test boundaries.
 """
+from tests.helpers import sub_members as _sm
 import sys
 
 import App
@@ -49,11 +50,11 @@ def test_create_menus_builds_helm_tree():
         menus = tcw.GetMenuList()
         assert len(menus) >= 1
         helm = menus[0]
-        labels = [c.GetLabel() for c in helm._children if hasattr(c, "GetLabel")]
+        labels = [c.GetLabel() for c in _sm.get(helm, '_children') if hasattr(c, "GetLabel")]
         # TGL lookup may localize; assert on structure not exact strings:
         from engine.appc.tg_ui.st_widgets import STWarpButton, SortedRegionMenu
-        assert any(isinstance(c, STWarpButton) for c in helm._children)
-        assert any(isinstance(c, SortedRegionMenu) for c in helm._children)
+        assert any(isinstance(c, STWarpButton) for c in _sm.get(helm, '_children'))
+        assert any(isinstance(c, SortedRegionMenu) for c in _sm.get(helm, '_children'))
         assert len(labels) >= 5
         from engine.appc.tg_ui.st_widgets import SortedRegionMenu_GetWarpButton
         assert SortedRegionMenu_GetWarpButton() is not None

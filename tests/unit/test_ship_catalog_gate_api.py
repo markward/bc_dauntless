@@ -65,7 +65,7 @@ def test_suggestions(stock, tmp_path):
 def test_suggestions_omit_what_has_no_source(stock, tmp_path):
     install_mod(tmp_path, "M", {"scripts/ships/A.py": "#"})
     d = _mod_def("A", details={"SubMenu": "Class"})
-    d.race = "Borg"
+    d.race = "Hirogen"      # a race no table maps
     ship_catalog.invalidate()
     (r,) = ship_catalog.incomplete_ships()
     assert ship_catalog.suggestions(r) == {"title": "Mod A", "role": "tactical"}

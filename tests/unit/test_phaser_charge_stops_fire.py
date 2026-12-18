@@ -1,5 +1,6 @@
 """Continuous fire drains charge; bank auto-stops when it dips below
 its MinFiringCharge threshold."""
+from tests.helpers import sub_members as _sm
 import sys
 import importlib
 from unittest.mock import patch
@@ -38,12 +39,12 @@ def test_firing_continues_below_min_charge(galaxy_red):
     the bank is still firing because charge > 0."""
     ship = galaxy_red
     bank = ship.GetPhaserSystem().GetWeapon(0)
-    bank._charge_level = 3.5
-    bank._firing = True
+    _sm.put(bank, _charge_level=3.5)
+    _sm.put(bank, _firing=True)
 
     bank.UpdateCharge(1.0)  # drains 1.0/s × 1.0s = 1.0 → 2.5
 
-    assert bank._charge_level == pytest.approx(2.5)
+    assert _sm.get(bank, '_charge_level') == pytest.approx(2.5)
     assert bank.IsFiring() == 1, (
         "Bank should keep firing below MinFiringCharge — that gate "
         "only blocks fire-start, not continuous discharge"
@@ -56,12 +57,12 @@ def test_firing_auto_stops_when_charge_reaches_zero(galaxy_red):
     a recharge cycle from depleted."""
     ship = galaxy_red
     bank = ship.GetPhaserSystem().GetWeapon(0)
-    bank._charge_level = 0.5
-    bank._firing = True
+    _sm.put(bank, _charge_level=0.5)
+    _sm.put(bank, _firing=True)
 
     bank.UpdateCharge(1.0)  # drains 1.0/s × 1.0s = 1.0 → clamped to 0
 
-    assert bank._charge_level == 0.0
+    assert _sm.get(bank, '_charge_level') == 0.0
     assert bank.IsFiring() == 0
 
 
@@ -69,12 +70,12 @@ def test_firing_continues_above_min(galaxy_red):
     """Same bank firing for 0.4s drops 0.4 → still above Min=3."""
     ship = galaxy_red
     bank = ship.GetPhaserSystem().GetWeapon(0)
-    bank._charge_level = 5.0
-    bank._firing = True
+    _sm.put(bank, _charge_level=5.0)
+    _sm.put(bank, _firing=True)
 
     bank.UpdateCharge(0.4)  # 5.0 → 4.6
 
-    assert bank._charge_level == pytest.approx(4.6)
+    assert _sm.get(bank, '_charge_level') == pytest.approx(4.6)
     assert bank.IsFiring() == 1, "Bank above MinFiringCharge keeps firing"
 
 
@@ -86,7 +87,7 @@ def test_fire_starts_loop_sound_and_stop_silences_it(galaxy_red):
     from engine.appc.math import TGPoint3
     ship = galaxy_red
     bank = ship.GetPhaserSystem().GetWeapon(0)
-    bank._charge_level = bank._max_charge
+    _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
     # Fire() now carries the firing-arc gate (relocated from the old
     # dispatch level), so aim at a target straight along the bank's own
@@ -132,12 +133,12 @@ def test_idle_recharges_only_when_alert_powers_system(galaxy_red):
     """Recharge requires parent.IsOn() (alert-driven power)."""
     ship = galaxy_red
     bank = ship.GetPhaserSystem().GetWeapon(0)
-    bank._charge_level = 1.0
-    bank._firing = False
+    _sm.put(bank, _charge_level=1.0)
+    _sm.put(bank, _firing=False)
     bank.UpdateCharge(1.0)  # parent on (RED alert) → +0.08/s
-    assert bank._charge_level == pytest.approx(1.08)
+    assert _sm.get(bank, '_charge_level') == pytest.approx(1.08)
 
     ship.SetAlertLevel(ShipClass.GREEN_ALERT)
-    bank._charge_level = 1.0
+    _sm.put(bank, _charge_level=1.0)
     bank.UpdateCharge(1.0)  # parent off → no recharge
-    assert bank._charge_level == pytest.approx(1.0)
+    assert _sm.get(bank, '_charge_level') == pytest.approx(1.0)

@@ -14,6 +14,7 @@ The per-shot debit path (_debit_ship_power / _debit_power) was removed in Task
   - The main battery level is NOT changed by a torpedo fire.
   - Fire is still gated on tube charge/reload state and system power state.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 import math
 
@@ -25,6 +26,7 @@ from engine.appc.properties import (
     WeaponSystemProperty, PowerProperty,
 )
 from engine.appc.projectiles import _active
+from tests.helpers import ship_members
 
 
 def _wire_galaxy_like_torp(ship, *, with_power_property=True,
@@ -37,17 +39,17 @@ def _wire_galaxy_like_torp(ship, *, with_power_property=True,
     parent_prop = WeaponSystemProperty("Torpedoes")
     parent_prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(parent_prop)
-    ship._torpedo_system = parent
-    parent._parent_ship = ship
+    ship_members.put(ship, _torpedo_system=parent)
+    _sm.put(parent, _parent_ship=ship)
     # Stamp an ammo type so the (now-removed) per-fire gate had a cost to read.
     from engine.appc.subsystems import TorpedoAmmoType
     parent.AddAmmoType(TorpedoAmmoType("Photon", launch_speed=19.0, power_cost=20.0, script="Tactical.Projectiles.PhotonTorpedo"))
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._max_ready = 1
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
-    tube._reload_delay = 40.0
+    _sm.put(tube, _num_ready=1)
+    _sm.put(tube, _reload_delay=40.0)
     parent.AddChildSubsystem(tube)
 
     if with_power_property:
@@ -112,7 +114,7 @@ def test_fire_blocked_when_tube_unloaded():
     _active.clear()
     ship = ShipClass_Create("Test")
     tube = _wire_galaxy_like_torp(ship, available=0.0, main_battery=1000.0)
-    tube._num_ready = 0
+    _sm.put(tube, _num_ready=0)
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=None, offset=None)
     assert len(_active) == 0
@@ -149,7 +151,7 @@ def test_fire_without_power_subsystem_bypasses_gate():
     _active.clear()
     ship = ShipClass_Create("Test")
     tube = _wire_galaxy_like_torp(ship, with_power_property=False)
-    ship._power_subsystem = None
+    ship_members.put(ship, _power_subsystem=None)
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=None, offset=None)
     assert len(_active) == 1

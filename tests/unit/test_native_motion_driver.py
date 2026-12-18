@@ -1,24 +1,36 @@
-"""Kernel M drives the motion stage (native motion phase 2, Task 5).
+"""Kernel M drives the motion stage (native motion phase 2, Task 5; native
+App layer Stage 3c, Task 6).
 
-``ship_motion.tick_all_ship_motion`` runs ``native_motion.step_all`` while
-``native_motion.enabled()``: kernel M flies each set's ships in segments, a
-warp row runs ``warp_flight.step`` in Python, a row the kernel hands back
-runs ``_step_ship_motion`` (or ``_step_after_warp``, the resumed row), and the
-kernel resumes at the next row, so every ship sees earlier ships moved and
-later ones not, exactly as the Python loop does. Each test that compares
-runs one scene twice, fresh: native (``DAUNTLESS_NATIVE_MOTION`` on) and
-Python (``=0``), and compares every state by ``float.hex()``.
+``native_motion.tick_all_ship_motion`` runs ``native_motion.step_all`` every
+tick (there is no switch since Stage 3c): kernel M flies each set's ships in
+segments, a warp row's in-system warp flight is flown natively inside the
+same binding call (C runtime phase 2 Task 15: travel_native.h; the stop-and-
+callout of spec 2026-11-21 section 10: its ET_IN_SYSTEM_WARP post runs its
+SDK handlers there), and the kernel resumes at the next row, so every ship sees earlier ships moved and later ones not, exactly as
+the Python loop does. A row the kernel cannot answer is a counted REFUSAL:
+the ship does not move that tick (section 4.3); since native App layer
+Stage 3e Task 6 so is a ROW-LESS ship (no_row) and one whose impulse engine
+or pod has no row (dropped_ref). Each test that compares runs its scene
+with kernel M and holds every state, by ``float.hex()``, to the same
+scene's run with the stage all in Python, recorded from the frozen oracle
+(the deleted tests/helpers/oracle_motion.py) as the test's case of
+tests/fixtures/motion_kernel_vectors.json.gz (C runtime phase 2 hygiene,
+slice 2.8).
 
-Review Focus (plan 2026-11-04-native-motion-phase2):
-  1. a subclass, a base-class monkeypatch, a per-instance override or a
-     patched module function of the motion surface still runs;
-  3. an ET_IN_SYSTEM_WARP handler inside a Python-owned row deletes a later
-     ship, retargets one, or changes the player: later rows see it;
-  4. odd values (a string speed, frame "0", an int speed, an angular space
-     of 0.5 or "0") take Python's path, branch and bits;
-  5. the switch flipped between ticks is continuous; the audit stays clean.
+Review Focus:
+  1. (Appc contract) a subclass, instance attribute or patch of the motion
+     surface is ignored: the kernel reads the engine's own state;
+  3. an ET_IN_SYSTEM_WARP handler inside a warp row deletes a later ship,
+     retargets one, or changes the player: later rows see it;
+  4. odd values (an angular space of 0.5 or "0"; since Stage 7c a string
+     or int speed and a frame "0" too) are refused at the setter, counted;
+     a row-less ship (Stage 3e Task 6) is refused and holds still; the
+     audit stays clean.
 """
-import math
+from tests.helpers import ship_members
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
+import pathlib
 
 import pytest
 
@@ -33,22 +45,45 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_register"),
     reason="native combat bindings not built")
 
-from engine.appc import drift, native_combat as nc  # noqa: E402
+from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import once_log
 from engine.appc import native_motion as nm  # noqa: E402
-from engine.appc import ship_death, ship_motion, subsystems  # noqa: E402
-from engine.appc import warp_flight, warp_state  # noqa: E402
-from engine.appc.ship_iter import iter_non_rock_ships  # noqa: E402
+from engine.appc import native_motion  # noqa: E402
+from tests.helpers.rosters import iter_non_rock_ships  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.objects import PhysicsObjectClass  # noqa: E402
 from engine.appc.ships import ShipClass  # noqa: E402
 from engine.appc.subsystems import (  # noqa: E402
-    ImpulseEngineSubsystem, ShipSubsystem, WarpEngineSubsystem,
+    ImpulseEngineSubsystem, ShipSubsystem,
 )
 from engine.core.game import _set_current_game  # noqa: E402
+from engine.core.loop import TICK_DELTA  # noqa: E402
+from tests.helpers.attr_view import AttrView  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_motion_driver.py::"
+    "test_nan_speed_flies_natively_with_the_recorded_bits":
+        "test_native_motion_driver.py::"
+        "test_nan_speed_flies_natively_with_pythons_bits",
+})
 
 DT = 1.0 / 60.0
 MODEL, WORLD = 0, 1
-OFF = {"DAUNTLESS_NATIVE_MOTION": "0"}
+NO_ROW = {"no_row": 0, "dropped_ref": 0}
+
+
+def _no_row(counts) -> dict:
+    """The row-less refusals (Stage 3e Task 6), as NO_ROW's keys."""
+    r = counts["motion_refusals"]
+    return {k: r[k] for k in NO_ROW}
 
 
 @pytest.fixture(autouse=True)
@@ -82,8 +117,8 @@ def _engine(ship, ies_cls=ImpulseEngineSubsystem, pod_cls=ShipSubsystem,
             pods=3):
     ies = ies_cls("Impulse Engines")
     ship.SetImpulseEngineSubsystem(ies)
-    ies._max_condition = 100.0
-    ies._condition = 100.0
+    _sm.put(ies, _max_condition=100.0)
+    _sm.put(ies, _condition=100.0)
     ies.SetMaxSpeed(6.3)
     ies.SetMaxAccel(1.5)
     ies.SetMaxAngularVelocity(0.28)
@@ -131,16 +166,22 @@ def _vec(p):
 
 
 def _state(ship):
-    d = ship.__dict__
+    """The motion fields, read through their descriptors: kernel M's are
+    owned by the row (Stage 3c) and live in no __dict__ while it has one."""
+    a = AttrView(ship)
     p = ship.GetTranslate()
-    speed = d.get("_current_speed")
+    speed = a.get("_current_speed")
+    goal = a.get("_turn_goal")
     return (ship.GetName(), (_hx(p.x), _hx(p.y), _hx(p.z)),
             tuple(_hx(v) for v in ship.GetWorldRotation().as_tuple()),
             (type(speed).__name__, repr(speed)),
-            _vec(d.get("_current_angular_velocity")),
-            _vec(d.get("_velocity")),
-            "_drift_velocity" in d, _vec(d.get("_drift_velocity")),
-            _floats(d.get("_motion_vel")), _floats(d.get("_acceleration")))
+            _vec(a.get("_current_angular_velocity")),
+            _vec(a.get("_velocity")),
+            _vec(a.get("_drift_velocity")),
+            _floats(a.get("_motion_vel")), _floats(a.get("_acceleration")),
+            _vec(a.get("_target_angular_velocity_setpoint")),
+            _vec(a.get("_target_angular_velocity_fraction")),
+            None if goal is None else a.get("_turn_goal_owns_setpoint"))
 
 
 def _floats(t):
@@ -149,53 +190,79 @@ def _floats(t):
     return tuple(_hx(v) for v in t)
 
 
-def _arm(env):
-    """Set the switch as configure() would from `env` (counts zeroed)."""
-    nm.reset()
-    nm.configure(env)
+def _refusals(counts) -> dict:
+    return {k: n for k, n in counts["motion_refusals"].items() if n}
 
 
-def _run(build, ticks, env, beat=None, dt=DT):
-    """Build a scene fresh, run `ticks` motion stages under `env`, and
-    return (every tick's states of every ship built, the counts)."""
+def _run(build, ticks, beat=None, dt=DT):
+    """Build a scene fresh, run `ticks` motion stages (kernel M), and return
+    (every tick's states of every ship built, the counts)."""
     App.g_kSetManager._sets.clear()
     _set_current_game(None)
     ships = build()
-    _arm(env)
+    nm.reset()
     rows = []
     for t in range(ticks):
         if beat is not None:
             beat(t, ships)
-        ship_motion.tick_all_ship_motion(dt)
+        native_motion.tick_all_ship_motion(dt)
         rows.append([_state(s) for s in ships])
     return rows, nm.counts()
 
 
+def _trace(rows):
+    """A run's per-tick states as a vector trace."""
+    trace = fv.Trace()
+    trace.per_tick("states", rows)
+    return trace
+
+
+def _hold(native, case=None):
+    """Hold the native run's states to the recorded oracle stage's (this
+    test's case of tests/fixtures/motion_kernel_vectors.json.gz, or `case`,
+    per-tick digests)."""
+    bv.hold("motion_kernel", bv.case_name() if case is None else case,
+            lambda: _trace(native), digested=True)
+
+
 def _both(build, ticks=5, beat=None, dt=DT):
-    native, n_counts = _run(build, ticks, {}, beat, dt)
-    python, p_counts = _run(build, ticks, OFF, beat, dt)
-    assert p_counts["native_calls"] == 0
-    for t, (a, b) in enumerate(zip(native, python)):
-        assert a == b, "tick %d" % t
+    """Run the scene with kernel M and hold its states to the recorded
+    oracle stage's (the name is the old two-arm one: the oracle arm is the
+    recording now); returns the counts."""
+    native, n_counts = _run(build, ticks, beat, dt)
+    _hold(native)
     return n_counts
 
 
 # ── Segments around a warp row ───────────────────────────────────────────────
 
-class _Flight:
-    """A stand-in in-system warp flight (warp_flight.step is replaced)."""
-    speed_policy = "fixed"
-    ended_reason = None
+#: The targets of the scenes' AI warps (setless ships: a target in no set
+#: is compared by its raw position), kept alive for the flights.
+_targets = []
 
 
-def _warp_scene():
+def _warp(ship, ahead):
+    """A real AI in-system warp (InSystemWarp) on `ship` at a setless target
+    `ahead` GU along its nose, 10 GU standoff: `ahead` 13 arrives at the
+    flight's first tick (its END post, ET_IN_SYSTEM_WARP False, inside the
+    walk); a far one flies on."""
+    f = ship.GetWorldRotation().GetCol(1)
+    p = ship.GetWorldLocation()
+    t = ShipClass()
+    t.SetTranslateXYZ(p.x + f.x * ahead, p.y + f.y * ahead, p.z + f.z * ahead)
+    _targets.append(t)
+    assert ship.InSystemWarp(t, 10.0) == 1
+
+
+def _warp_scene(ahead=13.0, flight=True):
     pSet = _set("S")
     a = _ship("A", pSet, (0.01, 0.02, -0.005))
     w = _ship("W", pSet, (0.3, -0.1, 0.05))
     c = _ship("C", pSet, (-0.02, 0.01, 0.03))
     for s in (a, w, c):
         _fly(s)
-    w._insystem_warp_transit = _Flight()
+    if flight:
+        _warp(w, ahead)
     return [a, w, c]
 
 
@@ -204,15 +271,17 @@ def _pose(ship):
     return (_hx(p.x), _hx(p.y), _hx(p.z))
 
 
-def test_warp_row_sees_earlier_rows_moved_and_later_not(monkeypatch):
+def test_warp_row_sees_earlier_rows_moved_and_later_not(_warp_handler):
+    """The flight's END post (its arrival at the first tick) runs its SDK
+    handler inside the walk, at the warp row: the earlier row has moved,
+    the later one not yet (the stop-and-callout keeps the post's place)."""
     seen = []
 
-    def spy(ship, dt):
+    def spy():
         ships = _scene[0]
-        seen.append((ship.GetName(), _pose(ships[0]), _pose(ships[2])))
-        return True
+        seen.append(("W", _pose(ships[0]), _pose(ships[2])))
 
-    monkeypatch.setattr(warp_flight, "step", spy)
+    _handler_actions.append(spy)
     _scene = [None]
     starts = {}
 
@@ -223,36 +292,43 @@ def test_warp_row_sees_earlier_rows_moved_and_later_not(monkeypatch):
         return ships
 
     counts = _both(build, ticks=1)
-    native_seen, python_seen = seen
-    assert native_seen == python_seen
+    # What the handler saw, held to what it saw in the oracle arm.
+    (native_seen,) = seen
+    bv.answers("motion_kernel", bv.case_name(), [native_seen])
     name, a_pose, c_pose = native_seen
     assert name == "W"
     assert a_pose != starts[0][0]       # A, earlier: already moved
     assert c_pose == starts[0][1]       # C, later: not yet
-    assert counts["warp_rows"] == 1
+    assert counts["motion_warp_rows"] == 1
     assert counts["native_calls"] == 2
-    assert counts["python_rows"] == {}
+    assert _no_row(counts) == NO_ROW
 
 
 def test_warp_step_false_runs_the_row_natively_from_arriving(monkeypatch):
-    """warp_flight.step False (an "ai" flight holding for its parts): the
+    """An "ai" flight holding for its parts (the flight step False): the
     row's impulse orders fly, natively -- the kernel resumes AT the row,
-    past its warp check, so it is never handed to Python."""
-    calls = []
+    past its warp check."""
+    from tests.helpers import parts_time
+    parts_time.knob(monkeypatch, lambda ship, state: 1.0 if state == "warp" else 0.0)
+    built = []
 
-    def spy(ship, dt):
-        calls.append(ship.GetName())
-        return False
-
-    monkeypatch.setattr(warp_flight, "step", spy)
-    counts = _both(_warp_scene, ticks=6)
-    assert calls == ["W"] * 12
-    assert counts["warp_rows"] == 6
+    def build():
+        built.append(_warp_scene(ahead=5000.0))
+        return built[-1]
+    counts = _both(build, ticks=6)
+    assert counts["motion_warp_rows"] == 6
     assert counts["native_calls"] == 12
-    assert counts["python_rows"] == {}
+    assert _no_row(counts) == NO_ROW
+    # W is still holding (1 s of parts > 6 ticks): the knob is live, so
+    # the walk ran the hold, not a warp-speed flight.
+    (ships,) = built
+    assert _h.warp_flight_of(ships[1])._parts_hold == 1.0 + TICK_DELTA
 
 
-# ── Review Focus 1: the motion surface patched ───────────────────────────────
+# ── Review Focus 1: overrides and patches are ignored (Appc contract) ────────
+
+_calls = []
+
 
 class _ModShip(ShipClass):
     def SetVelocity(self, v):
@@ -272,35 +348,6 @@ class _ModPod(ShipSubsystem):
         return ShipSubsystem.GetConditionPercentage(self)
 
 
-class _DyingShip(ShipClass):
-    """A mod ship that reads dying: Python's _out_of_action asks IsDying, so
-    its engines read offline and it drifts on inertia."""
-
-    def IsDying(self):
-        _calls.append("mod IsDying")
-        return 1
-
-
-class _LaterShip(ShipClass):
-    """Stock until a test patches it, after its ships registered."""
-
-
-_calls = []
-
-
-def _wrap(owner, name, mp):
-    orig = getattr(owner, name)
-    is_class = isinstance(owner, type)
-
-    def wrapper(*a, **kw):
-        _calls.append(name)
-        return orig(*a, **kw)
-    if is_class:
-        mp.setattr(owner, name, wrapper)
-    else:
-        mp.setattr(owner, name, wrapper)    # an instance attribute
-
-
 def _surface_scene(cls=ShipClass, ies_cls=ImpulseEngineSubsystem,
                    pod_cls=ShipSubsystem):
     pSet = _set("S")
@@ -313,264 +360,75 @@ def _surface_scene(cls=ShipClass, ies_cls=ImpulseEngineSubsystem,
     return ships
 
 
+def _wrap(owner, name, mp):
+    orig = getattr(owner, name)
+
+    def wrapper(*a, **kw):
+        _calls.append(name)
+        return orig(*a, **kw)
+    mp.setattr(owner, name, wrapper)
+
+
 def _odd(ships):
     return ships[1]
 
 
-_PATCHES = {
-    # (scene kwargs, patch(ships, mp) applied after the build, expected)
-    "mod_ship_subclass": (dict(cls=_ModShip), None, "row"),
-    "mod_engine_subclass": (dict(ies_cls=_ModEngine), None, "row"),
-    "mod_pod_subclass": (dict(pod_cls=_ModPod), None, "row"),
-    "mod_ship_subclass_IsDying": (dict(cls=_DyingShip), None, "row"),
-    "base_ShipClass_IsDying": (
-        {}, lambda s, mp: _wrap(ShipClass, "IsDying", mp), "stage"),
-    "instance_ship_IsDead": (
-        {}, lambda s, mp: _wrap(_odd(s), "IsDead", mp), "row"),
+_OVERRIDES = {
+    # (scene kwargs, patch(ships, mp) applied after the build)
+    "mod_ship_subclass": (dict(cls=_ModShip), None),
+    "mod_engine_subclass": (dict(ies_cls=_ModEngine), None),
+    "mod_pod_subclass": (dict(pod_cls=_ModPod), None),
     "base_ShipClass_SetVelocity": (
-        {}, lambda s, mp: _wrap(ShipClass, "SetVelocity", mp), "stage"),
+        {}, lambda s, mp: _wrap(ShipClass, "SetVelocity", mp)),
     "base_PhysicsObjectClass_SetVelocity": (
-        {}, lambda s, mp: _wrap(PhysicsObjectClass, "SetVelocity", mp),
-        "stage"),
+        {}, lambda s, mp: _wrap(PhysicsObjectClass, "SetVelocity", mp)),
     "base_ShipClass_IsImmobile": (
-        {}, lambda s, mp: _wrap(ShipClass, "IsImmobile", mp), "stage"),
+        {}, lambda s, mp: _wrap(ShipClass, "IsImmobile", mp)),
     "base_engine_IsOn": (
-        {}, lambda s, mp: _wrap(ImpulseEngineSubsystem, "IsOn", mp),
-        "stage"),
+        {}, lambda s, mp: _wrap(ImpulseEngineSubsystem, "IsOn", mp)),
     "base_pod_GetConditionPercentage": (
-        {}, lambda s, mp: _wrap(ShipSubsystem, "GetConditionPercentage", mp),
-        "stage"),
-    "subclass_patched_after_registration": (
-        dict(cls=_LaterShip),
-        lambda s, mp: _wrap(_LaterShip, "SetVelocity", mp), "row"),
+        {}, lambda s, mp: _wrap(ShipSubsystem, "GetConditionPercentage",
+                                mp)),
     "instance_ship_SetVelocity": (
-        {}, lambda s, mp: _wrap(_odd(s), "SetVelocity", mp), "row"),
+        {}, lambda s, mp: _wrap(_odd(s), "SetVelocity", mp)),
     "instance_ship_GetTranslate": (
-        {}, lambda s, mp: _wrap(_odd(s), "GetTranslate", mp), "row"),
+        {}, lambda s, mp: _wrap(_odd(s), "GetTranslate", mp)),
     "instance_engine_IsOn": (
         {}, lambda s, mp: _wrap(_odd(s).GetImpulseEngineSubsystem(), "IsOn",
-                                mp), "row"),
-    "instance_pod_GetConditionPercentage": (
-        {}, lambda s, mp: _wrap(
-            _odd(s).GetImpulseEngineSubsystem().GetChildSubsystem(1),
-            "GetConditionPercentage", mp), "row"),
+                                mp)),
 }
 
 
-@pytest.mark.parametrize("case", sorted(_PATCHES))
-def test_subclass_row_runs_python(monkeypatch, case):
-    """Review Focus 1: whatever overrides or patches the motion surface
-    still runs -- the row takes the Python path (the class flags, the
-    per-instance scan) or the whole stage does (the stock snapshot) -- and
-    the result is Python's, bit for bit. A class patched AFTER its ships
-    registered is seen too (the class watch re-pushes their flags)."""
-    kwargs, patch, expected = _PATCHES[case]
-    results = {}
-    for arm, env in (("native", {}), ("python", OFF)):
-        with monkeypatch.context() as mp:
-            App.g_kSetManager._sets.clear()
-            ships = _surface_scene(**kwargs)
-            _arm(env)
-            # One tick before the patch: the class watch sees the class
-            # stock, so a patch after it is a change it must notice.
-            ship_motion.tick_all_ship_motion(DT)
-            if patch is not None:
-                patch(ships, mp)
+@pytest.mark.parametrize("case", sorted(_OVERRIDES))
+def test_overrides_and_patches_are_not_called(monkeypatch, case):
+    """Review Focus 1, Appc contract (spec section 4.3): a subclass, a
+    base-class or instance patch, or a patched module function of the motion
+    surface was never seen by BC's engine. Kernel M never calls it, and the
+    stage's result is the stock scene's, bit for bit; no row goes to
+    Python."""
+    kwargs, patch = _OVERRIDES[case]
+    stock, _c = _run(_surface_scene, 4)
+    with monkeypatch.context() as mp:
+        App.g_kSetManager._sets.clear()
+        ships = _surface_scene(**kwargs)
+        if patch is not None:
+            patch(ships, mp)
+        nm.reset()
+        rows, calls = [], []
+        for _ in range(4):
             del _calls[:]
-            c0 = nm.counts()
-            rows = []
-            for _ in range(4):
-                ship_motion.tick_all_ship_motion(DT)
-                rows.append([_state(s) for s in ships])
-            c1 = nm.counts()
-            if arm == "native":
-                # The flags the watch pushed agree with the patched classes
-                # (the audit recomputes them from the classes as they are).
-                nc.audit_mirror()
-                assert nc.audit_failures() == []
-            delta = {
-                "python_rows": sum(c1["python_rows"].values())
-                - sum(c0["python_rows"].values()),
-                "patched_stages": c1["patched_stages"]
-                - c0["patched_stages"]}
-            results[arm] = (rows, list(_calls), delta)
-    (n_rows, n_calls, counts), (p_rows, p_calls, _p) = (results["native"],
-                                                         results["python"])
-    assert p_calls, "the patch is never called on the Python path"
-    assert n_calls == p_calls
-    assert n_rows == p_rows
-    if expected == "row":
-        assert counts["python_rows"] == 4, counts
-        assert counts["patched_stages"] == 0, counts
-    else:
-        assert counts["patched_stages"] == 4, counts
-
-
-class _HoldingWarp(WarpEngineSubsystem):
-    """A mod warp engine that always reads as sliding in: Python's
-    warp_state.is_arriving asks it, so the ship is passed over."""
-
-    def is_dewarp_driving(self):
-        _calls.append("mod is_dewarp_driving")
-        return True
-
-
-@pytest.mark.parametrize("how", ["subclass", "instance", "base_patch"])
-def test_warp_engine_is_dewarp_driving_override_runs(monkeypatch, how):
-    """The kernel answers warp_state.is_arriving from the row's `arriving`;
-    a warp engine whose is_dewarp_driving is not the stock one (its class,
-    an instance attribute, or a patch of WarpEngineSubsystem itself) sends
-    the row, or the stage, to Python, where it is asked."""
-    results = {}
-    for arm, env in (("native", {}), ("python", OFF)):
-        with monkeypatch.context() as mp:
-            App.g_kSetManager._sets.clear()
-            ships = _surface_scene()
-            odd = _odd(ships)
-            if how == "subclass":
-                odd.SetWarpEngineSubsystem(_HoldingWarp("Warp Engines"))
-            else:
-                odd.SetWarpEngineSubsystem(WarpEngineSubsystem("Warp Engines"))
-                we = odd.GetWarpEngineSubsystem()
-                if how == "instance":
-                    def holding():
-                        _calls.append("instance is_dewarp_driving")
-                        return True
-                    mp.setattr(we, "is_dewarp_driving", holding)
-                else:
-                    def holding_all(self):
-                        _calls.append("base is_dewarp_driving")
-                        return self is we
-                    mp.setattr(WarpEngineSubsystem, "is_dewarp_driving",
-                               holding_all)
-            _arm(env)
-            del _calls[:]
-            rows = []
-            for _ in range(3):
-                ship_motion.tick_all_ship_motion(DT)
-                rows.append([_state(s) for s in ships])
-            results[arm] = (rows, list(_calls), nm.counts())
-    (n_rows, n_calls, counts), (p_rows, p_calls, _p) = (results["native"],
-                                                         results["python"])
-    assert p_calls and n_calls == p_calls
-    assert n_rows == p_rows
-    # The odd ship was passed over (arriving) in both arms.
-    assert n_rows[0][1][1] == n_rows[-1][1][1]
-    if how == "base_patch":
-        assert counts["patched_stages"] == 3, counts
-    else:
-        assert counts["python_rows"] == {"Instance": 3}, counts
-
-
-class _WatchA(ShipClass):
-    pass
-
-
-class _WatchC(ShipClass):
-    pass
-
-
-def test_class_watch_restarts_on_a_new_seen_generation(monkeypatch):
-    """forget_rows clears native_combat._k2_seen and bumps its generation;
-    the class watch then starts again, even when the rebuilt list has the
-    same length and first class as before (here forced so), so a class
-    first seen after the rebuild is watched and a later patch of it is
-    obeyed."""
-    pSet = _set("S")
-    a = _ship("A", pSet, (0.01, 0.0, 0.0), cls=_WatchA)
-    _fly(a)
-    _arm({})
-    ship_motion.tick_all_ship_motion(DT)
-    seen = nc._k2_seen
-    assert _WatchA in seen
-    c = _ship("C", pSet, (0.0, 0.01, 0.0), cls=_WatchC)
-    _fly(c)
-    # The rebuilt list: the same length and first class, _WatchA's place
-    # now _WatchC's (as after forget_rows and a different registration
-    # order), and the generation forget_rows bumps.
-    rebuilt = [_WatchC if k is _WatchA else k for k in seen
-               if k is not _WatchC]
-    assert len(rebuilt) == nm._watch_seen[0] and rebuilt[0] is seen[0]
-    monkeypatch.setattr(nc, "_k2_seen", rebuilt)
-    monkeypatch.setattr(nc, "_seen_gen", nc._seen_gen + 1)
-    ship_motion.tick_all_ship_motion(DT)
-    calls = []
-    real = _WatchC.SetVelocity
-
-    def spy(self, v):
-        calls.append(self.GetName())
-        return real(self, v)
-
-    monkeypatch.setattr(_WatchC, "SetVelocity", spy)
-    ship_motion.tick_all_ship_motion(DT)
-    assert calls == ["C"]
-
-
-_FUNCTIONS = (
-    (drift, "step"), (ship_motion, "impulse_fractions"),
-    (ship_motion, "_integrate_rotation"), (ship_motion, "_effective_motion"),
-    (ship_motion, "_cap_keep"), (ship_motion, "_ramp_toward"),
-    (ship_motion, "step_vector_velocity"),
-    (ship_motion, "law_step_vector"), (ship_motion, "_no_thrust"),
-    (ship_motion, "_step_after_warp"),
-    (subsystems, "_is_offline"), (ship_death, "_out_of_action"),
-    (warp_state, "is_arriving"),
-)
-
-
-@pytest.mark.parametrize("module,name", _FUNCTIONS,
-                         ids=["%s.%s" % (m.__name__.rsplit(".", 1)[-1], n)
-                              for m, n in _FUNCTIONS])
-def test_patched_function_runs_the_stage_in_python(monkeypatch, module,
-                                                   name):
-    """A test's patch of a function the kernel stands in for (the stock
-    snapshot): the whole stage runs Python, so the patch is called."""
-    def build():
-        pSet = _set("S")
-        a = _ship("Flier", pSet, (0.01, 0.0, 0.0))
-        _fly(a)
-        b = _ship("Drifter", pSet, (0.0, 0.02, 0.0))
-        _drifting(b)
-        # No authored limits: its turn is _ramp_toward's, not the law's.
-        c = _ship("Unlimited", pSet, (0.0, 0.0, 0.03), engine=False)
-        _fly(c)
-        return [a, b, c]
-
-    ships = build()
-    _arm({})
-    orig = getattr(module, name)
-    seen = []
-
-    def wrapper(*a, **kw):
-        seen.append(name)
-        return orig(*a, **kw)
-
-    monkeypatch.setattr(module, name, wrapper)
-    for _ in range(3):
-        ship_motion.tick_all_ship_motion(DT)
-    assert seen
-    counts = nm.counts()
-    assert counts["patched_stages"] == 3, counts
-    assert counts["native_calls"] == 0, counts
-
-
-def test_constants_patched_run_the_stage_in_python(monkeypatch):
-    _set("S")
-    _arm({})
-    monkeypatch.setattr(ship_motion, "FALLBACK_MAX_ACCEL", 5.0)
-    assert not nm.enabled()
-    monkeypatch.undo()
-    assert nm.enabled()
+            native_motion.tick_all_ship_motion(DT)
+            calls.extend(_calls)        # the stage's calls, not the reads
+            rows.append([_state(s) for s in ships])
+        counts = nm.counts()
+    assert calls == []
+    assert rows == stock
+    assert counts["native_calls"] == 4, counts
+    assert _no_row(counts) == NO_ROW, counts
+    assert _refusals(counts) == {}, counts
 
 
 # ── Review Focus 3: the roster changes mid-stage ─────────────────────────────
-
-def _end_flight(ship, dt):
-    """The stand-in flight arrives: the real end, ET_IN_SYSTEM_WARP and
-    its handlers, inside the Python-owned row."""
-    ship._end_in_system_warp("arrived")
-    return True
-
 
 _handler_actions = []
 
@@ -588,7 +446,6 @@ _HANDLER = __name__ + "._on_in_system_warp"
 @pytest.fixture
 def _warp_handler(monkeypatch):
     del _handler_actions[:]
-    monkeypatch.setattr(warp_flight, "step", _end_flight)
     App.g_kEventManager.AddBroadcastPythonFuncHandler(
         App.ET_IN_SYSTEM_WARP, App.g_kEventManager, _HANDLER)
     yield
@@ -612,7 +469,7 @@ def test_handler_deletes_a_later_ship_mid_stage(_warp_handler):
         n = _ship("N", s2, (0.0, 0.0, 0.02))
         for s in (a, w, l1, l2, m, n):
             _fly(s)
-        w._insystem_warp_transit = _Flight()
+        _warp(w, 13.0)
         made = []
 
         def act():
@@ -638,8 +495,8 @@ def test_handler_deletes_a_later_ship_mid_stage(_warp_handler):
             ships.extend(ships.made)
 
     counts = _both(build, ticks=4, beat=beat)
-    assert counts["warp_rows"] == 1
-    assert counts["python_rows"] == {}
+    assert counts["motion_warp_rows"] == 1
+    assert _no_row(counts) == NO_ROW
 
 
 def test_handler_changes_the_player_mid_stage(_warp_handler):
@@ -655,7 +512,7 @@ def test_handler_changes_the_player_mid_stage(_warp_handler):
         for s in (p0, d1, d2):
             _drifting(s)
         _fly(w)
-        w._insystem_warp_transit = _Flight()
+        _warp(w, 13.0)
         App.Game_SetCurrentPlayer(p0)
         del _handler_actions[:]
         _handler_actions.append(lambda: App.Game_SetCurrentPlayer(d1))
@@ -666,85 +523,40 @@ def test_handler_changes_the_player_mid_stage(_warp_handler):
                                                else ships[2])
 
     counts = _both(build, ticks=3, beat=beat)
-    assert counts["warp_rows"] == 1
+    assert counts["motion_warp_rows"] == 1
     assert counts["native_calls"] == 4
-    assert counts["python_rows"] == {}
+    assert _no_row(counts) == NO_ROW
 
 
-def test_handler_patches_a_later_ship_mid_stage(_warp_handler):
-    """The handler shadows a later ship's SetVelocity with an instance
-    attribute: the Python loop calls it for that ship the same tick, so the
-    native stage must re-read the rest of the set after a Python-owned row
-    (its classes, handles and instance attributes), not use the set's first
-    reading."""
-    log = []
+def test_handler_reclassifies_a_later_ship_mid_stage(_warp_handler):
+    """The handler turns a later ship of the same set into a rock: Python's
+    re-scan of the set's tail leaves it out from that row on, and so does
+    the native walk (Stage 3c Task 7: the set index's rock flag, pushed by
+    the rock flag's writer, read again when the tail is re-scanned)."""
 
     def build():
         pSet = _set("S")
         a = _ship("A", pSet, (0.01, 0.0, 0.0))
         w = _ship("W", pSet, (0.0, 0.01, 0.0))
-        later = _ship("Later", pSet, (0.0, 0.0, 0.01))
-        for s in (a, w, later):
+        l1 = _ship("L1", pSet, (0.0, 0.0, 0.01))
+        l2 = _ship("L2", pSet, (0.02, 0.0, 0.0))
+        for s in (a, w, l1, l2):
             _fly(s)
-        w._insystem_warp_transit = _Flight()
+        _warp(w, 13.0)
 
-        def shadow():
-            real = later.SetVelocity
-
-            def spy(v):
-                log.append(("Later", len(log)))
-                return real(v)
-            later.SetVelocity = spy
+        def act():
+            _h._test_set_rock(l1, True)
         del _handler_actions[:]
-        _handler_actions.append(shadow)
-        return [a, w, later]
+        _handler_actions.append(act)
+        return [a, w, l1, l2]
 
     counts = _both(build, ticks=3)
-    # Each arm: the spy ran once a tick from the handler's tick on.
-    assert len(log) == 6
-    assert counts["python_rows"] == {"Instance": 3}, counts
+    assert counts["motion_warp_rows"] == 1
+    assert counts["native_calls"] == 4
+    assert _no_row(counts) == NO_ROW
 
 
-def test_handler_patches_a_function_mid_stage(_warp_handler, monkeypatch):
-    """The handler patches drift.step: the Python loop calls the patch for
-    every later drifter of that tick (this set's and the next set's), so the
-    native stage, seeing its snapshot differ after the Python-owned row,
-    runs the rest of the stage in Python."""
-    log = []
-    real = drift.step
-
-    def build():
-        s1, s2 = _set("S1"), _set("S2")
-        w = _ship("W", s1, (0.0, 0.01, 0.0))
-        _fly(w)
-        w._insystem_warp_transit = _Flight()
-        d1 = _ship("D1", s1, (0.01, 0.0, 0.0))
-        d2 = _ship("D2", s2, (0.0, 0.0, 0.01))
-        for s in (d1, d2):
-            _drifting(s)
-
-        def spy(obj, dt):
-            log.append(obj.GetName())
-            return real(obj, dt)
-
-        def patch():
-            monkeypatch.setattr(drift, "step", spy)
-        del _handler_actions[:]
-        _handler_actions.append(patch)
-        return [w, d1, d2]
-
-    def beat(t, ships):
-        if t == 0:
-            monkeypatch.setattr(drift, "step", real)
-
-    counts = _both(build, ticks=2, beat=beat)
-    # Each arm: the tick the handler ran, both drifters through the patch;
-    # the next tick (the patch still in place) the whole stage in Python.
-    assert log == ["D1", "D2", "D1", "D2"] * 2
-    assert counts["patched_stages"] == 2, counts
-
-
-# ── Review Focus 4: odd values take Python's path ────────────────────────────
+# ── Review Focus 4: odd values are refused ───────────────────────────────────
 
 def _odd_scene(write):
     def build():
@@ -759,95 +571,41 @@ def _odd_scene(write):
     return build
 
 
-def _space(value):
-    def write(ship):
-        ship._speed_setpoint = None
-        ship._target_angular_velocity_setpoint = None
-        _drifting(ship)
-        ship._angular_space = value
-    return write
+# The `_ODD` cases (a str frame, an int or bool speed, an int speed on a bare
+# ship) and test_odd_values_are_refused are gone since Stage 7c Task 2 (spec
+# 2026-11-18 stage 7c §10.4): the speed setpoint is owned and its setter
+# refuses those values, so no row can hold one for kernel M to refuse. They
+# moved to setter-refusal tests in tests/unit/test_stage7c_control_fields.py.
 
 
-_ODD = {
-    "frame_string_0": lambda s: setattr(
-        s, "_speed_setpoint", (3.0, TGPoint3(0.2, 1.0, -0.1), "0")),
-    "speed_int": lambda s: setattr(
-        s, "_speed_setpoint", (3, TGPoint3(0.2, 1.0, -0.1), MODEL)),
-    "speed_int_on_a_bare_ship": None,
-    "speed_bool": lambda s: setattr(
-        s, "_speed_setpoint", (True, TGPoint3(0.2, 1.0, -0.1), MODEL)),
-    "angular_space_half": _space(0.5),
-    "angular_space_string_0": _space("0"),
-}
-
-
-@pytest.mark.parametrize("case", sorted(_ODD))
-def test_odd_values_take_pythons_path(case):
-    """Review Focus 4 (Task 4's carry): values the mirror's encoders would
-    convert (float() of a speed, int() of a frame or an angular space)
-    where Python compares or keeps them as they are: such a row takes the
-    Python path, so branch, bits AND value types are Python's."""
-    write = _ODD[case]
-    if case == "speed_int_on_a_bare_ship":
-        def build():
-            pSet = _set("S")
-            ship = _ship("Odd", pSet, (0.0, 0.01, 0.0), engine=False)
-            ship._speed_setpoint = (3, TGPoint3(0.0, 1.0, 0.0), MODEL)
-            return [ship]
-    else:
-        build = _odd_scene(write)
-    counts = _both(build, ticks=4)
-    assert counts["python_rows"] == {"Unrepresentable": 4}, counts
+# The odd-`_angular_space` setter test is retired with its descriptor (C
+# runtime phase 2 Task 8): the frame is a member of the native record, set
+# by SetAngularVelocity's int(space) (objects_native.h).
 
 
 def test_odd_value_encodings():
-    """What the mirror holds: `_angular_space` is Python's own test's answer
-    (0 model, 1 world) for an int or a bool, of any size (a huge int no
-    longer drops the row), and 2 for anything else; a speed setpoint whose
-    speed is not a float or whose frame is not a number is unrepresentable
-    (six zeros). The audit agrees with each."""
+    """What the mirror holds: `_angular_space` is the exact int written
+    through SetAngularVelocity's int(space) (the native record's since C
+    runtime phase 2 Task 8; a bool or an integral float as its int).
+    (The speed setpoint half is gone since Stage 7c Task 2: its setter
+    refuses an odd value, tests/unit/test_stage7c_control_fields.py.) The
+    audit agrees."""
     pSet = _set("S")
     ship = _ship("Enc", pSet, (0.0, 0.0, 0.0))
 
     def dump():
-        return _h.combat_dump(ship.__dict__["_nslot"])
+        return _h.combat_dump(handle_of(ship))
 
-    for value, held in ((0, 0), (1, 1), (False, 0), (True, 1), (5, 1),
-                        (-3, 1), (2 ** 70, 1), (0.0, 2), (0.5, 2), ("0", 2),
-                        (None, 2)):
-        ship._angular_space = value
+    spin = TGPoint3(0.0, 0.0, 0.0)
+    for value, held in ((0, 0), (1, 1), (False, 0), (True, 1), (5, 5),
+                        (-3, -3), (2 ** 62, 2 ** 62), (0.0, 0), (7.0, 7)):
+        PhysicsObjectClass.SetAngularVelocity(ship, spin, value)
         assert dump()["_angular_space"] == held, value
-        assert "_nslot" in ship.__dict__
-    d = TGPoint3(0.0, 1.0, 0.0)
-    for sp, ok in (((1.5, d, 0), True), ((1.5, d, 1.0), True),
-                   ((1.5, d, True), True), ((float("nan"), d, 0), True),
-                   ((1, d, 0), False), ((True, d, 0), False),
-                   (("1.5", d, 0), False), ((1.5, d, "0"), False),
-                   ((1.5, d, None), False)):
-        ship._speed_setpoint = sp
-        got = dump()["_speed_setpoint"]
-        assert (len(got) == 5) is ok, sp
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+        assert obj_members.get(ship, "_angular_space") == held and \
+            type(obj_members.get(ship, "_angular_space")) is int, value
 
 
-def test_a_string_speed_raises_as_python_does():
-    """A string speed: Python raises in the ramp; so does the native stage
-    (the row is handed back and raises there), and the rows before it moved
-    in both."""
-    results = {}
-    for arm, env in (("native", {}), ("python", OFF)):
-        App.g_kSetManager._sets.clear()
-        ships = _odd_scene(lambda s: setattr(
-            s, "_speed_setpoint", ("3", TGPoint3(0.0, 1.0, 0.0), MODEL)))()
-        _arm(env)
-        with pytest.raises(TypeError) as err:
-            ship_motion.tick_all_ship_motion(DT)
-        results[arm] = (str(err.value), [_state(s) for s in ships])
-    assert results["native"] == results["python"]
-
-
-def test_nan_speed_flies_natively_with_pythons_bits():
+def test_nan_speed_flies_natively_with_the_recorded_bits():
     def build():
         pSet = _set("S")
         ship = _ship("Nan", pSet, (0.01, 0.0, 0.0))
@@ -855,10 +613,11 @@ def test_nan_speed_flies_natively_with_pythons_bits():
         ship.SetTargetAngularVelocityDirect(TGPoint3(float("nan"), 0.1, 0.0))
         return [ship]
     counts = _both(build, ticks=4)
-    assert counts["python_rows"] == {}
+    assert _no_row(counts) == NO_ROW
+    assert _refusals(counts) == {}
 
 
-# ── Review Focus 5: the switch ───────────────────────────────────────────────
+# ── The mixed scene, the audit ───────────────────────────────────────────────
 
 def _mixed_scene():
     pSet = _set("S")
@@ -874,7 +633,11 @@ def _mixed_scene():
     return ships
 
 
-def test_switch_off_is_todays_loop(monkeypatch):
+def test_kernel_m_runs_the_mixed_stage_as_recorded(monkeypatch):
+    """The mixed scene (30 ticks): kernel M runs the stage, one kernel call
+    a tick, and equals, bit for bit, the stage all in Python (the frozen
+    oracle's run, recorded under the oracle's own test's name, which this
+    test replays literally: no re-record)."""
     calls = []
     real = _h.combat_motion_step
 
@@ -883,49 +646,18 @@ def test_switch_off_is_todays_loop(monkeypatch):
         return real(*a, **kw)
 
     monkeypatch.setattr(_h, "combat_motion_step", spy)
-    off, counts = _run(_mixed_scene, 5, OFF)
-    assert not calls
-    assert counts["native_calls"] == 0
-    assert not nm.enabled()
-    # Today's loop, by hand.
-    App.g_kSetManager._sets.clear()
-    ships = _mixed_scene()
-    rows = []
-    for _ in range(5):
-        for s in list(iter_non_rock_ships()):
-            ship_motion._step_ship_motion(s, DT)
-        rows.append([_state(s) for s in ships])
-    assert rows == off
+    native, _n = _run(_mixed_scene, 30)
+    assert len(calls) == 30
+    _hold(native, "test_native_motion_driver.py::"
+                  "test_the_oracle_runs_the_stage_in_python")
 
 
-def test_switch_toggled_between_ticks_is_continuous():
-    """Native, Python, native (configure between ticks) equals all-Python,
-    every tick by .hex(), and the mirror audits clean throughout."""
-    python, _c = _run(_mixed_scene, 30, OFF)
-    App.g_kSetManager._sets.clear()
-    ships = _mixed_scene()
-    rows = []
-    for t in range(30):
-        nm.configure(OFF if 10 <= t < 20 else {})
-        assert nm.enabled() is not (10 <= t < 20)
-        ship_motion.tick_all_ship_motion(DT)
-        rows.append([_state(s) for s in ships])
-        nc.audit_mirror()
-        assert nc.audit_failures() == [], t
-    assert rows == python
-    assert nm.counts()["native_calls"] == 20
-
-
-def test_audit_clean_with_native_motion(monkeypatch, tmp_path):
-    """120 GameLoop ticks of combat_stress under DAUNTLESS_NATIVE_AUDIT=1
-    (the mirror audited every tick), native motion on: clean, and the
-    kernel flew the stage."""
+def test_native_motion_flies_combat_stress(monkeypatch, tmp_path):
+    """120 GameLoop ticks of combat_stress: the kernel flew the stage,
+    nothing went to Python and nothing was refused."""
     from tests.helpers import bc_assets, headless_mission
     bc_assets.require_game_dir("data/Models/Ships/Galaxy")
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
-    monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
-    monkeypatch.delenv("DAUNTLESS_NATIVE_MOTION", raising=False)
-    monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", "8")
     nc.reset()
     App.g_kTimerManager._time = 0.0
@@ -938,64 +670,42 @@ def test_audit_clean_with_native_motion(monkeypatch, tmp_path):
     host_loop._reset_sensor_state()
     step_memo.forget()
     loop = GameLoop()
-    assert nc.audit_enabled()
-    assert nm.enabled()
     for _ in range(120):
         loop.tick()
-    assert nc.audit_failures() == [], nc.audit_failures()
     counts = nm.counts()
     assert counts["native_calls"] >= 120, counts
-    assert counts["patched_stages"] == 0, counts
+    assert _no_row(counts) == NO_ROW, counts
+    assert _refusals(counts) == {}, counts
 
 
 # ── A raise out of the kernel ────────────────────────────────────────────────
 
-def test_a_compute_raise_resyncs_and_runs_nothing_more(monkeypatch):
-    """Task 4's carry: a raise out of the kernel that is not its stop (the
-    GIL probe's throw stands in for a bad_alloc) may lose the write log of
-    rows it committed. The driver resyncs the stage's rows from Python,
-    runs nothing more this tick (no row is run twice) and re-raises; the
-    next tick flies on, the mirror audits clean."""
-    flown = []
-
-    def spy(ship, dt):
-        flown.append(ship.GetName())
-        return True
-
-    monkeypatch.setattr(warp_flight, "step", spy)
-    ships = _warp_scene()
-    _arm({})
-    ship_motion.tick_all_ship_motion(DT)
+def test_a_compute_raise_propagates_and_runs_nothing_more(_warp_handler):
+    """A raise out of the kernel that is not its stop (the GIL probe's throw
+    stands in for a bad_alloc) propagates: the rows the kernel committed
+    stay committed (the rows own their fields), nothing more runs this tick,
+    and the next tick flies on; the mirror audits clean. The throw is armed
+    by the handler of W's END post (its arrival on the second tick), so it
+    lands on the kernel call after W's warp row."""
+    ships = _warp_scene(ahead=20.0)     # arrives on the second tick
+    nm.reset()
+    native_motion.tick_all_ship_motion(DT)
     before = [_state(s) for s in ships]
-    # The second kernel call of the tick (after W's warp row) throws.
-    real = _h.combat_motion_step
-    n = [0]
-
-    def arm_second(*a, **kw):
-        n[0] += 1
-        if n[0] == 2:
-            _h.combat_gil_probe_arm(True, throw_site=5)
-        return real(*a, **kw)
-
-    monkeypatch.setattr(_h, "combat_motion_step", arm_second)
+    _handler_actions.append(
+        lambda: _h.combat_gil_probe_arm(True, throw_site=5))
     try:
         with pytest.raises(RuntimeError, match="thrown in compute"):
-            ship_motion.tick_all_ship_motion(DT)
+            native_motion.tick_all_ship_motion(DT)
     finally:
         _h.combat_gil_probe_arm(False)
         _h.combat_gil_probe_take()
+        del _handler_actions[:]
     after = [_state(s) for s in ships]
     assert after[0] != before[0]        # A: flown in the first segment
+    assert after[1] != before[1]        # W: its warp row flew (and arrived)
     assert after[2] == before[2]        # C: never run, natively or not
-    assert flown == ["W", "W"]
-    assert nm.counts()["raised"] == 1
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-    monkeypatch.setattr(_h, "combat_motion_step", real)
-    ship_motion.tick_all_ship_motion(DT)
+    native_motion.tick_all_ship_motion(DT)
     assert [_state(s) for s in ships][2] != before[2]
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def test_kernel_time_is_recorded_as_motion_kernel_under_gl_motion():
@@ -1003,16 +713,15 @@ def test_kernel_time_is_recorded_as_motion_kernel_under_gl_motion():
     the frame profiler as `motion.kernel`, a child of `gl.motion`, its calls
     the stage's kernel calls; the accumulator is empty after the stage."""
     from engine.core import frame_profiler as fp
-    ships = _warp_scene()
-    ships[1]._insystem_warp_transit = None
-    _arm({})
+    ships = _warp_scene(flight=False)
+    nm.reset()
     fp.set_enabled(True, native=False)
     try:
         for _ in range(3):
             fp.begin_frame()
             fp.mark("sim")
             with fp.scope("gl.motion"):
-                ship_motion.tick_all_ship_motion(DT)
+                native_motion.tick_all_ship_motion(DT)
             fp.end_frame()
             assert fp.calls().get("motion.kernel") == 1, fp.calls()
             assert fp.parents()["motion.kernel"] == "gl.motion"
@@ -1023,51 +732,333 @@ def test_kernel_time_is_recorded_as_motion_kernel_under_gl_motion():
     assert nm.counts()["native_calls"] == 3
 
 
-def test_roster_matches_iter_non_rock_ships():
-    """The driver's own per-set roster is iter_non_rock_ships' order."""
+def _roster_scene():
+    """Three sets whose ``_sets`` order is not the order the set index first
+    saw them; a ship under two identifiers of one set and in a second set; a
+    rock made before its set held it, a ship reclassified to a rock while
+    held; a member that is not a ship."""
+    from engine.rocks.rock import RockClass_Create
+    s3 = _set("S3")                     # first in _sets, filled last
     s1, s2 = _set("S1"), _set("S2")
-    made = [_ship("A", s1, (0.0, 0.0, 0.0)), _ship("B", s2, (1.0, 0.0, 0.0)),
-            _ship("C", s1, (2.0, 0.0, 0.0))]
-    assert made
-    roster = [s for pSet in nm._sets_now()
-              for s in nm._ships_of(nm._set_objects(pSet))]
-    assert roster == list(iter_non_rock_ships())
+    a = _ship("A", s1, (0.0, 0.0, 0.0))
+    b = _ship("B", s2, (1.0, 0.0, 0.0))
+    rock = RockClass_Create(1.0, name="Rock")
+    s1.AddObjectToSet(rock, "Rock")
+    c = _ship("C", s1, (2.0, 0.0, 0.0))
+    s1.AddObjectToSet(a, "A2")           # A under two identifiers
+    s3.AddObjectToSet(b, "B3")           # B in a second set
+    thing = PhysicsObjectClass()
+    s3.AddObjectToSet(thing, "Thing")
+    d = _ship("D", s3, (3.0, 0.0, 0.0))
+    turned = _ship("Turned", s2, (4.0, 0.0, 0.0))
+    _h._test_set_rock(turned, True)
+    # S1 popped and re-added: last in _sets; S2 overwritten: keeps its slot.
+    App.g_kSetManager._sets.pop("S1")
+    App.g_kSetManager._sets["S1"] = s1
+    App.g_kSetManager._sets["S2"] = s2
+    return a, b, c, d, rock, turned
+
+
+def _carried(obj):
+    h = handle_of(obj)
+    return -1 if h is None else h
+
+
+def test_roster_matches_python_order():
+    """The native rosters (combat_roster) are iter_ships' and
+    iter_non_rock_ships' own: g_kSetManager._sets order, then each set's
+    _objects slot order with multiplicity, rocks and non-ships left out by
+    the set index's per-object flags (spec 2026-11-14 section 4.5), each
+    row's handle the one its native base carries."""
+    from engine.appc.ship_iter import iter_ships
+    a, b, c, d, rock, turned = _roster_scene()
+    want = list(iter_non_rock_ships())
+    assert want == [b, d, b, a, c, a]   # S3, S2, S1: the scene is what it says
+    got = _h.combat_roster("non_rock_ships")
+    assert [o for o, _h_ in got] == want
+    assert [h for _o, h in got] == [_carried(o) for o in want]
+    every = list(iter_ships())
+    assert rock in every and turned in every
+    got = _h.combat_roster("ships")
+    assert [o for o, _h_ in got] == every
+    assert [h for _o, h in got] == [_carried(o) for o in every]
+
+
+def test_motion_walk_follows_the_native_roster(monkeypatch):
+    """The motion stage's rows are the non-rock roster's, in its order:
+    every ship of the roster scene stepped (a ship listed twice, twice),
+    the rocks never, bit-equal to the oracle's stage (recorded)."""
+    def build():
+        ships = list(_roster_scene()[:4])
+        for i, s in enumerate(ships):
+            _fly(s, speed=1.0 + i, spin=(0.1 * i, -0.2, 0.05))
+        return ships
+
+    counts = _both(build, ticks=3)
+    assert counts["native_calls"] == 9, counts       # one per set, per tick
 
 
 def test_stage_rows_split_the_driver_cost():
-    """gl.motion's children name where the driver's time goes: the stock
-    check, the prep walk, the binding (motion.step), the kernel's compute,
-    the tractor step and the publish."""
+    """gl.motion's children name where the driver's time goes: the binding
+    (motion.step: the native roster walk and the kernel calls), the
+    kernel's compute, the tractor step and the publish. The Python prep walk
+    (motion.prep) is gone with the Python roster (Stage 3c, Task 7)."""
     from engine.core import frame_profiler as fp
-    _warp_scene()[1]._insystem_warp_transit = None
-    _arm({})
+    _warp_scene(flight=False)
+    nm.reset()
     fp.set_enabled(True, native=False)
     try:
         fp.begin_frame()
         fp.mark("sim")
         with fp.scope("gl.motion"):
-            ship_motion.tick_all_ship_motion(DT)
+            native_motion.tick_all_ship_motion(DT)
         fp.end_frame()
         parents = fp.parents()
     finally:
         fp.set_enabled(False, native=False)
         fp.reset()
-    for row in ("motion.check", "motion.prep", "motion.step",
-                "motion.kernel", "motion.tractors", "motion.publish"):
+    for row in ("motion.step", "motion.kernel", "motion.tractors",
+                "motion.publish"):
         assert parents.get(row) == "gl.motion", (row, parents)
+    assert "motion.check" not in parents
+    assert "motion.prep" not in parents
 
 
-def test_a_patched_stage_says_so_once(monkeypatch, capsys):
-    """The first stage a patch sends to Python logs the patched name once;
-    later stages stay quiet."""
-    _mixed_scene()
-    _arm({})
-    orig = ship_motion._cap_keep
-    monkeypatch.setattr(ship_motion, "_cap_keep",
-                        lambda *a, **kw: orig(*a, **kw))
+def test_a_refusal_says_so_once(capsys):
+    """The first refusal of a reason logs once; later ones stay quiet and
+    are counted. (A reason that can still happen since Stage 7c Task 2:
+    DroppedRef, the impulse engine row-less via forget_rows; the str frame
+    it used is refused at the setter now.)"""
+    def odd(ship):
+        forget_row(ship.GetImpulseEngineSubsystem())
+    _odd_scene(odd)()
+    nm.reset()
+    once_log.forget()
     capsys.readouterr()
     for _ in range(3):
-        ship_motion.tick_all_ship_motion(DT)
+        native_motion.tick_all_ship_motion(DT)
     err = capsys.readouterr().err
-    assert err.count("kernel M: engine.appc.ship_motion._cap_keep is patched") == 1, err
-    assert nm.counts()["patched_stages"] == 3
+    assert err.count("kernel M: refused 'Odd' (DroppedRef)") == 1, err
+    assert _refusals(nm.counts()) == {"dropped_ref": 3}
+
+
+# ── No switch; refusals; row-less rows (Stage 3c, Task 6) ────────────────────
+
+def test_no_switch():
+    """DAUNTLESS_NATIVE_MOTION is gone (spec 2026-11-14 §4.3): no configure
+    or enabled, and no engine module names the variable."""
+    assert not hasattr(nm, "configure")
+    assert not hasattr(nm, "enabled")
+    root = pathlib.Path(__file__).resolve().parents[2] / "engine"
+    named = [str(p) for p in sorted(root.rglob("*.py"))
+             if "DAUNTLESS_NATIVE_MOTION" in p.read_text(encoding="utf-8")]
+    assert named == []
+
+
+def test_row_less_ship_holds_still():
+    """Review Focus 4, Stage 3e Task 6: a ship with no row (row-less via
+    forget_rows (3e Task 6)) is refused every tick (motion_refusals
+    no_row): it holds still (there is no Python motion body to run: Stage
+    3e Task 11 deleted it); the other ships fly natively."""
+    pSet = _set("S")
+    ship = _ship("NoRow", pSet, (0.01, 0.0, 0.0))
+    _fly(ship)
+    other = _ship("Other", pSet, (0.0, 0.02, 0.0))
+    _fly(other)
+    forget_row(ship)
+    assert handle_of(ship) is None
+    nm.reset()
+    p0 = _pose(ship)
+    r0 = ship.GetWorldRotation().as_tuple()
+    o0 = _pose(other)
+    for _ in range(30):
+        native_motion.tick_all_ship_motion(DT)
+    assert _pose(ship) == p0
+    assert ship.GetWorldRotation().as_tuple() == r0
+    assert _pose(other) != o0
+    counts = nm.counts()
+    assert _refusals(counts) == {"no_row": 30}, counts
+    assert "motion_python_rows" not in counts
+
+
+def test_fallback_refused():
+    """Where the deleted Python row raised (a spin whose squares underflow
+    to a zero rate; an infinite spin under a turn goal: math.cos(inf)), the
+    kernel refuses the row (spec §8 item 1): counted under
+    motion_refusals["fall_back"], the ship's pose and fields unchanged that
+    tick, and the stage goes on."""
+    pSet = _set("S")
+    drifter = _ship("Tiny", pSet, (0.01, 0.0, 0.0))
+    drifter.SetAngularVelocity(TGPoint3(1e-200, 0.0, 0.0), WORLD)
+    spinner = _ship("Spinner", pSet, (0.0, 0.02, 0.0), engine=False)
+    spinner.SetSpeed(1.0, TGPoint3(0.0, 1.0, 0.0), MODEL)
+    spinner.TurnTowardLocation(TGPoint3(100.0, 0.0, 0.0))
+    ship_members.put(spinner, _current_angular_velocity=TGPoint3(float("inf"), 0.0, 0.0))
+    after = _ship("After", pSet, (0.0, 0.0, 0.03))
+    _fly(after)
+    nm.reset()
+    before = [_state(s) for s in (drifter, spinner, after)]
+    native_motion.tick_all_ship_motion(DT)
+    got = [_state(s) for s in (drifter, spinner, after)]
+    assert got[0] == before[0]
+    assert got[1] == before[1]
+    assert got[2] != before[2]              # the stage went on
+    counts = nm.counts()
+    assert counts["motion_refusals"]["fall_back"] == 2, counts
+    assert _no_row(counts) == NO_ROW, counts
+
+
+def test_patched_motion_method_ignored(monkeypatch):
+    """Appc contract (spec §4.3): a patch of a motion method kernel M stands
+    in for (ShipClass.GetWorldRotation) was never seen by BC's engine, and
+    does not change the native step's output."""
+    def run(patch):
+        App.g_kSetManager._sets.clear()
+        ships = _mixed_scene()
+        nm.reset()
+        with monkeypatch.context() as mp:
+            if patch:
+                mp.setattr(ShipClass, "GetWorldRotation",
+                           lambda self: TGMatrix3())
+            for _ in range(5):
+                native_motion.tick_all_ship_motion(DT)
+        return [_state(s) for s in ships], nm.counts()
+
+    stock, _c = run(False)
+    patched, counts = run(True)
+    assert patched == stock
+    assert counts["native_calls"] == 5, counts
+    assert _no_row(counts) == NO_ROW, counts
+
+
+# ── Fix round 1 (Stage 3e Task 6): dropped impulse refs; a row-less ship
+# mid-set ──────────────────────────────────────────────────────────────────
+
+def _held_still(ship, ticks=30):
+    """`ticks` stages; asserts `ship` did not move; the counts."""
+    nm.reset()
+    p0 = _pose(ship)
+    r0 = ship.GetWorldRotation().as_tuple()
+    for _ in range(ticks):
+        native_motion.tick_all_ship_motion(DT)
+    assert _pose(ship) == p0
+    assert ship.GetWorldRotation().as_tuple() == r0
+    return nm.counts()
+
+
+@pytest.mark.parametrize("what", ["engine", "pod"])
+def test_dropped_impulse_ref_is_refused(what):
+    """A ship whose impulse engine (or one of its pods) has no row
+    (row-less via forget_rows (3e Task 6): the ref pushes as -2) is a
+    refusal every tick, motion_refusals["dropped_ref"] (Stage 3e Task 6;
+    before, the live Python row flew it): it holds still."""
+    pSet = _set("S")
+    ship = _ship("Dropped", pSet, (0.01, 0.0, 0.0))
+    _fly(ship)
+    ies = ship.GetImpulseEngineSubsystem()
+    forget_row(ies if what == "engine" else ies.GetChildSubsystem(1))
+    assert handle_of(ship) is not None
+    counts = _held_still(ship)
+    assert _refusals(counts) == {"dropped_ref": 30}, counts
+
+
+def test_dropped_pod_property_is_refused():
+    """Final fix wave (M-5), Stage 3e Task 6: a pod whose `_property` the
+    mirror cannot name (it pushes as -2) is met inside impulse_fractions,
+    past ies_of's engine and pod checks. It is the same case as a row-less
+    engine or pod ref: a dropped_ref refusal, the ship held still. Since C
+    runtime phase 2 Task 7 a property template always has its record (a
+    native object: forget_rows keeps it), so the -2 is a `_property` that is
+    no template at all."""
+    pSet = _set("S")
+    ship = _ship("PodProp", pSet, (0.01, 0.0, 0.0))
+    _fly(ship)
+    pod = ship.GetImpulseEngineSubsystem().GetChildSubsystem(1)
+
+    class _NoTemplate:
+        """A `_property` that is no property template (a mod's object)."""
+
+    pod.SetProperty(_NoTemplate())
+    assert _h.combat_dump(handle_of(pod))["_property"] \
+        == nc.REF_UNREPRESENTABLE
+    counts = _held_still(ship)
+    assert _refusals(counts) == {"dropped_ref": 30}, counts
+
+
+def test_row_less_ship_mid_set():
+    """A row-less ship between two native rows: refused (no_row), and the
+    walk goes on past it in the same kernel call, so the ship after it is
+    stepped natively exactly once that tick, bit-equal to the oracle's
+    stage over the other ships (recorded)."""
+    def build():
+        ships = _odd_scene(lambda s: None)()
+        forget_row(ships[1])        # row-less via forget_rows (3e Task 6)
+        return ships
+
+    ships = build()
+    nm.reset()
+    gone = _state(ships[1])
+    native = []
+    for _ in range(5):
+        native_motion.tick_all_ship_motion(DT)
+        native.append([_state(s) for k, s in enumerate(ships) if k != 1])
+    counts = nm.counts()
+    assert _refusals(counts) == {"no_row": 5}, counts
+    assert counts["native_calls"] == 5, counts          # one segment a tick
+    assert _state(ships[1]) == gone
+    # The oracle over the same scene, the row-less ship left out (what the
+    # refusal stands for: it holds still): recorded.
+    _hold(native)
+    # One tick: one kernel call, no stop.
+    seen = []
+    real = _h.combat_motion_step
+
+    def spy(player_of, dt):
+        out = real(player_of, dt)
+        _refused, calls, warp_rows, collected = out
+        seen.append((calls, warp_rows, collected))
+        return out
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(_h, "combat_motion_step", spy)
+        native_motion.tick_all_ship_motion(DT)
+    assert seen == [(1, 0, 0)], seen
+
+
+def test_the_stages_check_the_set_manager_natively(monkeypatch):
+    """Review M-9: the motion, rock drift, tractor and publish stages check
+    that App.g_kSetManager is the registered manager with dict reads in
+    C++ (as the AI roster does), so a tick whose manager is current makes
+    no Python call of sets.current_manager_sync; a replaced manager is
+    still registered before the walk, which then flies the new manager's
+    ships."""
+    from engine.appc import sets as sets_mod
+    from engine.appc.sets import SetManager
+    from engine.rocks import motion as rock_motion
+    calls = []
+    real = sets_mod.current_manager_sync
+
+    def spy():
+        calls.append(1)
+        return real()
+    monkeypatch.setattr(sets_mod, "current_manager_sync", spy)
+    pSet = _set("S")
+    ship = _ship("Here", pSet, (0.01, 0.0, 0.0))
+    _fly(ship)
+    real()                                  # the current manager registered
+    native_motion.tick_all_ship_motion(DT)
+    rock_motion.tick_all(DT)
+    assert calls == []
+    old = App.g_kSetManager
+    try:
+        monkeypatch.setattr(App, "g_kSetManager", SetManager())
+        other = _ship("There", _set("N"), (0.02, 0.0, 0.0))
+        _fly(other)
+        p0 = _pose(other)
+        native_motion.tick_all_ship_motion(DT)
+        assert calls, "a replaced manager was not synced"
+        assert sets_mod._current_manager is App.g_kSetManager
+        assert _pose(other) != p0           # the new manager's ship flew
+    finally:
+        monkeypatch.setattr(App, "g_kSetManager", old)
+        sets_mod.register_current_manager(old)

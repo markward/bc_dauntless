@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -127,7 +128,7 @@ std::string sibling_specular_filename(std::string_view fname) {
 }
 
 /// Interior sibling policy (spec 2026-10-08-bridge-emitters §9.2/§9.3): the
-/// directories probed for a `_rough`/`_metal`/`_normal` sibling of
+/// directories probed for a `_orm`/`_normal` sibling of
 /// `resolved_albedo`. Policy OFF (every ship load) keeps today's behaviour:
 /// probe every entry of ctx.texture_search_paths. Policy ON: a STOCK albedo
 /// (its directory IS the last entry of texture_search_paths -- game_asset_dirs
@@ -171,12 +172,10 @@ struct TextureLoadResult {
     /// sibling "<basename>_normal.tga" found on disk beside it.
     std::unordered_map<std::uint32_t, int> sibling_normal_for_image;
     /// NIF link_id of a non-derived NiImage -> Model::textures index of a
-    /// sibling "<basename>_rough.tga" found on disk beside it (bridge PBR
-    /// roughness map; spec 2026-10-08-bridge-emitters §9.2).
-    std::unordered_map<std::uint32_t, int> sibling_rough_for_image;
-    /// Same as sibling_rough_for_image for "<basename>_metal.tga" (bridge PBR
-    /// metalness map).
-    std::unordered_map<std::uint32_t, int> sibling_metal_for_image;
+    /// sibling "<basename>_orm.tga" found on disk beside it (bridge PBR
+    /// map: R occlusion, G roughness, B metalness; spec
+    /// 2026-10-08-bridge-emitters §9.2).
+    std::unordered_map<std::uint32_t, int> sibling_orm_for_image;
     /// Same for the emissive siblings "<basename>_emissive.tga" (default /
     /// green), "_emissive_y" (yellow alert), "_emissive_r" (red alert).
     /// Probed on INTERIOR loads only (ctx.interior_sibling_policy).
@@ -202,6 +201,23 @@ struct TextureLoadResult {
     std::unordered_map<std::uint32_t, fs::path> lottie_json_for_link;
 };
 
+/// The previous model's texture for `key` (ModelBuildContext::previous), or
+/// nullptr: no previous model, or it never decoded that file.
+const Model::TextureFile* previous_texture_file(const ModelBuildContext& ctx,
+                                                const std::string& key) {
+    if (ctx.previous == nullptr) return nullptr;
+    const auto it = ctx.previous->texture_files.find(key);
+    if (it == ctx.previous->texture_files.end()) return nullptr;
+    if (it->second.index < 0 ||
+        it->second.index >= static_cast<int>(ctx.previous->textures.size()))
+        return nullptr;
+    return &it->second;
+}
+
+void note_failed_file(const ModelBuildContext& ctx, const fs::path& file) {
+    if (ctx.failed_files) ctx.failed_files->push_back(file.filename().string());
+}
+
 /// Walk all NiImage blocks; load + decode + upload referenced TGAs or NIF
 /// image files (or embedded NiRawImageData). Returns: nif block index of NiImage -> Model::textures index.
 TextureLoadResult load_all_textures(
@@ -226,6 +242,9 @@ TextureLoadResult load_all_textures(
         // sibling policy to an unresolved path).
         fs::path resolved_albedo;
         bool albedo_decoded = false;  // real file decoded, not the checkerboard
+        // A reload's found-but-undecodable albedo: the previous model's
+        // texture for the same file, used in place of the checkerboard.
+        const Model::TextureFile* kept_albedo = nullptr;
         if (ctx.skip_texture_decode) {
             decoded = make_checkerboard();
         } else try {
@@ -257,15 +276,36 @@ TextureLoadResult load_all_textures(
             // Substitute a visible checkerboard and carry on so geometry always
             // renders and the offending texture is obvious both on-screen and
             // in the log.
+            // Found but not decoded (a half-written export), as opposed to
+            // missing: reported, and a reload keeps what the file last gave.
+            if (!resolved_albedo.empty()) {
+                note_failed_file(ctx, resolved_albedo);
+                kept_albedo = previous_texture_file(
+                    ctx, texture_file_key(resolved_albedo, false));
+            }
             std::fprintf(stderr,
-                "[model_build] NiImage block %u ('%s'): %s; substituting "
-                "checkerboard\n",
+                "[model_build] NiImage block %u ('%s'): %s; %s\n",
                 i,
                 (img->use_external != 0 ? img->file_name.c_str() : "<embedded>"),
-                e.what());
+                e.what(),
+                kept_albedo ? "keeping the previous texture"
+                            : "substituting checkerboard");
             decoded = make_checkerboard();
         }
-        Texture tex = upload(decoded, /*generate_mipmaps=*/true);
+        const bool albedo_rgba = kept_albedo
+            ? kept_albedo->rgba
+            : (albedo_decoded && decoded.format == Image::Format::RGBA8);
+        Texture tex = kept_albedo
+            ? ctx.previous->textures[static_cast<std::size_t>(kept_albedo->index)].share()
+            : upload(decoded, /*generate_mipmaps=*/true);
+        // The kept texture IS the file's last good decode: from here on it
+        // counts as decoded (panel sources, the glow-alpha rule).
+        if (kept_albedo) albedo_decoded = true;
+        if (ctx.interior_sibling_policy && albedo_decoded && !resolved_albedo.empty()) {
+            model.texture_files.emplace(
+                texture_file_key(resolved_albedo, false),
+                Model::TextureFile{static_cast<int>(model.textures.size()), albedo_rgba});
+        }
         // Key by the NIF block's *link ID* (the value other blocks store
         // in their cross-references), not the array index. BC NIFs use
         // arbitrary 8-digit link IDs that don't equal the block array
@@ -281,7 +321,7 @@ TextureLoadResult load_all_textures(
         }
         if (img->use_external != 0 && filename_is_glow(img->file_name)) {
             out.glow_image_links.insert(link_id);
-            if (albedo_decoded && decoded.format == Image::Format::RGBA8) {
+            if (albedo_rgba) {
                 out.glow_alpha_image_links.insert(link_id);
             }
         }
@@ -327,30 +367,31 @@ TextureLoadResult load_all_textures(
                 // through to black_fallback in the renderer.
             }
 
-            // Sibling normal / roughness / metalness maps. Split resolve
-            // from decode so a missing file (the common case) stays silent
-            // while a corrupt one is reported. The probe directory set
-            // depends on the interior sibling policy (sibling_dirs_for) --
+            // Sibling normal / ORM / emissive maps. Split resolve from
+            // decode so a missing file (the common case) stays silent while
+            // a corrupt one is reported. The probe directory set depends on
+            // the interior sibling policy (sibling_dirs_for) --
             // ctx.texture_search_paths, byte-identical to today, when the
             // policy is off (every ship load); computed once per image
-            // since all three suffixes share the same albedo.
+            // since every suffix shares the same albedo.
             struct SiblingMapProbe {
                 const char*                              suffix;
                 std::unordered_map<std::uint32_t, int>*  sink;
                 bool                                      reconstruct_z;
             };
             // The emissive siblings (task 17) are interior-only: a ship load
-            // probes exactly the three maps it always has.
+            // probes only those before kFirstEmissiveProbe (normal, ORM).
+            constexpr std::size_t kFirstEmissiveProbe = 2;
             const SiblingMapProbe all_probes[] = {
                 {"_normal", &out.sibling_normal_for_image, /*reconstruct_z=*/true},
-                {"_rough",  &out.sibling_rough_for_image,  false},
-                {"_metal",  &out.sibling_metal_for_image,  false},
+                {"_orm",    &out.sibling_orm_for_image,    false},
                 {"_emissive",   &out.sibling_emissive_for_image,   false},
                 {"_emissive_y", &out.sibling_emissive_y_for_image, false},
                 {"_emissive_r", &out.sibling_emissive_r_for_image, false},
                 {"_emissive_s", &out.sibling_emissive_s_for_image, false},
             };
-            const std::size_t probe_count = ctx.interior_sibling_policy ? 7 : 3;
+            const std::size_t probe_count = ctx.interior_sibling_policy
+                ? std::size(all_probes) : kFirstEmissiveProbe;
             const auto sibling_dirs = resolved_albedo.empty()
                 ? ctx.texture_search_paths
                 : sibling_dirs_for(ctx, resolved_albedo);
@@ -393,11 +434,13 @@ TextureLoadResult load_all_textures(
                     // No sibling on disk. Most models have none.
                 }
                 if (!found) continue;
-                if (lottie && pi >= 3) {
+                if (lottie && pi >= kFirstEmissiveProbe) {
                     if (!set_aside.empty()) set_aside += ", ";
                     set_aside += map_path.filename().string();
                     continue;
                 }
+                const std::string map_key =
+                    texture_file_key(map_path, probe.reconstruct_z);
                 try {
                     auto map_bytes = read_file(map_path);
                     Image map_decoded = decode_tga(map_bytes);
@@ -409,11 +452,31 @@ TextureLoadResult load_all_textures(
                     Texture map_tex = upload(map_decoded, true);
                     const int map_idx = static_cast<int>(model.textures.size());
                     (*probe.sink)[link_id] = map_idx;
+                    if (ctx.interior_sibling_policy) {
+                        model.texture_files.emplace(map_key, Model::TextureFile{
+                            map_idx, map_decoded.format == Image::Format::RGBA8});
+                    }
                     model.textures.push_back(std::move(map_tex));
                 } catch (const std::exception& e) {
+                    note_failed_file(ctx, map_path);
+                    // A reload keeps the map this file last decoded to.
+                    if (const auto* kept = previous_texture_file(ctx, map_key)) {
+                        const int map_idx = static_cast<int>(model.textures.size());
+                        (*probe.sink)[link_id] = map_idx;
+                        model.texture_files.emplace(
+                            map_key, Model::TextureFile{map_idx, kept->rgba});
+                        model.textures.push_back(
+                            ctx.previous->textures[static_cast<std::size_t>(kept->index)]
+                                .share());
+                        std::fprintf(stderr,
+                            "[model_build] sibling map '%s': %s; keeping the "
+                            "previous texture\n",
+                            map_name.c_str(), e.what());
+                        continue;
+                    }
                     // SKIP, do not substitute the checkerboard the base-texture
-                    // path uses: a checkerboard bound as a normal/rough/metal
-                    // map is violent garbage lighting input, not a legible
+                    // path uses: a checkerboard bound as a normal / ORM /
+                    // emissive map is violent garbage lighting input, not a legible
                     // error. The stage stays empty and the hull renders
                     // exactly as it does today.
                     std::fprintf(stderr,
@@ -534,9 +597,9 @@ MaterialInputs gather_material_inputs(
     const std::unordered_map<std::uint32_t, int>& sibling_specular_for_image,
     const std::unordered_set<std::uint32_t>& normal_image_links,
     const std::unordered_map<std::uint32_t, int>& sibling_normal_for_image,
-    const std::unordered_map<std::uint32_t, int>& sibling_rough_for_image,
-    const std::unordered_map<std::uint32_t, int>& sibling_metal_for_image,
-    const LinkResolver& resolver)
+    const std::unordered_map<std::uint32_t, int>& sibling_orm_for_image,
+    const LinkResolver& resolver,
+    bool added)
 {
     MaterialInputs in;
     in.image_to_texture = &image_to_texture;
@@ -545,9 +608,11 @@ MaterialInputs gather_material_inputs(
     in.sibling_specular_for_image = &sibling_specular_for_image;
     in.normal_image_links = &normal_image_links;
     in.sibling_normal_for_image = &sibling_normal_for_image;
-    in.sibling_rough_for_image = &sibling_rough_for_image;
-    in.sibling_metal_for_image = &sibling_metal_for_image;
+    in.sibling_orm_for_image = &sibling_orm_for_image;
 
+    // An added shape takes only its OWN texture: texture and multi-texture
+    // properties on ancestors are skipped (spec 2026-11-18 added shapes §5).
+    bool own_links = true;
     auto consider = [&](std::uint32_t link) {
         auto idx = resolver.resolve(link);
         if (idx == LinkResolver::kInvalidIndex) return;
@@ -559,11 +624,13 @@ MaterialInputs gather_material_inputs(
         if (auto* p = std::get_if<nif::NiMaterialProperty>(&b)) {
             if (!in.material) in.material = p;
         } else if (auto* p = std::get_if<nif::NiTextureProperty>(&b)) {
+            if (added && !own_links) return;
             if (!in.texture) {
                 in.texture = p;
                 in.texture_link_id = link;
             }
         } else if (auto* p = std::get_if<nif::NiMultiTextureProperty>(&b)) {
+            if (added && !own_links) return;
             if (!in.multi_texture) in.multi_texture = p;
         } else if (auto* p = std::get_if<nif::NiAlphaProperty>(&b)) {
             if (!in.alpha) in.alpha = p;
@@ -575,6 +642,7 @@ MaterialInputs gather_material_inputs(
     };
 
     for (auto link : shape.av.property_links) consider(link);
+    own_links = false;
 
     if (shape_block_index >= f.block_ids.size()) return in;
     std::uint32_t cur_id = f.block_ids[shape_block_index];
@@ -941,6 +1009,10 @@ std::string sibling_map_filename(std::string_view fname, std::string_view suffix
     return stem + std::string(suffix) + ext;
 }
 
+std::string texture_file_key(const std::filesystem::path& file, bool reconstructed_z) {
+    return file.string() + (reconstructed_z ? "|z" : "");
+}
+
 std::string sibling_normal_filename(std::string_view fname) {
     return sibling_map_filename(fname, "_normal");
 }
@@ -1100,6 +1172,7 @@ Model build_model(const nif::File& f, const ModelBuildContext& ctx) {
         MeshCpu cpu;
         std::string shape_name;
         int block = -1;
+        bool added = false;
         glm::mat4 to_model{1.0f};
         bool has_authored_normals = true;
         std::vector<glm::vec4> source_colours;  // NIF float colours; only for normal-less shapes
@@ -1138,8 +1211,10 @@ Model build_model(const nif::File& f, const ModelBuildContext& ctx) {
             tex_result.sibling_specular_for_image,
             tex_result.normal_image_links,
             tex_result.sibling_normal_for_image,
-            tex_result.sibling_rough_for_image,
-            tex_result.sibling_metal_for_image, resolver);
+            tex_result.sibling_orm_for_image, resolver,
+            std::binary_search(f.added_shape_blocks.begin(),
+                               f.added_shape_blocks.end(),
+                               static_cast<std::uint32_t>(i)));
         mat_inputs.image_filename_for_link = &tex_result.image_filename_for_link;
         mat_inputs.glow_alpha_image_links = &tex_result.glow_alpha_image_links;
         mat_inputs.sibling_emissive_for_image = &tex_result.sibling_emissive_for_image;
@@ -1311,6 +1386,9 @@ Model build_model(const nif::File& f, const ModelBuildContext& ctx) {
         pm.cpu = std::move(cpu);
         pm.shape_name = shape->av.obj.name;
         pm.block = static_cast<int>(i);
+        pm.added = std::binary_search(f.added_shape_blocks.begin(),
+                                      f.added_shape_blocks.end(),
+                                      static_cast<std::uint32_t>(i));
         pm.to_model = shape_verts_for_sampling.back().to_model;
         pm.has_authored_normals = data->has_normals;
         if (data->authored_edges) pm.authored = &*data->authored_edges;
@@ -1352,11 +1430,13 @@ Model build_model(const nif::File& f, const ModelBuildContext& ctx) {
             mesh.set_cpu_data(std::move(pm.cpu));
             mesh.set_shape_name(pm.shape_name);
             mesh.set_source_block(pm.block);
+            mesh.set_added(pm.added);
             model.meshes.push_back(std::move(mesh));
         } else {
             Mesh mesh = mesh_upload(std::move(pm.cpu));
             mesh.set_shape_name(pm.shape_name);
             mesh.set_source_block(pm.block);
+            mesh.set_added(pm.added);
             model.meshes.push_back(std::move(mesh));
         }
     }

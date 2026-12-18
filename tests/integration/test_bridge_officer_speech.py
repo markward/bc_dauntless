@@ -8,8 +8,9 @@ STButton.SendActivationEvent (engine/ui/crew_menu_panel.py), so these tests
 click the same way. Speech is asserted at crew_speech.emit — the single
 funnel every CharacterAction speak type routes through (engine/appc/ai.py).
 """
+from tests.helpers import watcher_members
+from tests.helpers import sub_members as _sm
 import re
-import sys
 
 import pytest
 
@@ -19,40 +20,15 @@ from engine.appc import crew_speech
 from engine.appc.planet import Planet_Create
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass_Create
-from engine.appc.target_menu import _reset_target_menu_singleton
-from engine.appc.tg_ui import st_widgets
 from engine.appc.windows import TacticalControlWindow
 from engine.bridge_officers import configure_bridge_officers, announce_course_set
-from engine.core.game import Game, Episode, Mission, _set_current_game
-from engine.sdk_ui.widgets.ship_display import (
-    _reset_create_count as _reset_ship_display,
-)
+from engine.core.game import _set_current_game
+# The shared fresh world (also DELETES the previous world's sets, as a
+# swap does; this file's own copy only dropped them).
+from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.bc_assets import require_game_asset
 
 _HELM_HANDLERS = "Bridge.HelmCharacterHandlers"
-
-
-def _fresh_world():
-    # Mirrors tests/integration/test_bridge_menu_activation.py::_fresh_world.
-    TacticalControlWindow._instance = None
-    _reset_target_menu_singleton()
-    st_widgets._reset_module_state()
-    _reset_ship_display()
-    App.g_kSetManager._sets.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
-    game = Game()
-    episode = Episode()
-    mission = Mission()
-    episode.SetCurrentMission(mission)
-    game.SetCurrentEpisode(episode)
-    _set_current_game(game)
-    for name in list(sys.modules):
-        mod = sys.modules[name]
-        if name.startswith("Bridge.") and "StubModule" in type(mod).__name__:
-            sys.modules.pop(name)
-    return game
 
 
 def _loaded_world(monkeypatch):
@@ -74,8 +50,8 @@ def _make_player_world():
     for sub in (player.GetSensorSubsystem(),
                 player.GetImpulseEngineSubsystem(),
                 player.GetWarpEngineSubsystem()):
-        sub._condition = 100.0
-        sub._max_condition = 100.0
+        _sm.put(sub, _condition=100.0)
+        _sm.put(sub, _max_condition=100.0)
     # Real ships always carry a hull (SetupProperties builds it from the
     # hardpoint HullProperty); Brex.ConfigureForShip dereferences it.
     from engine.appc.subsystems import HullSubsystem
@@ -112,11 +88,11 @@ def _helm_menu():
 
 
 def _button(menu, label):
-    for child in menu._children:
+    for child in _sm.get(menu, '_children'):
         if getattr(child, "GetLabel", lambda: None)() == label:
             return child
     raise AssertionError(
-        "no %r in %r" % (label, [c.GetLabel() for c in menu._children]))
+        "no %r in %r" % (label, [c.GetLabel() for c in _sm.get(menu, '_children')]))
 
 
 def _capture_speech(monkeypatch):
@@ -201,8 +177,8 @@ def test_configure_wires_brex_without_error(bridge_world):
     # Brex.py:110-123; EngineerCharacterHandlers adds its own copy on top).
     shields = player.GetShields().GetShieldWatcher(6)
     hull = player.GetHull().GetCombinedPercentageWatcher()
-    assert len(shields._checks) >= 7
-    assert len(hull._checks) >= 7
+    assert len(watcher_members.get(shields)["checks"]) >= 7
+    assert len(watcher_members.get(hull)["checks"]) >= 7
 
     # End-to-end id match: the broadcast handler AttachMenuToEngineer
     # registered listens under the SAME int the watcher range-check events
@@ -218,10 +194,10 @@ def test_configure_wires_brex_without_error(bridge_world):
              player.GetPowerSubsystem().GetBackupBatteryWatcher(),
              ".BackupBatteryLevelChange")):
         et = getattr(App, et_name)
-        registered = App.g_kEventManager._broadcast_handlers.get(et, [])
+        registered = App.g_kEventManager.GetBroadcastHandlers().get(et, [])
         assert any(qn == eng + handler for _dest, qn, _target in registered), et_name
         assert any(ev.GetEventType() == et
-                   for _t, _d, ev in watcher._checks.values()), et_name
+                   for _t, _d, ev in watcher_members.get(watcher)["checks"].values()), et_name
 
 
 def test_configure_registers_helm_handlers(bridge_world):
@@ -236,17 +212,17 @@ def test_configure_registers_helm_handlers(bridge_world):
                    (App.ET_SET_COURSE, ".SetCourse"),
                    (App.ET_DOCK, ".HelmDock"),
                    (App.ET_ALL_STOP, ".AllStop")):
-        assert helm._handlers.get(et, []).count(_HELM_HANDLERS + fn) == 1
+        assert helm.GetInstanceHandlers(et).count(_HELM_HANDLERS + fn) == 1
     orbit = helm.GetSubmenuW("Orbit Planet")
-    assert orbit._handlers.get(App.ET_ORBIT_PLANET, []).count(
+    assert orbit.GetInstanceHandlers(App.ET_ORBIT_PLANET).count(
         _HELM_HANDLERS + ".OrbitPlanet") == 1
 
     # Once per load: a second configure (AttachMenuToHelm self-detaches, and
     # the Communicate shim remove-then-adds) must not double-register.
     configure_bridge_officers(bridge, player)
-    assert helm._handlers.get(App.ET_ALL_STOP, []).count(
+    assert helm.GetInstanceHandlers(App.ET_ALL_STOP).count(
         _HELM_HANDLERS + ".AllStop") == 1
-    assert helm._handlers.get(App.ET_COMMUNICATE, []).count(
+    assert helm.GetInstanceHandlers(App.ET_COMMUNICATE).count(
         "engine.bridge_officers.CommunicateToReport") == 1
 
 
@@ -332,22 +308,22 @@ def test_quickbattle_late_player_wires_officers_via_set_player(monkeypatch):
         from engine.bridge_officers import wire_after_mission_load
         wire_after_mission_load()
         helm = _helm_menu()
-        assert helm._handlers.get(App.ET_ALL_STOP, []).count(
+        assert helm.GetInstanceHandlers(App.ET_ALL_STOP).count(
             _HELM_HANDLERS + ".AllStop") == 0   # nothing wired at load
 
         s, player, haven = _make_player_world()
         game.SetPlayer(player)                  # battle start
 
-        assert helm._handlers.get(App.ET_ALL_STOP, []).count(
+        assert helm.GetInstanceHandlers(App.ET_ALL_STOP).count(
             _HELM_HANDLERS + ".AllStop") == 1
 
         # Battle restart: a NEW player ship, SetPlayer again — officers
         # re-wire to it without double registration.
         s2, player2, _ = _make_player_world()
         game.SetPlayer(player2)
-        assert helm._handlers.get(App.ET_ALL_STOP, []).count(
+        assert helm.GetInstanceHandlers(App.ET_ALL_STOP).count(
             _HELM_HANDLERS + ".AllStop") == 1
-        assert helm._handlers.get(App.ET_COMMUNICATE, []).count(
+        assert helm.GetInstanceHandlers(App.ET_COMMUNICATE).count(
             "engine.bridge_officers.CommunicateToReport") == 1
 
         calls = _capture_speech(monkeypatch)
@@ -375,5 +351,5 @@ def test_one_station_raising_does_not_silence_the_others(bridge_world,
     assert isinstance(results["Felix"], RuntimeError)
     assert results["Kiska"] is None, results["Kiska"]
     helm = _helm_menu()
-    assert helm._handlers.get(App.ET_ALL_STOP, []).count(
+    assert helm.GetInstanceHandlers(App.ET_ALL_STOP).count(
         _HELM_HANDLERS + ".AllStop") == 1

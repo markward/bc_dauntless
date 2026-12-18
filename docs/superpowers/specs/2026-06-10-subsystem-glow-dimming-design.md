@@ -22,6 +22,16 @@ Unified three-state behaviour for all three:
 - **Disabled** (`IsDisabled()` and not `IsDestroyed()`) → **continuous flicker**.
 - **Destroyed** (`IsDestroyed()`) → **off** (a brief blow-out flicker, then dark).
 
+> **Amended 2026-11-13 (Mark's ruling): a fourth state, Offline.** A
+> subsystem with no power goes dark with the destroyed look: its power
+> slider at exactly 0% (`GetPowerPercentageWanted() == 0.0`, on the
+> subsystem or on the system it belongs to), or a radiation outage on
+> either. Precedence: destroyed, then offline, then disabled. Partial power
+> changes nothing. Emitter lights on such a subsystem go off too. Running
+> lights keep the condition-only rule (`subsystem_glow.condition_state`).
+> Implemented on the native App layer Stage 2 branch (`glow_state`, its
+> native twin in `render_feed.cc`).
+
 This replaces warp's current behaviour (dim to a 0.08 residual with a 0.4 s
 flicker on the disable edge, for disabled-or-destroyed alike).
 

@@ -653,8 +653,7 @@ class DecalsPaneMixin:
     @staticmethod
     def _decal_part_names(ship) -> set:
         from engine.appc import articulation
-        return {articulation._part_name(q)
-                for q in articulation.parts_for_ship(ship)}
+        return {q.GetName() for q in articulation.parts_for_ship(ship)}
 
     @staticmethod
     def _decal_under_part(entry: dict, parts: set) -> bool:

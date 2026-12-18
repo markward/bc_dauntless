@@ -23,6 +23,7 @@ import pytest
 
 from engine.ui import ship_property_viewer as spv
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers.art_ship import ArtShip
 
 # BOTH wings. The K arm of the lock reads every part of the rig, so a
 # fixture that can only stage one of them cannot express "every pose is the
@@ -46,7 +47,7 @@ class _FakeSubsystem:
         return 0
 
 
-class _FakeShip:
+class _FakeShip(ArtShip):
     def GetHull(self):
         return _FakeSubsystem()
 
@@ -195,6 +196,7 @@ def test_an_emptied_part_is_DELETED_from_the_file():
     part whose every node was removed does not come back from the file on
     reload. (The transition alone says nothing: it belongs to the anchor.)"""
     from engine.appc import hardpoint_override_writer as writer
+    from tests.helpers import override_source
     edits = spv.part_save_edits({
         "left wing": {"anchor": None, "transition": 2.0, "poses": {},
                       "break": None},
@@ -211,7 +213,7 @@ def test_an_emptied_part_is_DELETED_from_the_file():
         writer.set_part(models, "birdofprey", name, calls)
     text = writer.emit(models)
     assert '"left wing"' not in text
-    again = writer.read_models_from_source(text)
+    again = override_source.read_models_from_source(text)
     assert set(again["birdofprey"]["__parts__"]) == {"head"}
 
 

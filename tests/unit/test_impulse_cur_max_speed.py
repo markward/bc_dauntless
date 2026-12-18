@@ -38,7 +38,8 @@ Full-condition ground truth is the q16 live object-graph walk
 undamaged Shuttle 4.0 GU/s — both equal the authored MaxSpeed
 (galaxy.py:785, shuttle.py:37).
 """
-from engine.appc.ship_motion import _effective_motion
+from tests.helpers import sub_members as _sm
+from tests.helpers.motion_limits import effective_motion as _effective_motion
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem, ShipSubsystem
 
@@ -156,8 +157,8 @@ def test_starved_reactor_does_not_reduce_reported_speed():
     (+0x94/+0x98). A ship whose reactor cannot feed the engines still reports
     full speed for its requested setting."""
     ies = _ship_with_engines(6.3, 3).GetImpulseEngineSubsystem()
-    ies._power_factor = 0.25      # received/normal — deliberately ignored
-    ies._efficiency = 0.25
+    _sm.put(ies, _power_factor=0.25)      # received/normal — deliberately ignored
+    _sm.put(ies, _efficiency=0.25)
     _assert_speed_gups(ies, 6.3)
 
 

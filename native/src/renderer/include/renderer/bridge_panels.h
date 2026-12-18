@@ -51,6 +51,17 @@ public:
     /// and an image has been uploaded for it.
     GLuint live_texture(unsigned long long handle, const assets::Model& model,
                         int panel_index) const;
+    /// live_texture() with the size of that texture's top level (0 x 0 when
+    /// there is none): the live image is sized by the bridge quality, not by
+    /// the still it replaces, so anything that picks a mip level of it
+    /// (a projecting spot's softness) must use this size.
+    struct LiveImage {
+        GLuint tex = 0;
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+    };
+    LiveImage live_image(unsigned long long handle, const assets::Model& model,
+                         int panel_index) const;
 
     /// Once per frame, before any bridge render: reallocates entries whose
     /// size for `q` changed, uploads finished frames of the entry's size

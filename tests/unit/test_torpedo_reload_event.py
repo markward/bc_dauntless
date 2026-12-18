@@ -8,10 +8,12 @@ ET_TORPEDO_FIRED is deliberately NOT covered here -- it is blocked on probe q12.
 Episode7.TorpedoFired destroys the event's GetDestination() subsystem on a 10%
 roll, so a wrong Destination destroys the wrong subsystem.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
+from tests.helpers.torpedo_fixtures import reload_step
 
 
 @pytest.fixture
@@ -34,11 +36,11 @@ def test_reload_broadcasts_with_the_tube_as_destination(clock):
     _arm(system)    # a ship and a slot-0 script: tubes launch
     system.TurnOn()
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = 40.0
-    tube._immediate_delay = 0.25
-    tube._max_ready = 1
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _immediate_delay=0.25)
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
 
@@ -53,7 +55,7 @@ def test_reload_broadcasts_with_the_tube_as_destination(clock):
     assert seen == []                     # nothing yet
 
     clock(140.0)
-    tube.UpdateReload(0.0)
+    reload_step(tube, 0.0)
 
     assert tube.GetNumReady() == 1
     assert len(seen) == 1

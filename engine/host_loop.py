@@ -16,13 +16,17 @@ import os as _os_mod
 
 from engine import renderer as r
 from engine import host_io
+from engine import hull_visibility
 from engine import paths as _paths
 from engine import mods as _mods
 from engine.appc.ship_iter import (
     iter_set_objects as _iter_set_objects,
-    iter_ships as _iter_ships,
     iter_active_ships as _iter_active_ships,
 )
+import _dauntless_host as _native_host  # required (native App layer 4a)
+# Imported for its side effect: it pushes the ship draw distance to the
+# native scene reconcile (Stage 11+12 Task D3, render_reconcile_configure).
+from engine.systems import render_scope as _render_scope  # noqa: F401
 import engine.dev_keybindings as dev_keybindings
 import engine.dev_mode as dev_mode
 import engine.dev_nebula_dials as dev_nebula_dials
@@ -88,7 +92,6 @@ from engine.appc import (
     hit_vfx,
     particles,
     ship_death,
-    beam_blockers,
     camera_shake,
     hit_feedback,
     combat,
@@ -98,9 +101,6 @@ from engine.appc import (
 )
 from engine.appc import effect_queue as _effect_queue
 from engine.appc import explosion_lights as _explosion_lights
-# Imported early on purpose: its import-time snapshot of the engine's App
-# surface must precede any mod or test patch (engine/appc/ai_native.py).
-from engine.appc import ai_native as _ai_native  # noqa: F401
 from engine.appc import native_combat as _native_combat
 from engine.appc import native_motion as _native_motion
 from engine.appc import target_menu as _target_menu_mod
@@ -115,22 +115,14 @@ import time as _time_mod
 # combat is imported as a module (not `from combat import apply_hit`) so call
 # sites read combat.apply_hit at call time — tests monkeypatch that attribute.
 from engine.core import step_memo
-from engine.appc.sensor_detection import can_detect, clear_undetectable_player_lock
+from engine.appc.sensor_detection import clear_undetectable_player_lock
 from engine import units as _units
 from engine.systems import frames as _frames
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.ships import ShipClass
 from engine.appc.ship_death import _out_of_action as _oa
+from engine.appc import native_render_feed as _nrf
 from engine.appc import glow_maps as _glow_maps
-from engine.appc import passive_state, passive_weapons
-from engine.appc.ship_motion import _effective_motion, _cap_keep, step_vector_velocity, law_step_vector, _no_thrust
-from engine.appc.subsystems import (
-    _emitter_in_arc,
-    _is_offline,
-    _resolve_bank_aim_world,
-    impulse_online_fraction,
-)
-from engine.appc.weapon_subsystems import _same_set
 
 
 def _project_root_for_cef():
@@ -267,9 +259,51 @@ def _pump_music(dt) -> None:
 def _frame_clock() -> float:
     """The wall clock run() measures each frame's length with. A function so
     a test can drive the loop at a chosen frame rate
-    (tests/host/test_frame_rate_independence.py)."""
-    import time
-    return time.monotonic()
+    (tests/host/test_frame_rate_independence.py). With
+    DAUNTLESS_FIXED_CLOCK_STEP=<seconds> it returns n * step on its n-th call,
+    the Python half of the render clock's fixed step. The switch is read at
+    the first call, never at import, and kept for the process.
+
+    The real clock is time.perf_counter, NEVER time.monotonic: before Python
+    3.13, monotonic on Windows is GetTickCount64 and only advances in
+    15.625 ms steps, so every frame between two ticks measured 0 s. Past 64 fps
+    most frames then moved nothing (no input, no sim, frozen interpolation)
+    and the FPS meter, which dropped zero-length frames, read exactly 64.
+    DAUNTLESS_FRAME_CLOCK=monotonic brings the old clock back for an A/B run
+    (diagnosis only); the clock in use is logged once to stderr."""
+    global _fixed_clock_calls, _fixed_clock_step, _real_frame_clock
+    step = _fixed_clock_step
+    if step is None:
+        raw = _os_mod.environ.get("DAUNTLESS_FIXED_CLOCK_STEP")
+        step = _fixed_clock_step = float(raw) if raw else 0.0
+    if step:
+        _fixed_clock_calls += 1
+        return _fixed_clock_calls * step
+    clock = _real_frame_clock
+    if clock is None:
+        clock = _real_frame_clock = _pick_real_frame_clock()
+    return clock()
+
+
+def _pick_real_frame_clock():
+    """The real frame clock: perf_counter, or the A/B override. Logs which,
+    with the OS implementation and resolution Python reports for it."""
+    name = _os_mod.environ.get("DAUNTLESS_FRAME_CLOCK", "").strip().lower()
+    if name not in ("monotonic", "perf_counter"):
+        name = "perf_counter"
+    info = _time_mod.get_clock_info(name)
+    print("[frame-clock] %s (%s, resolution %.3g s)"
+          % (name, info.implementation, info.resolution),
+          file=sys.stderr, flush=True)
+    return getattr(_time_mod, name)
+
+
+_fixed_clock_calls = 0
+# DAUNTLESS_FIXED_CLOCK_STEP as _frame_clock read it at its first call: None
+# until then, 0.0 for the real clock.
+_fixed_clock_step = None
+# The real clock function _frame_clock chose at its first real call.
+_real_frame_clock = None
 
 
 def tick_audio(*, camera_position, camera_forward, camera_up, dt, player,
@@ -292,7 +326,7 @@ def tick_audio(*, camera_position, camera_forward, camera_up, dt, player,
     scene_scope.set_active_frame(_frames.frame_of(viewed).key if viewed is not None else None)
     # Guide §9, in order: (1) attached emitters from their nodes,
     # (2) the nearest-≤4 hum allocator, (3) the listener from the active camera.
-    attached_sources.pump(dt if source_dt is None else source_dt)
+    attached_sources.pump(dt if source_dt is None else source_dt, viewed)
     hum_allocator.maybe_update(camera_position, _time_mod.monotonic())
     # Dev-only diagnostic (F8-toggled, --developer only): a single boolean
     # short-circuit inside maybe_report keeps this out of the 60 Hz hot path
@@ -641,6 +675,46 @@ def _poll_fire_keys(host, input_map) -> None:
     ), suppress=suppress)
 
 
+# Target-selection actions -> the WC code DefaultKeyboardBinding binds for
+# each (DefaultKeyboardBinding.py:129-133, KS_KEYDOWN):
+#   T -> ET_INPUT_TARGET_NEXT, Y -> _PREV, U -> _NEAREST,
+#   I -> _NEXT_ENEMY, J -> _TARGETS_ATTACKER
+# handled on the TCW by TacticalInterfaceHandlers (:55-59).
+_TARGET_KEY_ACTIONS: tuple = (
+    ("target_next",       "WC_T"),
+    ("target_prev",       "WC_Y"),
+    ("target_nearest",    "WC_U"),
+    ("target_next_enemy", "WC_I"),
+    ("target_attacker",   "WC_J"),
+)
+
+
+def _poll_target_keys(host, input_map) -> None:
+    """Forward the target-selection keys (T/Y/U/I/J by default) into
+    g_kInputManager, through the binding path.
+
+    Before this poller those keys only went down the raw ET_KEYBOARD stream
+    (_poll_raw_keyboard -> _emit_raw), which skips the binding translation,
+    so the stock ET_INPUT_TARGET_* events never fired (issue #47).  Same
+    shape as _poll_fire_keys: the physical key comes from `input_map`, the
+    WC code feeding BC's binding table stays fixed.  The handlers only
+    select a target (SetTarget), so unlike the flight keys there is no
+    host-side driver for them to fight.
+
+    Suppressed under ALT, CTRL *and* Shift.  ALT/CTRL: the chord poller owns
+    those (Ctrl+T is BC's ET_INPUT_CLEAR_TARGET, Alt+T the tractor).  Shift:
+    in BC Shift+T arrives as WC_CAPS_T, which is not bound to targeting, and
+    the chord poller already delivers that code; cycling the target as well
+    would be a second meaning for the same press.
+    """
+    import App  # deferred: module-top import reorders sound-manager init
+    alt, ctrl, shift = _modifier_state(host)
+    _poll_key_table(
+        tuple((input_map.code(aid), getattr(App, wc_name))
+              for aid, wc_name in _TARGET_KEY_ACTIONS),
+        suppress=(alt or ctrl or shift))
+
+
 # Keys the general raw poller must never claim: bare modifiers (the chord
 # poller owns modified presses, and BC has no WC entry for a lone Alt/Ctrl/
 # Shift/Super anyway).  Everything else the host exposes that our WC table also
@@ -691,9 +765,10 @@ def _raw_key_pairs(host) -> tuple:
 
 
 def _owned_glfw_keys(input_map) -> set:
-    """GLFW codes already forwarded by _poll_fire_keys / _poll_function_keys.
+    """GLFW codes already forwarded by _poll_fire_keys / _poll_function_keys /
+    _poll_target_keys.
 
-    Those two pollers go through _emit, which ALREADY raw-dispatches, and they
+    Those pollers go through _emit, which ALREADY raw-dispatches, and they
     share _fn_key_prev with us — forwarding their keys here would both
     double-deliver the keystroke and corrupt the shared edge cache.
 
@@ -706,6 +781,7 @@ def _owned_glfw_keys(input_map) -> set:
         "talk_helm", "talk_tactical", "talk_xo",
         "talk_science", "talk_engineering",
     )}
+    owned.update(input_map.code(aid) for aid, _wc in _TARGET_KEY_ACTIONS)
     _keys = getattr(host_io._h, "keys", None)
     if _keys is not None:
         owned.add(getattr(_keys, "KEY_F6", -1))
@@ -911,61 +987,80 @@ def _resend_articulated_running_lights(r, session, ship, iid, phase) -> None:
         r.set_running_lights(iid, list(sent), phase)
 
 
-def _push_running_lights(r, session, hidden_iids=(), preview_iids=()) -> None:
+def _push_running_lights(r, session, preview_iids=(), cloak_ran=False) -> None:
     """Per-frame running-light brightness + dials (spec §4.3). Level folds in
     death, power-plant state and the live cloak fraction; a vanished ship, or
     one whose hull the host loop hides, is sent 0. No lit ships => no calls.
 
     The pass ignores the instance's visible flag on purpose (a cloaking hull
-    is hidden while its lights fade), so every OTHER hull hide must be
-    mirrored here or the lights float on their own: `session.scope_hidden`,
-    the warp-transit hide (`session.warp_hidden_iids`, recorded by
-    `_sync_instance_transforms` where it hides them) and `hidden_iids` — the
-    bridge-view player hide, as returned by `_apply_bridge_player_visibility`.
+    is hidden while its lights fade), so every OTHER hull hide must darken
+    the lights or they float on their own. Since native App layer Stage
+    11+12 Task D2 that holds by construction: the native item D reads the
+    hide mask (native/src/host/hide_mask.h, engine.hull_visibility's
+    reasons) with a constant exclusion of two reasons. Cloak is left out
+    because the lights fade as 1 - frac instead (`running_lights.level_for`);
+    the Ship Property Viewer is left out because its hologram previews the
+    lights (OUR design). Everything else, the render scope, warp transit and
+    bridge view included, darkens them.
 
     `preview_iids` are the instances the open Ship Property Viewer is
     previewing lights on (SPV running-lights spec §3.5): their articulated
     re-send is skipped, or the SPV's own pose forcing would overwrite the
     preview with the spawn lights. Closing the SPV restores them
     (`_restore_running_lights`). Empty outside the SPV.
+
+    `cloak_ran` is `_push_cloak_refraction`'s result: the cloak item ran
+    this frame, so the native item D (engine/appc/native_render_feed.py,
+    native App layer Stage 2) reads each level from the combat mirror and
+    the cloak fraction the item left on the ship's roster entry. Without it
+    every ship runs `_running_level_python`, as do gated and SPV-previewed
+    ships (a row-less one is refused: level 0.0; Stage 3e Task 6).
     """
     lit = getattr(session, "ship_running_lights", None)
     if not lit:
         return
     import App  # deferred, as elsewhere in this module (sound-manager init order)
-    from engine.appc import running_lights, running_light_dials
+    from engine.appc import running_light_dials
+    from engine.appc import native_render_feed as _nrf
     now = App.g_kUtopiaModule.GetGameTime()
-    by_iid = {iid: ship for ship, iid in session.ship_instances.items()}
-    hidden = (set(getattr(session, "scope_hidden", ()))
-              | set(getattr(session, "warp_hidden_iids", ()))
-              | set(hidden_iids))
-    levels = []
-    for iid, phase in lit.items():
-        ship = by_iid.get(iid)
-        if ship is None or iid in hidden:
-            levels.append((iid, 0.0))
-            continue
-        if iid not in preview_iids:
-            try:
-                _resend_articulated_running_lights(r, session, ship, iid, phase)
-            except Exception as _e:
-                dev_mode.log_swallowed("running light articulation", _e)
-        frac = 0.0
-        get_cloak = getattr(ship, "GetCloakingSubsystem", None)
-        cloak = get_cloak() if get_cloak is not None else None
-        if cloak is not None:
-            frac = float(cloak.GetTransitionFraction())
+
+    def _resend(ship, iid, phase):
         try:
-            levels.append((iid, running_lights.level_for(ship, frac, now, phase)))
+            _resend_articulated_running_lights(r, session, ship, iid, phase)
         except Exception as _e:
-            dev_mode.log_swallowed("running light level", _e)
-            levels.append((iid, 0.0))
+            dev_mode.log_swallowed("running light articulation", _e)
+    # The item walks `lit` (the levels in its order) and the render roster
+    # (the hide mask, the native kernel in roster order); the Ship Property
+    # Viewer's previewed ship runs the Python body (spec §6 call 10, our
+    # design): its lights preview and live edits.
+    levels, python = _nrf.running_levels(cloak_ran, now, lit, preview_iids,
+                                         _resend)
+    for slot, ship, iid, phase in python:
+        levels[slot] = (levels[slot][0],
+                        _running_level_python(ship, iid, phase, now))
     r.set_running_light_levels(levels)
     d = running_light_dials.current()
     r.set_running_light_dials(d["size_gu_per_radius"], d["min_px"], d["intensity"])
 
 
-def _push_cloak_refraction(r, session, player) -> None:
+def _running_level_python(ship, iid, phase, now) -> float:
+    """One ship's running-light level, in Python: the per-ship fallback of
+    the native item D (a gated or SPV-previewed ship) and, with
+    the native render feed off, every ship."""
+    from engine.appc import running_lights
+    frac = 0.0
+    get_cloak = getattr(ship, "GetCloakingSubsystem", None)
+    cloak = get_cloak() if get_cloak is not None else None
+    if cloak is not None:
+        frac = float(cloak.GetTransitionFraction())
+    try:
+        return running_lights.level_for(ship, frac, now, phase)
+    except Exception as _e:
+        dev_mode.log_swallowed("running light level", _e)
+        return 0.0
+
+
+def _push_cloak_refraction(r, session, player) -> bool:
     """Per-frame cloak VFX wiring.
 
     For each cloak-capable ship: hide the opaque hull the moment cloaking
@@ -983,108 +1078,86 @@ def _push_cloak_refraction(r, session, player) -> None:
       * ``frac >= 1`` **enemy** — hidden and NOT pushed: truly invisible,
         preserving BC stealth gameplay.
 
-    Visibility is recomputed from the live cloak state every frame, so any
-    decloak — including an InstantDecloak that skips the DECLOAKING state —
-    restores the hull with no leaked bookkeeping."""
+    The hide is the hide mask's cloak bit, recomputed from the live cloak
+    state every frame, so any decloak — including an InstantDecloak that skips
+    the DECLOAKING state — drops it with no leaked bookkeeping, and a decloaked
+    ship is no longer re-shown over a warp / bridge / SPV hide. A ship the
+    render scope hides gets no hull and no shell.
+
+    The decision per ship is native (item C, engine/appc/native_render_feed
+    .py, native App layer Stage 2: read from the combat mirror's cloak row);
+    `_cloak_decision_python` is the per-ship fallback (gated ships; a
+    row-less one is refused, Stage 3e Task 6). Since Stage 11+12 Task D2 the
+    item also sets the cloak bit, keeps each engaged ship's fraction for the
+    running lights and pushes the list to the cloak pass natively
+    (native/src/host/hide_mask.h): `r` is kept for the callers' signature.
+
+    Returns True when the item ran (`_push_running_lights`' cloak_ran),
+    False with no session."""
     if session is None:
-        return
-    ships = getattr(session, "ship_instances", None)
-    if not ships:
-        r.set_cloak_ships([])
-        return
-    cloak_list = []
-    scope_hidden = getattr(session, "scope_hidden", ())
-    for ship, iid in list(ships.items()):
-        if iid in scope_hidden:
-            continue          # hidden by the render scope: no hull, no shell
-        getter = getattr(ship, "GetCloakingSubsystem", None)
-        if getter is None:
-            continue
-        cloak = getter()
-        if cloak is None:
-            continue
-        frac = cloak.GetTransitionFraction()
-        # Hull leaves the opaque pass as soon as cloaking begins; the cloak
-        # shell renders it (translucent, fading) for the whole frac > 0 range.
-        try:
-            r.set_visible(iid, frac <= 0.0)
-        except Exception as _e:
-            dev_mode.log_swallowed("cloak set_visible", _e)
-        if frac <= 0.0:
-            continue                          # fully decloaked: no shell
-        if bool(cloak.IsCloaked()) and ship is not player:
-            continue                          # fully-cloaked enemy: invisible
-        cloak_list.append((iid, frac))
-    r.set_cloak_ships(cloak_list)
+        return False
+    from engine.appc import native_render_feed as _nrf
+    # The item walks the render roster (the session map's order).
+    _nrf.cloak(player, _cloak_decision_python)
+    return True
+
+
+def _cloak_decision_python(ship, player):
+    """One ship's cloak decision, in Python: None (no cloak, or fully
+    decloaked), else (frac, pushed) -- the hull is hidden, and pushed to the
+    cloak pass unless it is a fully cloaked non-player (BC stealth)."""
+    getter = getattr(ship, "GetCloakingSubsystem", None)
+    if getter is None:
+        return None
+    cloak = getter()
+    if cloak is None:
+        return None
+    frac = cloak.GetTransitionFraction()
+    if frac <= 0.0:
+        return None                           # fully decloaked: no shell
+    return (frac, not (bool(cloak.IsCloaked()) and ship is not player))
 
 
 def _advance_weapons(ships, dt: float) -> None:
-    """Per-frame charge / reload advancement for every weapon emitter.
-
-    Walks all ships × all four weapon groups × all child emitters and
-    calls UpdateCharge (energy) or UpdateReload (torpedo).  AI ships are
-    included — their AI scripts call StartFiring expecting charged
-    emitters.
-
-    Both walks live in engine/appc/passive_weapons.py, sharing one group list
-    and one dispatch. With passive state on (the default) it walks the same
-    weapons in the same order but skips the full idle banks and loaded
-    tubes, whose update would return at its first test, until a field that
-    test reads is written. DAUNTLESS_PASSIVE_STATE=0 steps every weapon.
-
-    With native combat on, the native charging kernel K0 steps every weapon
-    from the mirror instead (native_combat.k0_weapons; the per-tick model,
-    spec 2026-11-02-native-weapon-state-design.md §4.3), Python running
-    only its records; when it cannot run at all (an audit, a nested call)
-    the Python walk below runs.
+    """Per-tick charge / reload advancement for every weapon emitter of
+    every ship, AI ships included (their AI scripts call StartFiring
+    expecting charged emitters): the native charging kernel K0 steps every
+    weapon from the mirror (native_combat.k0_weapons; the per-tick model,
+    spec 2026-11-02-native-weapon-state-design.md §4.3), with no Python
+    mid-kernel: a weapon or ship it cannot represent is a counted refusal,
+    not charged that tick (k0_refusals; Stage 3b spec 2026-11-13 §4.4).
+    There is no Python walk in the engine (its frozen oracle's runs are
+    recorded in tests/fixtures/k0_kernel_vectors.json.gz).
     """
-    if _native_combat.enabled() and _native_combat.k0_weapons(ships, dt):
-        return
-    if passive_state.enabled():
-        passive_weapons.advance(ships, dt)
-        return
-    for ship in ships:
-        passive_weapons.step_every_weapon(ship, dt)
+    _native_combat.k0_weapons(ships, dt)
 
 
 def _combat_effect_scope():
-    """The tick's deferral scope around sim.weapons and sim.combat: with
-    native combat on, every weapon event and weapon sound they produce is
-    queued and delivered, in order, when it closes -- the tick boundary
-    (engine/appc/effect_queue.py, spec 2026-11-02-combat-fire-events §4.1).
-    Switch off it opens nothing and every producer acts at once. A caller
-    running _advance_weapons / _advance_combat by itself (a test, a tool)
-    gets no scope unless it opens this. The delivery at its close is its
-    own frame-profiler row, "sim.effects" (under "sim" in the host loop)."""
-    if _native_combat.enabled():
-        return _effect_queue.scope(profile="sim.effects")
-    return contextlib.nullcontext()
+    """The tick's deferral scope around sim.weapons and sim.combat: every
+    weapon event and weapon sound they produce is queued and delivered, in
+    order, when it closes -- the tick boundary (engine/appc/effect_queue.py,
+    spec 2026-11-02-combat-fire-events §4.1). A caller running
+    _advance_weapons / _advance_combat by itself (a test, a tool) gets no
+    scope unless it opens this. The delivery at its close is its own
+    frame-profiler row, "sim.effects" (under "sim" in the host loop)."""
+    return _effect_queue.scope(profile="sim.effects")
 
 
 def _combat_tick_boundary():
-    """The tick boundary, both switch states: right after the tick's
-    effect-queue scope has flushed (native combat on), every effect a
-    condition write or a hit reported since the last boundary is delivered
-    -- its events, its watcher crossings, the repair list, the death check
-    (zero crossings and deaths, unless the ship is invincible by now) and
-    the death splash (effect_queue.boundary; native damage M2, M5, R8).
-    With native combat off this is where the tick's hits are reported.
-    Writes made outside the combat step wait for a boundary: a GameLoop
-    tick's (a script) for this one, the frame's post-step pass's
-    (radiation, collisions, scenery, hull breakup) for the frame-end one.
-
-    Timed as "sim.effects" with the switch off, the row the switch-on
-    scope's exit flush uses (ruling I2): a tick's delivery reports under one
-    row in both states, so "sim.combat" compares like for like. With it on
-    this boundary is empty (the scope delivered) and is not timed again.
+    """The tick boundary: right after the tick's effect-queue scope has
+    flushed, every effect a condition write or a hit reported since the
+    last boundary is delivered -- its events, its watcher crossings, the
+    repair list, the death check (zero crossings and deaths, unless the
+    ship is invincible by now) and the death splash (effect_queue.boundary;
+    native damage M2, M5, R8). Writes made outside the combat step wait for
+    a boundary: a GameLoop tick's (a script) for this one, the frame's
+    post-step pass's (radiation, collisions, scenery, hull breakup) for the
+    frame-end one. Not timed: the scope's exit flush already reported the
+    tick's delivery as "sim.effects" (ruling I2).
 
     Then the mirror's pending frees and off-main pushes are applied
-    (native_combat.drain, both switch states; spec 2026-11-03 ruling R2)."""
-    if _native_combat.enabled():
-        _effect_queue.boundary()
-    else:
-        with frame_profiler.scope("sim.effects"):
-            _effect_queue.boundary()
+    (native_combat.drain; spec 2026-11-03 ruling R2)."""
+    _effect_queue.boundary()
     _native_combat.drain(boundary=True)
 
 
@@ -1095,34 +1168,12 @@ def _combat_tick_boundary():
 # MED and HIGH share the scale; only LOW halves it. Without this the engine
 # dealt MaxDamage per second flat: 2× BC at HIGH/MED, 4× at LOW.
 PHASER_INTENSITY_SCALE = (0.25, 0.5, 0.5)
-
-
-def _phaser_damage_for_tick(max_damage: float,
-                             max_damage_distance: float,
-                             dist: float,
-                             dt: float) -> float:
-    """Phaser damage: plateau within MaxDamageDistance, then R/d decay.
-
-    Verified against the real BC engine via dev-console instrumentation
-    (docs/reference/instrumented_experiments/2026-06-29-weapon-exchange-console-probe.md,
-    probe q09). Damage is FULL while `dist <= MaxDamageDistance` (R), then
-    decays inverse-linearly as `MaxDamage * (R / dist)` beyond R — so a shot
-    still deals ~30% at ~2.9*R. The curve is continuous at dist=R (both
-    branches give `MaxDamage * dt`). Returns 0 if MaxDamageDistance is 0
-    (uninitialized property).
-
-    This replaced the earlier inverse-square `MaxDamage/(1+(dist/R)**2)`
-    guess, which under-damaged at every range beyond ~0.5*R.
-
-    No hard distance cutoff here — the system-level fire gate
-    (PhaserSystem at PHASER_MAX_RANGE_GU = 700 GU ≈ 122.5 km) prevents
-    fire on out-of-range targets, so this function only runs for shots
-    the engine already decided to take."""
-    if max_damage_distance <= 0.0:
-        return 0.0
-    if dist <= max_damage_distance:
-        return max_damage * dt                       # plateau within R
-    return max_damage * (max_damage_distance / dist) * dt   # R/d beyond
+# The per-tick falloff it scales (full within MaxDamageDistance, R/d beyond:
+# probe q09) is native: the K2 kernel's pulse and the rest presentation
+# (k2_beams.cc, k2_present.cc). Its Python form, _phaser_damage_for_tick,
+# left with Stage 9+10 Task D6 (E1 review M5: no engine caller remained);
+# its runs are recorded in tests/fixtures/k2_kernel_vectors.json.gz
+# (the frozen oracle that kept its text is deleted: hygiene slice 2.5).
 
 
 def _pump_held_weapons(ships_list, dt: float) -> None:
@@ -1132,258 +1183,28 @@ def _pump_held_weapons(ships_list, dt: float) -> None:
     native only, M3) -- the stop gates (offline/powered-down, the held
     target dead or undetectable, the per-class range gate), then the walk.
     Python runs only the effects the walk queued. A TractorBeamSystem's tick
-    is the kernel's too (k1_fire_control.h, THE TRACTOR WALK). Never the
-    switch: DAUNTLESS_NATIVE_COMBAT=0 still walks K1 natively (M9); only K2
-    below follows it. Whatever the mirror cannot answer does not fire that
-    tick (k1_no_fire, logged once).
+    is the kernel's too (k1_fire_control.h, THE TRACTOR WALK). Whatever the
+    mirror cannot answer does not fire that tick (k1_no_fire, logged
+    once).
     """
     ships = ships_list if isinstance(ships_list, list) else list(ships_list)
     _native_combat.k1_pump(ships, dt)
 
 
-def _phaser_aim_point(ship, target):
-    """World point the firing `ship`'s phasers aim at on `target`, plus the
-    locked subsystem when the point IS that subsystem (else None).
-
-    Priority is BC's ShipClass target offset: Manual Aim's cursor pick
-    (ship.is_using_target_offset(), target-local & unscaled -> pos +
-    R·(offset·scale), the same transform a tube's aim applies),
-    else the locked subsystem's world position, else the target's centre.
-    ONE helper for both consumers -- the damage tick and the drawn beam --
-    so they can never disagree about where the beam lands."""
-    probe = getattr(type(ship), "is_using_target_offset", None)
-    if callable(probe) and ship.is_using_target_offset():
-        from engine.appc.subsystems import target_offset_world
-        return target_offset_world(target, ship.GetTargetOffsetTG()), None
-    target_sub = ship.GetTargetSubsystem() if hasattr(ship, "GetTargetSubsystem") else None
-    if target_sub is not None and hasattr(target_sub, "GetWorldLocation"):
-        return target_sub.GetWorldLocation(), target_sub
-    return target.GetWorldLocation(), None
+# Continuous phaser damage tick (`cb.phasers`): the native K2 kernel
+# (engine.appc.native_combat.k2_phasers) walks every ship's phaser banks over
+# the mirror and hands nothing back mid-walk (Stage 3b: what it cannot answer
+# is a refusal). Its frozen Python oracle, the former loop body, is recorded
+# as tests/fixtures/k2_kernel_vectors.json.gz (deleted). After its walk the drain presents every resting
+# contact natively (native/src/host/k2_present.h; Stage 9+10 Task E1: the
+# Python _phaser_contact went), and the kernel applies the damage pulses
+# natively.
 
 
-# Continuous phaser damage tick (`cb.phasers`).  Each ship's PhaserSystem has
-# banks set firing by the weapon tick (cb.held_weapons); advance them here:
-# re-check arc (auto-stop drifters), compute distance falloff, and route damage
-# through apply_hit (which routes shields → subsystem → hull, calls
-# hit_feedback.dispatch, and broadcasts WeaponHitEvent).
-#
-# ONE copy of the loop body for both paths: the Python step calls
-# _phaser_step_ship for every ship; the native K2 kernel
-# (engine.appc.native_combat.k2_phasers) walks the same loop over the mirror
-# and hands back to these functions a whole ship (RUN_PYTHON) or one bank
-# (ASK bank_step), and to _phaser_level / _phaser_contact every contact's
-# effect.
-
-def _phaser_step_ship(ship, dt: float, ship_instances) -> None:
-    """The `cb.phasers` loop body for one ship."""
-    sys_ = ship.GetPhaserSystem() if hasattr(ship, "GetPhaserSystem") else None
-    if sys_ is None:
-        return
-    # Disabled-weapons gate: parent aggregates child IsDisabled. When
-    # the system flips disabled mid-tick (incoming hit during the
-    # previous frame's damage routing), stop any active banks and
-    # skip the damage loop for this ship. Spec §4.2.
-    # Power-off gate: a system turned off via the power slider (IsOn()==0)
-    # must also stop any already-firing banks immediately.  _is_offline
-    # only checks IsDisabled/IsDestroyed and does NOT cover the powered-
-    # down case, so we gate on IsOn() here as a separate check.
-    if _is_offline(sys_) or not sys_.IsOn():
-        sys_.StopFiring()
-        return
-    # GetNumWeapons is read ONCE; GetWeapon(i) re-reads the children live.
-    for i in range(sys_.GetNumWeapons()):
-        _phaser_step_bank(ship, sys_, i, dt, ship_instances)
-
-
-def _phaser_step_bank(ship, sys_, i: int, dt: float, ship_instances) -> None:
-    """The `cb.phasers` loop body for `bank = sys_.GetWeapon(i)` (each
-    `continue` of the loop is a return here)."""
-    bank = sys_.GetWeapon(i)
-    if bank is None:
-        return
-    target = bank._target
-    if not bank.IsFiring():
-        # A bank that stopped (charge out) with dwell still
-        # banked delivers it as a final partial pulse — the rows
-        # show a 7.8 after the last 66-point quantum when the
-        # Galaxy's bank ran dry (`phaser_galaxy_front_57`).
-        dwell = bank.take_dwell() if hasattr(bank, "take_dwell") else 0.0
-        if dwell <= 0.0 or target is None or (
-                hasattr(target, "IsDead") and target.IsDead()):
-            return
-        flush_dwell = dwell
-    else:
-        if target is None or (hasattr(target, "IsDead") and target.IsDead()):
-            bank.StopFiring()
-            return
-        flush_dwell = None      # decided below, once the aim is known
-    # Sensor gate (authoritative): this is the per-tick chokepoint where
-    # continuous phaser damage is actually applied. A bank can be left
-    # IsFiring by an AI that stopped updating (e.g. the firing ship's
-    # own SelectTarget cleared its target once its sensors degraded, so
-    # FireScript bailed via PS_DONE without StopFiring), so gating only
-    # FireScript.TargetVisible isn't enough — stranded banks would keep
-    # dealing damage here. A ship that can't detect its target can't
-    # keep firing at it. See engine/appc/sensor_detection.can_detect.
-    if flush_dwell is None and not can_detect(ship, target):
-        bank.StopFiring()
-        return
-    # INTERIM cross-set guard (system-frames Plan 2, Ruling 5):
-    # everything below -- _phaser_aim_point, the emitter strip, the
-    # distance falloff, the hit trace -- is a raw set-local compare,
-    # so a bank left firing at a target in ANOTHER set (or a setless
-    # one) would deal damage wherever raw numbers coincide, invisibly
-    # (the native beam feed already drops cross-frame beams). No damage,
-    # no feedback; stop the bank, and drop any banked dwell. Stopgap
-    # until frame-aware weapon engagement lands (spec §6 widening
-    # list). Same-set pairs are untouched.
-    if not _same_set(ship, target):
-        if flush_dwell is None:
-            bank.StopFiring()
-        return
-    target_pos, target_sub = _phaser_aim_point(ship, target)
-    emitter_pos = bank._strip_emit_position(target_pos)
-    # Distance: emit point → target (drives damage falloff).
-    dx = target_pos.x - emitter_pos.x
-    dy = target_pos.y - emitter_pos.y
-    dz = target_pos.z - emitter_pos.z
-    dist = (dx * dx + dy * dy + dz * dz) ** 0.5
-    aim_unit = TGPoint3(dx / dist, dy / dist, dz / dist) if dist > 1e-6 else None
-    # Arc check: aim from bank Position → target (NOT emit_pos →
-    # target). The firing cone originates at the mount, not at
-    # the emit point. Mismatch between this site and StartFiring
-    # was Bug F — a bank could pass arc at fire-time and fail
-    # on the next tick because its emit point sat past the
-    # target on the strip. See research doc § Bug F.
-    arc_aim = _resolve_bank_aim_world(bank, target_sub or target)
-    beam_on = True
-    if flush_dwell is None:
-        beam_on = bank.IsBeamOn()        # before an arc fail stops the bank
-        if not _emitter_in_arc(bank, ship, arc_aim):
-            # Swept off: deliver the partial pulse, then stop.
-            flush_dwell = bank.take_dwell()
-            bank.StopFiring()
-        else:
-            flush_dwell = bank.accumulate_dwell(dt)
-    # The beam reaches its target when the beam-on delay ends: until then
-    # there is no contact to show, and a bank stopped inside the delay (its
-    # target swept out of the arc) never landed. Measured on the original
-    # (stbc-oracle AI duels, CombatTap weapon-hit rows against each bank's
-    # IsFiring): one zero-damage hit -- the shield impact -- 0.50-0.52 s
-    # before the first damaging one at every range, i.e. at the end of the
-    # delay. A pulse to flush (the stopped bank's partial pulse) still lands.
-    if flush_dwell <= 0.0 and not beam_on:
-        return
-    level = _phaser_level(sys_)
-    # Where the beam is touching, resolved EVERY contact frame —
-    # the per-frame impact feedback below needs it as much as the
-    # pulse does (and this is what the pre-pulse code did anyway).
-    impact_point, impact_normal = combat._resolve_hit_point(
-        ship_instances=ship_instances, ship=target,
-        ray_origin=emitter_pos,
-        ray_direction=(aim_unit if dist > 1e-6 else None),
-        max_dist=(dist * 1.5 if dist > 1e-6 else 0.0),
-        fallback_point=target_pos,
-    )
-    # Where the beam crossed the bubble — the same point the native
-    # beam feed (beam_feed.cc) stops the DRAWN beam at, so the flash lands on
-    # the beam's own tip instead of 236 NIF units behind it. None
-    # when no facing is up, which falls the flash back to the hull
-    # point inside dispatch.
-    bubble_entry = (
-        combat.shield_bubble_entry(target, emitter_pos, aim_unit,
-                                   dist * 1.5)
-        if (aim_unit is not None and combat.shields_block(target))
-        else None)
-    if aim_unit is not None:
-        # The first object in the beam's path takes the contact (spec 5).
-        b = beam_blockers.first_blocker(
-            ship, target, emitter_pos, aim_unit,
-            beam_blockers.contact_distance(emitter_pos, impact_point,
-                                           bubble_entry),
-            beam_blockers.step_ships(), beam_blockers.step_planets(),
-            ship_instances)
-        if b is not None:
-            if b.kind == "planet":
-                return
-            target, dist, impact_point, impact_normal, bubble_entry = (
-                b.obj, b.dist, b.point, b.normal, b.bubble)
-    _phaser_contact(ship, sys_, bank, target, dist, dt, flush_dwell, level,
-                    impact_point, impact_normal, bubble_entry, ship_instances)
-
-
-def _phaser_level(sys_):
-    """The firing system's power level, which indexes
-    PHASER_INTENSITY_SCALE."""
-    return (sys_.GetPowerLevel()
-            if hasattr(sys_, "GetPowerLevel") else sys_.PP_HIGH)
-
-
-_EVALUATE = object()
-
-
-def _phaser_contact(ship, sys_, bank, target, dist: float, dt: float,
-                    flush_dwell: float, level, impact_point, impact_normal,
-                    bubble_entry, ship_instances,
-                    shields_block=_EVALUATE) -> None:
-    """One bank's effect on a contact tick: the beam's resting feedback, or
-    its damage pulse. `shields_block` is the loop's own answer when the
-    caller has one that nothing has run since (native K2); by default
-    beam_contact evaluates its own."""
-    if flush_dwell <= 0.0:
-        # Not a damage pulse: the beam is still resting on the
-        # target, so it still glows and throws sparks there. The
-        # spark threshold reads this frame's slice of the beam, so
-        # the burst behaves as it did when damage was per-tick.
-        given = {} if shields_block is _EVALUATE \
-            else {"shields_block": shields_block}
-        hit_feedback.beam_contact(
-            ship=target, source=ship,
-            point=impact_point, normal=impact_normal,
-            shield_point=bubble_entry,
-            tick_damage=_phaser_damage_for_tick(
-                max_damage=bank.GetMaxDamage(),
-                max_damage_distance=bank.GetMaxDamageDistance(),
-                dist=dist, dt=dt,
-            ) * PHASER_INTENSITY_SCALE[level],
-            ship_instances=ship_instances,
-            weapon_type="phaser",
-            radius=combat.weapon_splash_radius(bank, None),
-            **given,
-        )
-        return
-    # One pulse: MaxDamage × intensity × distance factor × dwell
-    # (clean-room 0x00572A50; measured stbc-oracle bible §2.2).
-    damage = _phaser_damage_for_tick(
-        max_damage=bank.GetMaxDamage(),
-        max_damage_distance=bank.GetMaxDamageDistance(),
-        dist=dist,
-        dt=flush_dwell,
-    ) * PHASER_INTENSITY_SCALE[level]
-    if damage > 0:
-        # LIGHT (PP_LOW) phaser power is "disable, don't destroy":
-        # damage routes to subsystems only, the hull takes no condition
-        # damage (verified by dev-console probe) and no plating wear
-        # or severance share (hit_feedback._structural_hit).
-        # `sys_` is the firing PhaserSystem; read PP_LOW off it directly.
-        damage_hull = (sys_.GetPowerLevel() != sys_.PP_LOW
-                       if hasattr(sys_, "GetPowerLevel") else True)
-        combat.apply_hit(target, damage, impact_point,
-                         source=ship,
-                         normal=impact_normal,
-                         ship_instances=ship_instances,
-                         weapon_type="phaser",
-                         hardpoint_weapon=bank,
-                         damage_hull=damage_hull,
-                         shield_point=bubble_entry)
-
-
-# K2 stands in for this loop body's helpers: snapshot them now, before any
-# test, tool or mod can replace one (native_combat.k2_snapshot_stock).
-_native_combat.k2_snapshot_stock(sys.modules[__name__])
-# ... and the functions and classes K3 (cb.projectiles) stands in for.
-_native_combat.k3_snapshot_stock()
-# ... and those the native hit and condition chain stand in for (damage).
+# The classes the native hit and condition chain stand in for (damage).
+# (K2's and K3's drivers are native since T20 slices 20-I1a and 20-I2b and
+# read their modules by name at use: native/src/host/kernel_drivers.h,
+# step_drivers.h.)
 _native_combat.damage_snapshot_stock()
 
 
@@ -1397,7 +1218,7 @@ def _advance_combat(*args, **kwargs) -> None:
     (combat.apply_hit), and around deaths and subsystem damage.
 
     The tractor force is not here: it runs in the motion stage
-    (ship_motion.tick_tractors, Mark 2026-11-04), so the beam the held-weapon
+    (native_motion.tick_tractors, Mark 2026-11-04), so the beam the held-weapon
     pump grips here first pulls in the next tick's motion stage.
 
     The kernels read the poses the tick's motion stage published (the READ
@@ -1424,16 +1245,16 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
     render space. Standalone callers (tests, tools) keep the push here.
 
     Walks the active torpedo registry, advances motion, routes hits
-    through combat.apply_hit (which calls hit_feedback.dispatch and
-    broadcasts WeaponHitEvent), ages out expired VFX, and pushes current
+    through combat.apply_hit (which queues the hit's HIT_PRESENT and
+    WEAPON_HIT), ages out expired VFX, and pushes current
     torpedo + hit-VFX lists to the renderer.
 
     All hit/damage/VFX native touches route through the engine.host_io
     façade (which no-ops when headless), so no raw host module is needed.
 
     `ship_instances` maps ship → renderer instance id; passed through to
-    apply_hit so hit_feedback.dispatch can fire the shield flash (via
-    host_io.shield_hit) on the SHIELD severity path. `ship_emitters` is
+    apply_hit so the hit's HIT_PRESENT (native, hit_present.h) can fire
+    the shield flash on the SHIELD severity path. `ship_emitters` is
     `session.ship_emitters` (render instance id -> cached body-frame
     subsystem light-emitter list); combined with `ship_instances` to feed
     `_build_emitter_light_render_data`, which emits each light body-frame and
@@ -1450,34 +1271,26 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
     try:
         with frame_profiler.scope("cb.eligibility"):
             # The step scan K4 (here) and K3 (cb.projectiles) share: once a
-            # step.
-            if _native_combat._switch:
-                _native_combat.step_scan(ships_list)
+            # step, over the tick's Ships roster read (taken with the tick's
+            # list, _native_combat.tick_ships; Stage 11+12 Task B2).
+            _native_combat.step_scan()
             damage_eligibility.update(ships_list)
 
+        # K3 applies its own hits after its expiries (native damage Task 4;
+        # the K3 driver's k3_apply_hits, step_drivers.cc; the deleted
+        # native_combat._k3_apply_hits).
         with frame_profiler.scope("cb.projectiles"):
-            hits = projectiles.update_all(
+            projectiles.update_all(
                 dt, ships_list,
                 ship_instances=ship_instances,
             )
     finally:
         # K3 was the scan's last reader: it must not outlive the step (it
         # holds ships_list), and no later update_all may read it as current.
-        if _native_combat._step is not None:
-            _native_combat.clear_step()
-    # Only the hits a Python update_all step returns: the native K3 step
-    # applies its own after its expiries (native damage Task 4;
-    # native_combat._k3_apply_hits) and returns none.
-    for torpedo, ship, hit_point, hit_normal in hits:
-        combat.apply_hit(ship, torpedo._damage, hit_point,
-                  source=torpedo._source_ship,
-                  normal=hit_normal, ship_instances=ship_instances,
-                  weapon_type="torpedo",
-                  hardpoint_weapon=torpedo,
-                  # Where the torpedo's own segment crossed the bubble, for the
-                  # shield flash. update_all resolved it while it still had the
-                  # pre-advance position; None when the bubble did not stop it.
-                  shield_point=torpedo._bubble_entry)
+        # Unconditional (final review W-4): a scan that raised before it
+        # recorded itself (_step None) still leaves the tick's roster read,
+        # natively held; clear_step checks both.
+        _native_combat.clear_step()
 
     with frame_profiler.scope("cb.vfx"):
         hit_vfx.update_ages(dt)
@@ -1522,20 +1335,11 @@ def _advance_combat_step(ships, dt: float, ship_instances=None,
     # Continuous phaser damage tick.  Each ship's PhaserSystem has banks
     # set firing by the weapon tick above; advance them here: re-check arc
     # (auto-stop drifters), compute distance falloff, and route damage through
-    # apply_hit (which routes shields → subsystem → hull, calls
-    # hit_feedback.dispatch, and broadcasts WeaponHitEvent).
+    # apply_hit (which routes shields → subsystem → hull and queues the hit's
+    # HIT_PRESENT and WEAPON_HIT).
     with frame_profiler.scope("cb.phasers"):
-        # The ships and planets a beam may be stopped by (beam_blockers).
-        beam_blockers.begin_step(ships_list, planet_instances or {})
-        try:
-            if not (_native_combat.enabled()
-                    and _native_combat.k2_phasers(ships_list, dt,
-                                                  ship_instances,
-                                                  planet_instances)):
-                for ship in ships_list:
-                    _phaser_step_ship(ship, dt, ship_instances)
-        finally:
-            beam_blockers.end_step()
+        _native_combat.k2_phasers(ships_list, dt, ship_instances,
+                                  planet_instances)
 
     if push_render_data:
         _push_combat_render_data(ships_list, ship_instances=ship_instances,
@@ -1551,7 +1355,7 @@ def _push_combat_render_data(ships_list, *, ship_instances=None,
     world position in RENDER space (frames.to_render) -- so it runs after
     the render origin is set for the frame (_apply_render_origin).
     `planet_instances` (session.planet_instances) lets a drawn phaser beam
-    end on a planet's mesh, as the damage step's beam_blockers does."""
+    end on a planet's mesh, as the damage step's native blocker does."""
     # Per-frame VFX descriptor lists route through the host_io façade, which
     # no-ops when the native module is absent (headless). The hit/damage
     # bindings (ray_trace_mesh, shield_hit, world_to_body, …) inside the
@@ -1562,13 +1366,15 @@ def _push_combat_render_data(ships_list, *, ship_instances=None,
         # table, blended with the explosion and emitter lights
         # (native_combat.torpedo_feed). No Python fallback: an item the
         # table cannot answer is skipped and counted, and with no native
-        # module there is nothing to draw into.
+        # module there is nothing to draw into. Every feed reads the Set
+        # rows' frames (frames_table.h): no frames table is built.
         _native_combat.torpedo_feed(ship_instances, ship_emitters, player)
-        host_io.set_shockwaves(_build_shockwave_render_data())
-        host_io.set_warp_in_flashes(_build_warp_in_flash_render_data())
-        host_io.set_warp_in_flash_params(_warp_in_flash_params())
-        host_io.set_hit_vfx(_build_hit_vfx_render_data())
-        host_io.set_particle_emitters(_build_particle_render_data(ship_instances))
+        # The shockwaves, warp-in flashes (and their dial look), hit VFX
+        # and particle emitters natively from the VFX tables and the
+        # particle registry (native_combat.vfx_feed; Stage 9+10 D2 / D3): no
+        # Python builders. An emitter attaches through its row's render
+        # instance (the session map's, owned by ship_instances).
+        _native_combat.vfx_feed()
         # Both beam feeds natively from the mirror (native_combat.
         # beam_feed), as the torpedoes: no Python fallback. A phaser beam
         # ends on the first object in its path, where the damage lands.
@@ -1601,6 +1407,12 @@ def _build_ship_emitter_cache(ship, specs_of=None):
     `refresh_ship_emitters` to rebuild the cache from SPV's in-memory
     effective specs (edited but not yet persisted) without a mission reload.
     Default (`None`) reproduces the property-read path unchanged.
+
+    The native render feed (item E, engine/appc/native_render_feed) hands
+    the list it returns to C++ the first time the ship's lights run
+    natively, and again whenever session.ship_emitters holds another list
+    for the instance, so a rebuild here (spawn, refresh_ship_emitters)
+    reaches the native store with no call of its own.
     """
     from engine.appc import light_emitters
     from engine.appc.subsystem_glow import impulse_engines, warp_pods
@@ -1756,51 +1568,6 @@ _LIGHT_BUDGET_TORPEDOES = 10
 _LIGHT_BUDGET_EMITTERS = 40
 
 
-def _build_explosion_light_render_data():
-    """One point light per live death-explosion blast.
-
-    BC's death fireball is sprite-only -- it reads bright but casts nothing --
-    so this is the light that makes it fall on neighbouring hulls. The blasts
-    and their bloom-and-fade envelope come from engine.appc.explosion_lights,
-    which owns every tunable; this function only applies the same
-    camera-distance fade the torpedo lights use, so a distant battle does not
-    fill the light list with entries no hull on screen can see.
-    """
-    # DELIBERATELY NOT camera-distance culled, unlike the torpedo lights (the
-    # native torpedo feed's) and the emitter lights (below).
-    #
-    # _camera_distance_fade drops anything past DYN_LIGHT_CULL_GU (~86 GU,
-    # 15 km). That is right for a hull-local light -- a torpedo glow or a
-    # subsystem emitter genuinely cannot matter to anything once the camera is
-    # that far away. An explosion light has a radius of 110+ GU and exists to
-    # light the ships AROUND it, so how far the CAMERA is from it says nothing
-    # about whether it matters: combat routinely happens beyond 15 km, and the
-    # cull silently discarded every fireball light before it was ever built.
-    # That, not intensity or radius, is why the effect could not be seen.
-    #
-    # Nothing is lost by skipping the cull here. The category budget caps
-    # explosions at 10 entries, and the renderer already scores every light
-    # per instance (select_dynamic_lights) -- a genuinely irrelevant one
-    # scores ~0 and is never selected. The camera distance was the wrong
-    # question to ask of this light.
-    #
-    # Each entry carries the set its blast was born in ("set"): it is dropped
-    # outside the viewed frame, converted into the viewed set's coordinates
-    # inside it, and the key itself never reaches the renderer.
-    out = []
-    view = _frames.viewing_set()
-    if view is None:
-        return out
-    for entry in _explosion_lights.render_data():
-        pos = _frames.to_render(view, entry["set"], *entry["position"])
-        if pos is None:
-            continue
-        d = {k: v for k, v in entry.items() if k != "set"}
-        d["position"] = pos
-        out.append(d)
-    return out
-
-
 _PART_SEVERED = object()
 
 
@@ -1869,7 +1636,7 @@ def _articulate_emitter_light(ship, iid, spec, d, severed_mask=None):
     destroying the parent was the only thing that used to darken one.
 
     Still body frame out: the renderer places it through the hull's matrix
-    as before. The pose is the same `_articulation_poses` value
+    as before. The pose is the same pose-state value
     `_sync_ship_articulation` has pushed to the renderer, so the light
     and the drawn part cannot disagree. Decided per frame rather than cached
     at spawn: the boxes derive from `model_nodes(iid)`, which a spawn-time
@@ -1900,8 +1667,8 @@ def _build_emitter_light_render_data(ship_instances, ship_emitters,
     """Body-frame dynamic lights from subsystem-attached light emitters,
     tagged with each ship's render `instance_id`.
 
-    `ship_instances` is the ship->render-instance-id dict (same one passed to
-    `_build_particle_render_data`); `ship_emitters` is `session.ship_emitters`
+    `ship_instances` is the ship->render-instance-id dict (the session map);
+    `ship_emitters` is `session.ship_emitters`
     (instance id -> the `_build_ship_emitter_cache` list, cached at spawn).
     Body-frame structs (cached at spawn by `_build_ship_emitter_cache`) are
     emitted as-is, tagged with the ship's render `instance_id`; the renderer
@@ -1916,7 +1683,15 @@ def _build_emitter_light_render_data(ship_instances, ship_emitters,
 
     Best-effort VFX: any failure producing one ship's or one emitter's light
     is swallowed (logged under --developer) rather than dropping the whole
-    frame's lighting or, worse, raising out of the render tick."""
+    frame's lighting or, worse, raising out of the render tick.
+
+    The native render feed's item E (engine/appc/native_render_feed.
+    emitter_lights, native App layer Stage 2) builds these lights natively
+    for every ship it can and calls this for the rest, one ship at a time
+    (a ship the mirror cannot answer, a severed structure part): this body is the per-ship Python path, and the whole frame's
+    while the forced glow preview is on or the switch is off. Its frozen
+    oracle was retired at Stage 11+12 Task D1: R1 (tests/unit/
+    test_render_half_vectors.py) records it."""
     out = []
     if not ship_instances or not ship_emitters:
         return out
@@ -1988,149 +1763,6 @@ def _build_emitter_light_render_data(ship_instances, ship_emitters,
                 dev_mode.log_swallowed("emitter light produce", _e)
                 continue
     return out
-
-
-def _build_shockwave_render_data():
-    """Warp-core breach shockwaves in the viewed frame, centred in the viewed
-    set's coordinates. A breach in a left-behind set stays out of the scene;
-    the birth set ("set") never reaches the renderer."""
-    from engine.appc import shockwaves as _shockwaves
-    out = []
-    view = _frames.viewing_set()
-    if view is None:
-        return out
-    for entry in _shockwaves.render_data():
-        pos = _frames.to_render(view, entry["set"], *entry["world_center"])
-        if pos is None:
-            continue
-        d = {k: v for k, v in entry.items() if k != "set"}
-        d["world_center"] = pos
-        out.append(d)
-    return out
-
-
-def _build_warp_in_flash_render_data():
-    """Warp-in flashes (warp-in spec 6.3) in the viewed frame: the centre in
-    RENDER space, the forward axis unshifted (a direction). A flash whose set
-    is outside the viewed frame (or gone) stays out of the scene."""
-    import App  # deferred, as elsewhere in this module
-    from engine.appc import warp_in_flash as _warp_in_flash
-    out = []
-    view = _frames.viewing_set()
-    if view is None:
-        return out
-    for f in _warp_in_flash.active():
-        pSet = App.g_kSetManager.GetSet(f.set_name)
-        if pSet is None:
-            continue
-        pos = _frames.to_render(view, pSet, *f.center)
-        if pos is None:
-            continue
-        out.append({
-            "world_center": pos,
-            "forward": f.forward,
-            "radius": f.radius,
-            "age": f.age,
-            "lifetime": f.lifetime,
-        })
-    return out
-
-
-def _warp_in_flash_params() -> dict:
-    """The "warp in" dials as the native set_warp_in_flash_params dict."""
-    from engine.appc import warp_in_dials
-    d = warp_in_dials.current()
-    return {
-        "core_radii": d["core_radii"],
-        "streak_radii": d["streak_radii"],
-        "ring_radii": d["ring_radii"],
-        "intensity": d["intensity"],
-        "streak_end": d["streak_end"],
-        "ring_rise": d["ring_rise"],
-        "tint": (d["tint_r"], d["tint_g"], d["tint_b"]),
-    }
-
-
-def _build_hit_vfx_render_data():
-    """Impact flashes/sparks in the viewed frame, their world position in the
-    viewed set's coordinates. Off-screen combat in a left-behind set spawns
-    these too; they carry their ship's set ("set") so they can be dropped.
-    The body-frame spark anchor needs no conversion: it resolves through the
-    instance's own transform in C++."""
-    out = []
-    view = _frames.viewing_set()
-    if view is None:
-        return out
-    for entry in hit_vfx.snapshot():
-        p = entry["position"]
-        pos = _frames.to_render(view, entry.get("set"), p.x, p.y, p.z)
-        if pos is None:
-            continue
-        n = entry["normal"]
-        out.append({
-            "position":    pos,
-            "normal":      (n.x, n.y, n.z) if n is not None else (0.0, 0.0, 0.0),
-            "severity":    entry["severity"],
-            "age":         entry["age"],
-            "instance_id": entry.get("instance_id"),
-            "body_point":  entry.get("body_point"),
-            "body_normal": entry.get("body_normal"),
-            "weapon_kind": entry.get("weapon_kind", 1),
-            "spark_count": entry.get("spark_count", 0),
-        })
-    return out
-
-
-def _emit_from_instance_id(emit_from, ship_instances):
-    """Map an emit-from object to its renderer instance id.
-
-    Reuses the session.ship_instances dict passed through from
-    _advance_combat (the same map used by set_hit_vfx). Returns None
-    when the object isn't a known live ship or when ship_instances is
-    unavailable.
-    """
-    if ship_instances is None or emit_from is None:
-        return None
-    return ship_instances.get(emit_from)
-
-
-def _build_particle_render_data(ship_instances=None):
-    """Build one render descriptor per active particle controller.
-
-    `ship_instances` is the session's ship→instance-id map (same dict
-    used by set_hit_vfx). When None, emitters render unattached at their
-    world emit_pos (instance_id will be None in every descriptor).
-
-    World-anchored descriptors (no instance) are frame-scoped: kept only in
-    the viewed frame, their emit_pos in the viewed set's coordinates -- an
-    effect on a left-behind set's (unrealized) ship stays out of the scene.
-    Instance-attached ones are body-frame; the pass resolves them through
-    inst->world. No viewed set: nothing is sent.
-    """
-    view = _frames.viewing_set()
-    if view is None:
-        return []
-
-    def _resolve_emit_attach(emit_from):
-        """Map a controller's emit-from object to its renderer instance id +
-        world velocity. Returns None when the object isn't a live attachable
-        ship. Exception-safe: any failure yields None rather than aborting
-        the frame."""
-        try:
-            inst = _emit_from_instance_id(emit_from, ship_instances)
-            if inst is None:
-                return None
-            vel = (0.0, 0.0, 0.0)
-            if hasattr(emit_from, "GetVelocity"):
-                v = emit_from.GetVelocity()
-                vel = (v.x, v.y, v.z)
-            return {"instance_id": inst, "velocity": vel}
-        except Exception:
-            return None
-
-    return particles.snapshot_descriptors(
-        resolve_attach=_resolve_emit_attach,
-        to_view=lambda pSet, p: _frames.to_render(view, pSet, *p))
 
 
 # Tunable scale applied to SDK-declared beam radii (PhaserWidth /
@@ -2280,9 +1912,10 @@ def _camera_distance_fade(position):
     lights actually inside the fade band, never for the common near or far
     cases.
 
-    Used here by the emitter lights. Its C++ twin is `camera_fade` in
-    native/src/combat/src/torpedo_feed.cc (the torpedo lights, same knobs
-    passed per frame): change both.
+    Used here by the emitter lights' Python path. Its C++ twin is
+    `dyn_light_camera_fade` in native/src/combat/src/torpedo_feed.cc (the
+    torpedo lights and the native emitter lights, the same knobs passed per
+    frame): change both.
     """
     eye = _last_camera_eye
     if eye is None:
@@ -2310,47 +1943,22 @@ TRACTOR_BEAM_END_WIDTH_SCALE = 1.25
 TRACTOR_BEAM_BRIGHTNESS = 0.5
 
 
-def _all_ships_for_tick():
-    """Iterator over every ship the per-frame weapon tick should advance.
-
-    Uses iter_ships() from engine.appc.ship_iter — the same pattern
-    engine_rumble uses — which walks App.g_kSetManager._sets and yields
-    ShipClass instances only.
-    """
-    try:
-        return _iter_ships()
-    except Exception:
-        return iter(())
-
-
-def _extract_ypr(R) -> tuple:
-    """Yaw/pitch/roll in degrees from a BC column-vector TGMatrix3
-    (see CLAUDE.md ↦ "Rotation matrix convention").
-
-    BC convention: Col 0 = right, Col 1 = forward (Y), Col 2 = up (Z).
-
-    Sign convention for the displayed numbers (chosen to preserve the
-    HUD readings the user had before the row/column unification):
-      Yaw +θ = MakeZRotation(+θ).  Pitch +θ = MakeXRotation(-θ).
-      Roll +θ = MakeYRotation(-θ).
-    Under right-hand rule with col-vector matrices these are the
-    "inverse" rotations, so the formulas negate the relevant signs.
-    """
-    fwd = R.GetCol(1)
-    up  = R.GetCol(2)
-    rgt = R.GetCol(0)
-    yaw_deg   = _math.degrees(_math.atan2(-fwd.x, fwd.y))
-    pitch_deg = _math.degrees(_math.asin(max(-1.0, min(1.0, -fwd.z))))
-    roll_deg  = _math.degrees(_math.atan2(rgt.z, up.z))
-    return yaw_deg, pitch_deg, roll_deg
-
-
-_ALERT_LEVEL_NAMES = {0: "Green", 1: "Yellow", 2: "Red"}
-
-
-def _format_alert_level(level: int) -> str:
-    """Map ShipClass.{GREEN,YELLOW,RED}_ALERT to a display string."""
-    return _ALERT_LEVEL_NAMES.get(int(level), "---")
+def _all_ships_for_tick() -> list:
+    """Every ship the tick's weapons and combat advance (sim.ship_list), as
+    a new list: the native Ships roster (roster_bindings.cc
+    ``combat_roster_objects``; native App layer Stage 4c Task 2, spec
+    2026-11-15-native-app-stage4c-rosters R1). It equals
+    ``list(ship_iter.iter_ships())`` -- every set in ``_sets`` order, each
+    set's ``_objects`` in slot order, ShipClass members (rocks included)
+    once per identifier -- which stays as its frozen oracle (R4). Its order
+    reaches SDK handlers through the combat effect queue [ours,
+    SDK-visible]. A snapshot: no Python runs while it is read. A ship with
+    no mirror row is listed, as iter_ships lists it (R3); the kernels
+    refuse it as before. An error propagates, as the old generator's did
+    at the caller's list(). The list is built in C
+    (``combat_roster_object_list``: the same read, objects only; Stage 4d
+    Task 8), so no Python runs per ship."""
+    return _native_host.combat_roster_object_list("ships")
 
 
 def _shift_held(h) -> bool:
@@ -2445,7 +2053,8 @@ def _request_alert(player, est, level) -> None:
     from engine.appc.characters import CharacterClass_GetObjectStrict
     xo = CharacterClass_GetObjectStrict(App.g_kSetManager.GetSet("bridge"), "XO")
     menu = xo.GetMenu() if xo is not None else None
-    if menu is None or not menu._handlers.get(App.ET_SET_ALERT_LEVEL):
+    from engine.appc.events import instance_handlers
+    if menu is None or not instance_handlers(menu, App.ET_SET_ALERT_LEVEL):
         player.SetAlertLevel(level)
         return
     evt = App.TGIntEvent_Create()
@@ -2550,18 +2159,11 @@ def _clip_duration(renderer, rel_path) -> float:
 
 
 # v1 ship-gate selections — Task 25 pins these from the pick_*.py scan results.
-SHIP_GATE_MISSION = "Custom.Tutorial.Episode.M2Objects.M2Objects"
 DEFAULT_TEXTURE_SEARCH = "data/Models/SharedTextures/FedShips/High"
 DEFAULT_PLANET_TEXTURE_SEARCH = "data/Models/Environment"
 
-# Bridge geometry (PoC: hardcoded DBridge for all ships).
-# On-disk casing is "Dbridge.NIF" — MissionLib references it as
-# "DBridge.nif" but most modern filesystems are case-insensitive; we
-# match the on-disk casing so this works on case-sensitive volumes too.
-DBRIDGE_NIF_REL = "data/Models/Sets/DBridge/Dbridge.NIF"
+# The viewscreen set's texture fallback (DBridge's).
 DBRIDGE_TEX_REL = "data/Models/Sets/DBridge/High"
-EBRIDGE_NIF_REL = "data/Models/Sets/EBridge/EBridge.nif"
-EBRIDGE_TEX_REL = "data/Models/Sets/EBridge/High"
 
 # Bridge geometry renders at world identity: the bridge pass camera works in
 # bridge-local frame, so the bridge's world position is irrelevant.
@@ -2748,42 +2350,33 @@ from engine.cameras.dof import FocusSolver as _DofFocusSolver
 _focus_solver = _DofFocusSolver()
 
 
-def _drop_motion_vel(ship) -> None:
-    """Drop the motion law's velocity vector (``_motion_vel``) of a ship
-    something other than the law is moving, so the law re-seeds it along the
-    nose when it next flies the ship. Through the descriptor, so kernel M's
-    mirror drops it too; written only when one stands, so a long warp burst
-    or dash pushes once."""
-    if ship.__dict__.get("_motion_vel") is not None:
-        ship._motion_vel = None
-
-
 class _PlayerControl:
-    """Keyboard-driven ship-transform integrator.
+    """The player's helm: the keyboard read, the helm-AI / dash / tunnel
+    arbitration, and the helm's own state (throttle level, speed, rates,
+    drift snapshot). The FLIGHT is the C motion law's
+    (``_dauntless_host.helm_fly``: native/src/host/ship_motion_native.h; C
+    runtime phase 2 Task 14), once per frame at the host's _player_dt:
 
     Throttle:
-        1-9 → target speed = (level/9) × MaxSpeed
+        1-9 → target speed = (level/9) × the live MaxSpeed
         0   → target = 0
-        R   → target = -0.25 × MaxSpeed (BC's "reverse 1/4 impulse" idiom)
+        R   → target = -2/9 × the live MaxSpeed (impulse level 2 of 9
+              backwards, measured on stbc.exe)
 
-    Speed ramps from current toward target at MaxAccel rate (units/s²).
-    Held W/S/A/D/Q/E turns at MaxAngularVelocity (no angular ramp in v1).
-
-    When the ship has no ImpulseEngineSubsystem with non-zero MaxSpeed,
-    falls back to legacy IMPULSE_UNIT × level so fake-ship tests and
-    ships before SetupProperties has run still work.
+    Speed follows BC's impulse law on the velocity vector, the held
+    W/S/A/D/Q/E rates the same law on the rate vector, under the impulse
+    engine's live limits. With no authored limits the helm falls back to
+    IMPULSE_UNIT per level and TURN_RATE_RAD_PER_S, snapping (the values
+    below, which the C law uses).
     """
 
-    # Legacy fallbacks — used when the live impulse subsystem isn't populated.
+    # Legacy fallbacks — used when the live impulse subsystem isn't populated
+    # (the C law's kTurnRate / kImpulseUnit: change both). The snap accel is
+    # the C law's alone (motion_step.h kFallbackMaxAccel, pinned against the
+    # Python law's recorded value).
     TURN_RATE_RAD_PER_S = 1.5    # ~86°/s
     IMPULSE_UNIT        = 50.0   # BC units/s per level
-    FALLBACK_MAX_ACCEL  = 1.0e9  # effectively instant — preserves legacy semantics
     REVERSE_LEVEL       = -2
-
-    # Reverse magnitude as a fraction of MaxSpeed: 2/9 -- the reverse key is
-    # impulse level 2 of 9 backwards (measured on stbc.exe, stbc-oracle
-    # mechanics reference, Movement / Throttle).
-    REVERSE_FRACTION = 2.0 / 9.0
 
     def __init__(self, input_map=None):
         # Single source of truth for action → physical key.  Defaults to a
@@ -2793,6 +2386,32 @@ class _PlayerControl:
             from engine.input_map import InputMap
             input_map = InputMap()
         self._input_map = input_map
+        self._reset_state()
+
+    def reset(self, player=None) -> None:
+        """Forget the ship this helm was flying (our design: the throttle,
+        speed and rates are our helm's state, one object for the whole run,
+        not BC's). Called on a mission swap (_run_frame_sim's swap block)
+        and when the player OBJECT changes (_on_player_change:
+        RecreatePlayer, SetPlayer to another ship), so the old ship's
+        throttle never flies the new one out of its start. Every
+        __init__ value is restored except the input map.
+
+        With `player`, the helm then takes it up as it finds it: owned by
+        its AI if it has one (so the next apply() runs no manual-to-AI
+        hand-off, which would write this helm's zero speed onto it), else
+        resumed from its own motion (_sync_control_from_ship), at throttle
+        0."""
+        self._reset_state()
+        if player is None:
+            return
+        ai = player.GetAI() if hasattr(player, "GetAI") else None
+        if ai is not None:
+            self._ai_owned = True
+        else:
+            self._sync_control_from_ship(player)
+
+    def _reset_state(self) -> None:
         self.impulse_level = 0  # signed: -2..9; 0 = stop
         self._current_speed = 0.0
         self._current_pitch_rate = 0.0
@@ -2807,7 +2426,7 @@ class _PlayerControl:
         self._warp_speed_override = None
         # True while a helm AI (player.GetAI() non-None) owns ship motion —
         # apply() then skips the whole ship-motion path (translation AND
-        # rotation) and the AI setpoints + _step_ship_motion integrate the
+        # rotation) and the AI setpoints + kernel M's motion row integrate the
         # transform instead. Tracked so both handoff edges can re-sync state
         # (manual→AI: seed the ship-side integrator; AI→manual: resume from
         # the ship's actual motion with no velocity snap).
@@ -2841,37 +2460,13 @@ class _PlayerControl:
         if notches:
             self._manual_throttle_nudge = True
 
-    # ── Hardpoint accessors ──────────────────────────────────────────────────
-
-    @staticmethod
-    def _get_ies(player):
-        getter = getattr(player, "GetImpulseEngineSubsystem", None)
-        return getter() if getter else None
-
     def GetTargetSpeed(self, player) -> float:
-        """Convert impulse_level into the throttle-commanded target speed.
-
-        Throttle is a fraction of the engine's LIVE max speed — GetMaxSpeed()
-        already carries BC's derating (damaged pods x the engine power slider,
-        subsystems.impulse_output_fraction), so it must NOT be scaled again
-        here. At the slider's 125 % ceiling full throttle targets 1.25 x the
-        authored MaxSpeed; with a pod shot out it targets correspondingly less,
-        which is exactly the cap _effective_motion enforces, so command and cap
-        agree by construction.
-        """
-        ies = self._get_ies(player)
-        # The AUTHORED value decides whether this ship has real limits at all;
-        # the live one can legitimately be 0 (engines out) without meaning
-        # "fallback ship".
-        authored_max = ies.GetAuthoredMaxSpeed() if ies is not None else 0.0
-        effective_max = ies.GetMaxSpeed() if ies is not None else 0.0
-        if authored_max > 0.0:
-            if self.impulse_level >= 0:
-                return (self.impulse_level / 9.0) * effective_max
-            return -self.REVERSE_FRACTION * effective_max
-        if self.impulse_level >= 0:
-            return self.impulse_level * self.IMPULSE_UNIT
-        return self.impulse_level * self.IMPULSE_UNIT
+        """The throttle-commanded target speed: impulse_level as a fraction
+        of the engine's LIVE max speed (damage and the Engines slider, so at
+        the slider's 125 % full throttle is 1.25 x the authored MaxSpeed),
+        or IMPULSE_UNIT per level with no authored MaxSpeed. The C law's
+        (``_dauntless_host.helm_target_speed``)."""
+        return _native_host.helm_target_speed(player, self.impulse_level)
 
     def GetCurrentSpeed(self) -> float:
         return self._current_speed
@@ -2880,68 +2475,18 @@ class _PlayerControl:
     def GetCurrentYawRate(self)   -> float: return self._current_yaw_rate
     def GetCurrentRollRate(self)  -> float: return self._current_roll_rate
 
-    @staticmethod
-    def _ramp_toward(current: float, target: float, step: float) -> float:
-        delta = target - current
-        if abs(delta) <= step:
-            return target
-        return current + (step if delta > 0 else -step)
-
-    @staticmethod
-    def _apply_body_rotation(player, pitch_rate: float, yaw_rate: float,
-                             roll_rate: float, dt: float) -> None:
-        """Integrate body-frame pitch/yaw/roll rates into the player's world
-        rotation for one tick. Column-vector matrices, body-frame delta
-        POST-multiplies (R · D); pitch (X) → yaw (Z) → roll (Y) Euler order.
-        See CLAUDE.md ↦ 'Rotation matrix convention'. No-op when all rates
-        are zero.
-
-        Yaw (about Z) and roll (about Y) are negated relative to the input
-        rates: the 2026-06-18 un-mirror made the ship frame right-handed
-        (AlignToVectors builds forward × up, so GetCol(0) flipped sign). The
-        body-frame yaw/roll deltas move forward/up toward body ±X, which maps
-        to world through that flipped GetCol(0) — so the on-screen swing
-        reversed for yaw and roll, while pitch (toward body +Z = unchanged
-        GetCol(2)) stayed put. Negating restores "press right → turn right /
-        roll right". See docs/superpowers/plans/2026-06-18-render-handedness-
-        unmirror.md."""
-        # Publish the body-frame angular velocity the collision model reads
-        # (collisions._resolve_body: contact-point velocity = v_cm + omega x r).
-        # Same mapping as the AI handoff (_sync_ship_integrator_from_control):
-        # pitch = cav.x, yaw = -cav.z, roll = -cav.y. Written EVERY tick, zero
-        # included, so a released key stops the ship "spinning" against a
-        # neighbour. Live 2026-09-21: without this the player could pitch the
-        # saucer 180 degrees through a Warbird with no contact -- rotation had
-        # zero slip, so no grind, no impulse, no scuff -- while the first bit
-        # of thrust (v_cm != 0) collided at once.
-        cav = player.__dict__.get("_current_angular_velocity")
-        if cav is not None:
-            cav.x = pitch_rate
-            cav.z = -yaw_rate
-            cav.y = -roll_rate
-            # In place: re-push the native combat mirror's copy.
-            _native_combat.push_field(player, "_current_angular_velocity")
-        if not (pitch_rate or yaw_rate or roll_rate):
-            return
-        R = player.GetWorldRotation()
-        R_pitch = TGMatrix3(); R_pitch.MakeRotation( pitch_rate * dt, TGPoint3(1.0, 0.0, 0.0))
-        R_yaw   = TGMatrix3(); R_yaw.MakeRotation(  -yaw_rate  * dt, TGPoint3(0.0, 0.0, 1.0))
-        R_roll  = TGMatrix3(); R_roll.MakeRotation( -roll_rate * dt, TGPoint3(0.0, 1.0, 0.0))
-        delta = R_pitch.MultMatrix(R_yaw).MultMatrix(R_roll)
-        player.SetMatrixRotation(R.MultMatrix(delta))
-
     # ── Helm-AI ownership handoff ────────────────────────────────────────────
     #
     # When a helm AI is installed on the player (MissionLib.SetPlayerAI —
     # Orbit Planet, All Stop/Stay, Intercept...), the AI's setpoints +
-    # engine/appc/ship_motion._step_ship_motion own BOTH translation and
+    # kernel M's motion row (native_motion; motion_step.cc) own BOTH translation and
     # rotation; apply() must not run its ship-motion path or it clobbers the
-    # integrator (unconditional SetVelocity at the bottom of apply() zeroes
-    # the AI-set velocity; _apply_body_rotation fights the AI's angular
+    # integrator (the unconditional velocity publish at the bottom of apply() zeroes
+    # the AI-set velocity; the helm's body rotation fights the AI's angular
     # setpoints). The rate mapping between the two integrators: ship
     # ._current_angular_velocity applies (x, z, y) about (X, Z, Y) with no
-    # negation (_integrate_rotation), while _apply_body_rotation negates yaw
-    # and roll — so pitch ≡ cav.x, yaw ≡ −cav.z, roll ≡ −cav.y.
+    # negation (kernel M's rotation integration), while the helm negates yaw
+    # and roll (helm_fly) — so pitch ≡ cav.x, yaw ≡ −cav.z, roll ≡ −cav.y.
 
     def _detect_manual_flight_input(self, h) -> bool:
         """True when the player is actively flying this tick: a throttle edge
@@ -2978,18 +2523,15 @@ class _PlayerControl:
         return False
 
     def _sync_ship_integrator_from_control(self, player) -> None:
-        """Manual → AI handoff: seed the ship-side integrator state
-        (ship._current_speed / ._current_angular_velocity) from the
+        """Manual → AI handoff: seed the ship-side integrator state (the
+        ship's native record's speed and body rate) from the
         player-control state so the AI ramp starts from the ship's actual
         motion instead of a stale value from a previous AI period."""
-        player._current_speed = self._current_speed
-        cav = getattr(player, "_current_angular_velocity", None)
-        if cav is not None:
-            cav.x = self._current_pitch_rate
-            cav.z = -self._current_yaw_rate
-            cav.y = -self._current_roll_rate
-            # In place: re-push the native combat mirror's copy.
-            _native_combat.push_field(player, "_current_angular_velocity")
+        # The ship's speed record, then its body rate when one is set, as
+        # (pitch, -roll, -yaw): the C hand-off (T20 slice 20-M1).
+        _native_host.helm_seed_ship(
+            player, self._current_speed, self._current_pitch_rate,
+            self._current_yaw_rate, self._current_roll_rate)
 
     def _sync_control_from_ship(self, player) -> None:
         """AI → manual handoff: resume player control from the ship's actual
@@ -2997,33 +2539,26 @@ class _PlayerControl:
         velocity projected onto ship-forward (manual flight is always along
         facing); angular rates map through the yaw/roll negation (see the
         section comment above). The AI's setpoints are cleared so
-        _step_ship_motion disengages and stops double-driving the ship.
+        kernel M's setpoint flight disengages and stops double-driving the ship.
 
         While the motion law's vector (``_motion_vel``) stands, the speed is
-        ITS speed, ``[3]``, so the helm's next step_vector_velocity trusts
-        the vector (the re-seed contract): a ship taken over mid-turn keeps
+        ITS speed, ``[3]``, so the helm law's next vector step trusts the
+        vector (the re-seed contract): a ship taken over mid-turn keeps
         its course lag instead of snapping onto the nose at |v| cos(lag).
         With no vector (never stepped, or dropped by a warp or a dash) it is
         the published velocity on the nose, as before the motion law."""
-        mv = player.__dict__.get("_motion_vel")
-        if type(mv) is tuple and len(mv) == 4:
-            self._current_speed = mv[3]
-        else:
-            fwd = player.GetWorldRotation().GetCol(1)
-            v = player.GetVelocity()
-            self._current_speed = v.x * fwd.x + v.y * fwd.y + v.z * fwd.z
-        cav = getattr(player, "_current_angular_velocity", None)
-        if cav is not None:
-            self._current_pitch_rate = cav.x
-            self._current_yaw_rate   = -cav.z
-            self._current_roll_rate  = -cav.y
-        player._speed_setpoint = None
-        player._target_angular_velocity_setpoint = None
+        # The ship side is C (T20 slice 20-M1): the speed and rates read,
+        # then the two setpoint clears.
+        speed, rates = _native_host.helm_sync_from_ship(player)
+        self._current_speed = speed
+        if rates is not None:
+            (self._current_pitch_rate, self._current_yaw_rate,
+             self._current_roll_rate) = rates
         # Taking the conn also aborts any AI-initiated in-system-warp
         # transit (BC: touching the helm cancels the autopilot's warp).
-        # Through _end_in_system_warp so the end is announced (ruling R10).
-        if getattr(player, "_insystem_warp_transit", None) is not None:
-            player._end_in_system_warp("aborted")
+        # Through the flight's end so it is announced (ruling R10); nothing
+        # without a flight (the native travel, travel_native.h).
+        _native_host.warp_end_in_system_warp(player, "aborted")
 
     def _cancel_player_ai(self, player) -> None:
         """Clear the player's helm AI (BC: manual input overrides the current
@@ -3056,18 +2591,18 @@ class _PlayerControl:
         # and there's a single motion path (no double-translate).
         #
         # Every exit below that moves (or leaves) the player without the
-        # motion law (step_vector_velocity) records no thrust
-        # (ship_motion._no_thrust): the motion stage writes nothing for the
-        # setpoint-less player, so the helm's last law step would otherwise
-        # stand in GetAccelerationTG (FireScript's 0.5*a*t^2 lead).
+        # motion law records no thrust (motion_no_thrust): the motion stage
+        # writes nothing for the setpoint-less player, so the helm's last
+        # law step would otherwise stand in GetAccelerationTG (FireScript's
+        # 0.5*a*t^2 lead).
         #
-        # The same exits drop the law's velocity vector (_drop_motion_vel):
-        # the warp burst and a dash move the ship on their own, so the vector
-        # would still hold the course flown before them, at a speed nothing
-        # rewrote (the re-seed contract, ship_motion.step_vector_velocity).
+        # The same exits drop the law's velocity vector (motion_no_thrust's
+        # drop): the warp burst and a dash move the ship on their own, so the
+        # vector would still hold the course flown before them, at a speed
+        # nothing rewrote (the re-seed contract, docs/reference/engine/
+        # motion-law.md).
         if self._warp_speed_override is not None:
-            _no_thrust(player)
-            _drop_motion_vel(player)
+            _native_host.motion_no_thrust(player, True)
             s = float(self._warp_speed_override)
             self._current_speed = s
             if s != 0.0:
@@ -3076,15 +2611,14 @@ class _PlayerControl:
                 player.SetTranslateXYZ(p.x + fwd.x * s * dt,
                                        p.y + fwd.y * s * dt,
                                        p.z + fwd.z * s * dt)
-                player.SetVelocity(TGPoint3(fwd.x * s, fwd.y * s, fwd.z * s))
+                player._publish_velocity(TGPoint3(fwd.x * s, fwd.y * s, fwd.z * s))
             return
         # A dash (engine/appc/dash.py) owns the ship from the press to the
         # drop-out: steering, throttle and every other key are inert, read
         # nothing -- except full stop, which drops out at rest.
         from engine.appc import dash
         if dash.is_dashing(player):
-            _no_thrust(player)
-            _drop_motion_vel(player)
+            _native_host.motion_no_thrust(player, True)
             self._dash_owned = True
             self._manual_throttle_nudge = False
             if h.key_pressed(self._input_map.code("full_stop")):
@@ -3115,7 +2649,7 @@ class _PlayerControl:
                 # BC: a manual helm input overrides the current order —
                 # cancel the AI, resume from the ship's actual motion, and
                 # fall through so this same tick's input registers.
-                was_warping = getattr(player, "_insystem_warp_transit", None) is not None
+                was_warping = _native_host.warp_flight_of(player) is not None
                 self._cancel_player_ai(player)
                 self._sync_control_from_ship(player)
                 if was_warping:
@@ -3124,16 +2658,15 @@ class _PlayerControl:
                     # not at the zeroed velocity _end_in_system_warp (run by
                     # ClearAI, above) just published, and not at the warp's
                     # own cruise speed. Same source the throttle ramp's cap
-                    # uses (_get_ies → GetMaxSpeed, already derated for
-                    # damage and power). Only this path: every other
+                    # uses (the live MaxSpeed, already derated for damage
+                    # and power: motion_limits). Only this path: every other
                     # takeover keeps _sync_control_from_ship's real-velocity
                     # resume untouched.
-                    ies = self._get_ies(player)
-                    full_impulse = ies.GetMaxSpeed() if ies is not None else 0.0
+                    full_impulse = _native_host.motion_limits(player)[1]
                     if full_impulse > 0.0:
                         fwd = player.GetWorldRotation().GetCol(1)
                         self._current_speed = full_impulse
-                        player.SetVelocity(TGPoint3(fwd.x * full_impulse,
+                        player._publish_velocity(TGPoint3(fwd.x * full_impulse,
                                                      fwd.y * full_impulse,
                                                      fwd.z * full_impulse))
                 self._ai_owned = False
@@ -3175,105 +2708,31 @@ class _PlayerControl:
                     self.impulse_level = level
                     break
 
-        # ── Engine effectiveness for this tick (spec 2026-06-10) ─────────
-        ies = self._get_ies(player)
-        f = impulse_online_fraction(ies)
-
-        # ── Total loss → inertial drift ─────────────────────────────────
-        if f <= 0.0:
-            if self._drift_velocity is None:
-                fwd = player.GetWorldRotation().GetCol(1)
-                self._drift_velocity = TGPoint3(
-                    fwd.x * self._current_speed,
-                    fwd.y * self._current_speed,
-                    fwd.z * self._current_speed,
-                )
-            # residual rotation: held rates, no thrust, no decay
-            self._apply_body_rotation(
-                player, self._current_pitch_rate, self._current_yaw_rate,
-                self._current_roll_rate, dt,
-            )
-            d = self._drift_velocity
-            p = player.GetTranslate()
-            player.SetTranslateXYZ(p.x + d.x * dt, p.y + d.y * dt, p.z + d.z * dt)
-            player.SetVelocity(TGPoint3(d.x, d.y, d.z))
-            _no_thrust(player)
-            return
-
-        # ── Powered flight: clear drift, re-seed speed ──────────────────
-        if self._drift_velocity is not None:
-            self._current_speed = self._drift_velocity.Length()
-            self._drift_velocity = None
-
-        em = _effective_motion(player)
-
-        # Linear target (capped); integrated below on the velocity vector.
-        commanded = self.GetTargetSpeed(player)
-        if em.has_linear:
-            target_speed = _cap_keep(commanded, self._current_speed, em.max_speed)
-            accel = em.max_accel if em.max_accel > 0.0 else self.FALLBACK_MAX_ACCEL
-        else:
-            target_speed = commanded
-            accel = self.FALLBACK_MAX_ACCEL
-
-        # Angular: held keys → per-axis target rate, capped + ramped.
+        # ── The flight: the C motion law (helm_fly) ─────────────────────
+        # Engine effectiveness (spec 2026-06-10): every pod out -> inertial
+        # drift on the frozen snapshot, held rates, no thrust; else BC's
+        # impulse law on the velocity vector (the course lags the nose in a
+        # turn and the speed bleeds, as measured) and on the held keys' rate
+        # vector (TurnShip unitizes their sum: a diagonal turns at 1/sqrt(2)
+        # per axis), under the live limits, then the R . D body rotation,
+        # the translate and the velocity publish (GetVelocity is
+        # authoritative for the collision system). The ship's speed record
+        # is the law's vector speed, as kernel M keeps it for every ship it
+        # flies: the SDK's SetVelocity trusts the vector against it, and
+        # GetImpulse / IsReverse read the hand-flown player live.
         # W=nose DOWN S=nose UP A=yaw LEFT D=yaw RIGHT Q=roll LEFT E=roll RIGHT
-        if em.has_angular:
-            ang_rate = em.max_ang_vel
-            aa = em.max_ang_accel if em.max_ang_accel > 0.0 else self.FALLBACK_MAX_ACCEL
-        else:
-            ang_rate = self.TURN_RATE_RAD_PER_S
-            aa = self.FALLBACK_MAX_ACCEL
-        pitch_target = 0.0; yaw_target = 0.0; roll_target = 0.0
         im = self._input_map
-        if h.key_state(im.code("pitch_down")): pitch_target -= ang_rate
-        if h.key_state(im.code("pitch_up")):   pitch_target += ang_rate
-        if h.key_state(im.code("yaw_left")):   yaw_target   -= ang_rate
-        if h.key_state(im.code("yaw_right")):  yaw_target   += ang_rate
-        if h.key_state(im.code("roll_left")):  roll_target  += ang_rate
-        if h.key_state(im.code("roll_right")): roll_target  -= ang_rate
-        # BC's TurnShip (TacticalInterfaceHandlers) unitizes the sum of the
-        # held keys' axes before SetTargetAngularVelocityFraction: two keys at
-        # once (a diagonal) turn at 1/sqrt(2) of the rate on each axis, three
-        # at 1/sqrt(3) -- the turn's total rate is the ship's max either way.
-        _mag = _math.sqrt(pitch_target * pitch_target + yaw_target * yaw_target
-                         + roll_target * roll_target)
-        if _mag > ang_rate > 0.0:
-            _k = ang_rate / _mag
-            pitch_target *= _k; yaw_target *= _k; roll_target *= _k
-        if em.has_angular:
-            pitch_target = _cap_keep(pitch_target, self._current_pitch_rate, em.max_ang_vel)
-            yaw_target   = _cap_keep(yaw_target,   self._current_yaw_rate,   em.max_ang_vel)
-            roll_target  = _cap_keep(roll_target,  self._current_roll_rate,  em.max_ang_vel)
-        # BC eases into and out of turns with the impulse law (capped at
-        # MaxAngularAccel, then tau = 1 s) -- ship_motion's angular ramp. A
-        # ship with no authored limits keeps the legacy instant response.
-        # The law acts on the rate VECTOR: a diagonal's total rate eases in
-        # like a single axis (measured, motion3).
-        (self._current_pitch_rate, self._current_yaw_rate,
-         self._current_roll_rate) = law_step_vector(
-            (self._current_pitch_rate, self._current_yaw_rate, self._current_roll_rate),
-            (pitch_target, yaw_target, roll_target),
-            aa if em.has_angular else self.FALLBACK_MAX_ACCEL, dt)
-        # Rotation integration (R · D body-frame delta; see CLAUDE.md).
-        self._apply_body_rotation(
-            player, self._current_pitch_rate, self._current_yaw_rate,
-            self._current_roll_rate, dt,
-        )
-
-        # Position integration: BC's impulse law on the velocity VECTOR
-        # (ship_motion.step_vector_velocity), so the course lags the nose in
-        # a turn and the speed bleeds, as measured. Publish world velocity
-        # unconditionally so GetVelocity() is authoritative for the
-        # collision system (zero when stationary).
-        forward = player.GetWorldRotation().GetCol(1)
-        vx, vy, vz, self._current_speed = step_vector_velocity(
-            player, forward, self._current_speed, target_speed, accel, dt,
-            snap=not em.has_linear)
-        player.SetVelocity(TGPoint3(vx, vy, vz))
-        if vx or vy or vz:
-            p = player.GetTranslate()
-            player.SetTranslateXYZ(p.x + vx * dt, p.y + vy * dt, p.z + vz * dt)
+        keys = 0
+        for bit, action in enumerate(("pitch_down", "pitch_up", "yaw_left",
+                                      "yaw_right", "roll_left", "roll_right")):
+            if h.key_state(im.code(action)):
+                keys |= 1 << bit
+        (self._current_speed, self._current_pitch_rate,
+         self._current_yaw_rate, self._current_roll_rate,
+         self._drift_velocity) = _native_host.helm_fly(
+            player, dt, self.impulse_level, self._current_speed,
+            self._current_pitch_rate, self._current_yaw_rate,
+            self._current_roll_rate, self._drift_velocity, keys)
 
 
 from engine.cameras.chase import _ChaseCamera as _CameraControl
@@ -3341,38 +2800,56 @@ class _ViewModeController:
             dispatch_toggle_bridge_and_tactical()
 
 
+def _tcw_visible() -> bool:
+    """The TacticalControlWindow's own visibility, the window BC draws the
+    tactical HUD in. No TCW yet (before the bridge menus are built) counts
+    as visible: nothing has hidden it."""
+    from engine.appc.windows import TacticalControlWindow
+    tcw = TacticalControlWindow._instance
+    return tcw is None or bool(tcw.IsVisible())
+
+
 def _tactical_hud_visible(*, is_exterior: bool, spv_open: bool,
-                          cutscene_active: bool,
+                          tcw_visible: bool,
                           bridge_tactical_active: bool = False,
                           cinematic_active: bool = False) -> bool:
     """Whether the tactical HUD (ship displays, sensors, target list,
     weapons) should show this frame. It is an exterior-view element, but is
     ALSO shown on the bridge while the player is in bridge-tactical mode
     (the Tactical officer's menu is open, BC's g_bIsInBridgeTactical). Hidden
-    while the Ship Property Viewer owns the frame, and during a cutscene so the
-    letterbox frame stays cinematic (BC hides the tactical UI during
-    StartCutscene..EndCutscene).
+    while the Ship Property Viewer owns the frame.
+
+    `tcw_visible` (_tcw_visible): BC draws these inside the
+    TacticalControlWindow, so they hide when it does. That is how a cutscene
+    hides them -- MissionLib.StartCutscene:751-754 hides the TCW, EndCutscene
+    re-shows it on tactical -- and how they come BACK inside one when a menu
+    opens (the Refresh rule, engine.appc.windows.refresh_visibility). E1M2's
+    tactical tutorial relies on it: TacticalSelectTarget (:4858) opens Felix's
+    menu mid-cutscene and points the player at the target list. A blanket
+    "hidden in cutscene mode" hid that list (live, 2026-12-03).
 
     Also hidden in BC's cinematic mode (F9), which is a clean camera view.
     Unlike a cutscene it applies no letterbox — only the HUD goes."""
     return (is_exterior or bridge_tactical_active) and not spv_open \
-        and not cutscene_active and not cinematic_active
+        and tcw_visible and not cinematic_active
 
 
 def _tactical_orders_visible(*, tactical_menu_open: bool, spv_open: bool,
-                             cutscene_active: bool,
+                             tcw_visible: bool,
                              cinematic_active: bool = False) -> bool:
     """Whether the Orders/Tactics/Maneuvers command panes should show this
     frame. Shown whenever the Tactical crew menu is open, in EITHER view
     (matches SetupBridgeTactical + SetupTacticalTactical) — a broader gate
     than _tactical_hud_visible's bridge_tactical_active, which is
-    bridge-view-only. Hidden under SPV and during a cutscene.
+    bridge-view-only. Hidden under SPV, and with the TacticalControlWindow
+    they live in (tcw_visible: see _tactical_hud_visible; a cutscene hides
+    it, a menu opened inside one re-shows it — E1M2's tactical tutorial).
 
     Also hidden in BC's cinematic mode (F9), a clean camera view — the panel
     would otherwise stay on screen if the Tactical menu was open when the
     user pressed F9. cinematic_active carries that gate, mirroring
     _tactical_hud_visible/_reticle_visible."""
-    return (tactical_menu_open and not spv_open and not cutscene_active
+    return (tactical_menu_open and not spv_open and tcw_visible
             and not cinematic_active)
 
 
@@ -3528,7 +3005,20 @@ def _pump_letterbox(renderer, animator, dt: float) -> float:
     Spec: docs/superpowers/specs/2026-07-13-letterbox-renderer-pass-design.md
     """
     from engine.appc.top_window import TopWindow_GetTopWindow
-    covered = animator.update(dt, TopWindow_GetTopWindow().letterbox_snapshot())
+    snap = TopWindow_GetTopWindow().letterbox_snapshot()
+    # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+    # The director drew this frame: its bars, or a visible script
+    # cutscene's when larger (MissionLib.GameOver: StartCutscene, then a
+    # script cinematic). The frame it stops: slide out (spec §4.5), unless
+    # a script cutscene keeps its own bars.
+    if _cine_cc is not None:
+        cover = r.cinematic_letterbox_cover()
+        if snap.get("visible"):
+            cover = max(float(snap.get("covered", 0.0)), cover)
+        snap = {"visible": True, "covered": cover, "transition_s": 0.8}
+    elif _cine_stopped and not snap.get("visible"):
+        snap = {"visible": False, "covered": 0.0, "transition_s": 0.8}
+    covered = animator.update(dt, snap)
     renderer.letterbox_set(covered)
     return covered
 
@@ -4014,7 +3504,7 @@ def _forward_mouse_to_cef(h, send_mouse_move, view_w, view_h) -> tuple:
 
 
 def _compute_cef_resize(fb_w, fb_h, win_w, win_h,
-                        cur_view_w, cur_view_h, cur_dsf):
+                        cur_view_w, cur_view_h, cur_dsf, ui_scale=1.0):
     """Decide whether the windowless CEF browser must be resized to track
     the host window, and to what logical size + device-scale-factor.
 
@@ -4023,22 +3513,31 @@ def _compute_cef_resize(fb_w, fb_h, win_w, win_h,
     with the framebuffer — no bilinear stretch, DPI-correct text — the
     logical view must equal the window size in **points** (NOT the
     framebuffer pixels, which would re-introduce the 2x stretch on
-    Retina) and dsf must equal framebuffer/window.
+    Retina) and dsf must equal framebuffer/view.
+
+    `ui_scale` is engine.ui.ui_scale.layout_scale's answer: where the
+    platform reports the window in physical pixels (Windows, Linux X11)
+    it carries the desktop's scale, and the view shrinks by it while the
+    dsf rises by it, so the raster stays 1:1 with the framebuffer and the
+    layout is the intended size (#46, #51, #38). 1.0 is the old rule.
 
     Returns (new_view_w, new_view_h, new_dsf) when a change is needed,
     else None. A zero-size window (minimised) is ignored.
     """
     if win_w <= 0 or win_h <= 0:
         return None
-    new_dsf = (float(fb_w) / float(win_w)) if fb_w > 0 else cur_dsf
+    scale = float(ui_scale) if ui_scale and ui_scale > 0 else 1.0
+    view_w = max(1, int(round(win_w / scale)))
+    view_h = max(1, int(round(win_h / scale)))
+    new_dsf = (float(fb_w) / float(view_w)) if fb_w > 0 else cur_dsf
     unchanged = (
-        win_w == cur_view_w
-        and win_h == cur_view_h
+        view_w == cur_view_w
+        and view_h == cur_view_h
         and abs(new_dsf - cur_dsf) < 1e-3
     )
     if unchanged:
         return None
-    return (win_w, win_h, new_dsf)
+    return (view_w, view_h, new_dsf)
 
 
 class _BridgeCamera:
@@ -4466,29 +3965,100 @@ def _officer_zoom_factor(officer):
 _tooltip_dispatch_state = {"last": -1e9}
 
 
-# SDK modules the engine itself imports lazily in combat. The SDK loader
-# parses, transforms and compiles a script on its first import in a process
-# (engine/sdk_code_cache.py is in-memory), and only five SDK missions import
-# Effects themselves, so elsewhere the first death cascade blast or hull-hit
-# smoke paid it mid-combat: 15.8 ms of a dying Sovereign's death frame in
-# Debug (perf-register P-4). Effects' module body is `import App` and three
-# constants, so importing it early has no side effects.
-_PREWARM_SDK_MODULES = ("Effects",)
+# SDK modules imported at boot so their first import (lift + AST transforms
+# + compile, once per process, engine/sdk_code_cache.py is in-memory) does
+# not land mid-combat.
+#   Effects: only five SDK missions import it themselves, so the first death
+#   cascade blast or hull-hit smoke paid 15.8 ms of a dying Sovereign's
+#   death frame in Debug (perf-register P-4). Its body is `import App` and
+#   three constants.
+#   The stock combat AI scripts (SIG-243): BuilderAI activation imports the
+#   compounds' parts, PlainAI scripts and Conditions on first use, which
+#   showed as 118 ms and 59 ms spikes mid-battle. Listed in dependency order
+#   (Preprocessors, BaseAI, PlainAI, Conditions, Parts, Compounds).
+# EXCLUDED, by rule: any module whose import allocates an event type
+# (UtopiaModule_GetNextEventType), directly or through a module-level
+# import: AI.PlainAI.Warp, Conditions.ConditionPulseReady, and the scripts
+# importing Warp at module level (AI.PlainAI.FollowThroughWarp,
+# AI.Compound.FollowThroughWarp, AI.Compound.Parts.WarpBeforeDeath).
+# Since the event-type counter is never reset at mission start, this
+# exclusion is no longer needed for safety (a number taken at boot is never
+# issued again); it is kept until a separate follow-up lifts it.
+# tests/unit/test_ai_script_prewarm.py pins the rule. The exclusion covers the
+# STOCK files only, so a name a mod overrides (or Dauntless claims) is not
+# prewarmed: the loader's own resolution must land on the stock file. It then
+# imports lazily, as before, as do campaign-only compounds.
+_PREWARM_SDK_MODULES = (
+    "Effects",
+    "AI.Preprocessors",
+    "AI.PlainAI.BaseAI",
+    "AI.PlainAI.CircleObject",
+    "AI.PlainAI.EvadeTorps",
+    "AI.PlainAI.Flee",
+    "AI.PlainAI.FollowObject",
+    "AI.PlainAI.Intercept",
+    "AI.PlainAI.IntelligentCircleObject",
+    "AI.PlainAI.ManeuverLoop",
+    "AI.PlainAI.PhaserSweep",
+    "AI.PlainAI.StarbaseAttack",
+    "AI.PlainAI.StationaryAttack",
+    "AI.PlainAI.Stay",
+    "AI.PlainAI.TorpedoRun",
+    "AI.PlainAI.TurnToOrientation",
+    "Conditions.ConditionAnyInSameSet",
+    "Conditions.ConditionCriticalSystemBelow",
+    "Conditions.ConditionExists",
+    "Conditions.ConditionFacingToward",
+    "Conditions.ConditionFlagSet",
+    "Conditions.ConditionInPhaserFiringArc",
+    "Conditions.ConditionInRange",
+    "Conditions.ConditionInSet",
+    "Conditions.ConditionIncomingTorps",
+    "Conditions.ConditionPowerBelow",
+    "Conditions.ConditionSingleShieldBelow",
+    "Conditions.ConditionSystemBelow",
+    "Conditions.ConditionSystemDisabled",
+    "Conditions.ConditionTimer",
+    "Conditions.ConditionTorpsReady",
+    "Conditions.ConditionUsingWeapon",
+    "Conditions.ConditionWarpingToMission",
+    "Conditions.ConditionWarpingToSet",
+    "AI.Compound.Parts.EvadeTorps",
+    "AI.Compound.Parts.ICOMove",
+    "AI.Compound.Parts.NoSensorsEvasive",
+    "AI.Compound.Parts.SweepPhasers",
+    "AI.Compound.FedAttack",
+    "AI.Compound.NonFedAttack",
+    "AI.Compound.CloakAttack",
+    "AI.Compound.CloakAttackWrapper",
+    "AI.Compound.BasicAttack",
+    "AI.Compound.StarbaseAttack",
+)
 
 
 def _prewarm_sdk_modules() -> None:
     """Import _PREWARM_SDK_MODULES at boot, after _setup_sdk. Best effort:
     a module that fails here still imports on first use, as before."""
     import importlib
+    import importlib.util
+    from engine import stock_scripts
     for name in _PREWARM_SDK_MODULES:
         try:
+            spec = importlib.util.find_spec(name)
+            if spec is None or not spec.origin or not stock_scripts.owns(
+                    spec.origin):
+                continue    # a mod override: its imports stay lazy
             importlib.import_module(name)
         except Exception as _e:  # noqa: BLE001 - never block boot
             dev_mode.log_swallowed("prewarm SDK module %s" % name, _e)
 
 
 def _setup_sdk() -> None:
-    """Install SDK finder + AST transforms so SDK script imports work."""
+    """Install SDK finder + AST transforms so SDK script imports work.
+
+    setup_sdk() also makes the native combat mirror live (Stage 7a), so the
+    boot runs Foundation plugins, the prewarm and the first mission load
+    configured; GameLoop's later configure() is a no-op."""
     if str(PROJECT_ROOT) not in sys.path:
         sys.path.insert(0, str(PROJECT_ROOT))
     from tools import mission_harness
@@ -4501,11 +4071,11 @@ def reset_sdk_globals() -> None:
     Called once at start-of-mission and again on every in-process swap.
     Keep this list in lockstep with what the SDK actually mutates.
 
-    After clearing _broadcast_handlers the engine's own keyboard-dispatch
+    After clearing the broadcast handlers the engine's own keyboard-dispatch
     handler is immediately re-registered so that the input pipeline stays
-    functional across mission swaps.  _next_event_type_id is reset to 1200
-    — just above the stable ET_INPUT_* block (1001–1053) — so dynamic
-    event-type allocations restart from a predictable value.
+    functional across mission swaps.  _next_event_type_id is NOT reset: SDK
+    modules stay imported across a swap, so a number one took at import must
+    never be issued again (the allocator skips every fixed ET_* value).
     """
     import App
     from engine.appc.placement import _waypoint_registry
@@ -4528,13 +4098,11 @@ def reset_sdk_globals() -> None:
     # Clear the event manager's handler tables so stale handlers from the
     # prior mission don't fire against the new mission's state. SDK
     # conditions register handlers on g_kEventManager during mission init.
-    App.g_kEventManager._broadcast_handlers.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers()
     register_input_handlers(App.g_kEventManager)
-    # Queued ET_SET_ALERT_LEVEL levels belong to the outgoing mission's ships.
-    from engine.appc import ships as _ships
-    del _ships._pending_alert_levels[:]
+    # Queued ET_SET_ALERT_LEVEL levels belong to the outgoing mission's ships
+    # (the native tick queues, Stage 8d).
+    _native_host.tickq_clear("alerts")
     # Reset the TopWindow shim so cutscene/fade/view/input flags don't
     # bleed across missions or in-process swaps. See
     # docs/superpowers/specs/2026-06-03-top-window-shim-design.md.
@@ -4557,7 +4125,7 @@ def reset_sdk_globals() -> None:
     # not decide the next mission's torpedoes.
     from engine.appc.weapon_subsystems import _reset_projectile_module_cache
     _reset_projectile_module_cache()
-    # MissionLib's viewscreen flag + master sequence; before _sets.clear()
+    # MissionLib's viewscreen flag + master sequence; before DeleteAllSets()
     # (see the helper).
     _reset_missionlib_state()
     # Re-apply the identifier-centric ShowPointerArrow/HidePointerArrows
@@ -4573,7 +4141,9 @@ def reset_sdk_globals() -> None:
         ui_attention.install()
     except Exception as _e:
         dev_mode.log_swallowed("ui_attention.install on swap", _e)
-    App.g_kSetManager._sets.clear()
+    # Every set goes, and every object in it (SetManager.DeleteAllSets
+    # releases them, as a campaign change's DeleteSet does).
+    App.g_kSetManager.DeleteAllSets()
     _reset_system_loader_state()
     # A new mission starts at render origin zero, both halves: the first
     # frame may be frozen (no _apply_render_origin), and its camera is then
@@ -4584,7 +4154,6 @@ def reset_sdk_globals() -> None:
     except Exception as _e:
         dev_mode.log_swallowed("reset_render_origin on swap", _e)
     _waypoint_registry.clear()
-    App._next_event_type_id = 1200
     App._reset_target_menu_singleton()
     # Reset the TacticalControlWindow singleton so a TCW built for the prior
     # mission doesn't carry its menu list into the next mission's
@@ -4689,11 +4258,20 @@ def _reset_timers(keep=None) -> None:
         if keep is None:
             mgr._timers.clear()
             continue
-        for obj_id, timer in list(mgr._timers.items()):
+        # The keys copied (no allocation while it walks), and a timer gone
+        # before it is reached skipped: a timer cyclic GC deletes mid-walk
+        # (SDK ConditionTimer.__del__ -> DeleteTimer) must not break the walk.
+        # `_timers` is a read view of the manager's native table (Stage 8a):
+        # a timer leaves it through DeleteTimer.
+        timers = mgr._timers
+        for obj_id in list(timers):
+            timer = timers.get(obj_id)
+            if timer is None:
+                continue
             ev = timer.GetEvent()
             dest = ev.GetDestination() if ev is not None else None
             if dest is None or id(dest) not in keep:
-                del mgr._timers[obj_id]
+                mgr.DeleteTimer(obj_id)
     # Deferred-completion timers just died with the managers above; drop the
     # matching skip-candidate registry so Backspace can't "skip" stale actions
     # from the prior mission.
@@ -4705,6 +4283,52 @@ def _reset_timers(keep=None) -> None:
         for action in list(_appc_actions._deferred_playing):
             if id(action) not in keep:
                 _appc_actions._deferred_playing.discard(action)
+    _stop_orphaned_actions(keep)
+
+
+def _stop_orphaned_actions(keep=None) -> None:
+    """The actions still playing whose timers just died (all, or all but the
+    ids in `keep`) can never complete: they read not-playing and leave the
+    id registry, as a finished action does (TGAction.Completed). Left
+    registered, a sequence playing at a swap -- an NPC's warp, a cutscene --
+    kept its ship and everything else it holds alive for the session, after
+    the swap had released them (Stage 4c fixes, final review). Nothing is
+    posted: no completion event, no Abort (our design; the swap drops every
+    handler and timer of the old mission the same way).
+
+    The steps of a stopped sequence go with it, nested sequences included
+    (the walk mission_change._survivor_ids makes): every action is
+    registered when built, and one never reached -- an NPC warp's
+    _WarpDepartAction -- holds its ship too."""
+    from engine.appc import warp_state
+    from engine.appc.actions import TGAction, TGSequence
+    from engine.appc.warp import WarpSequence
+    from engine.core import ids
+    stack = [o for o in ids.registered_objects()
+             if isinstance(o, TGAction) and o.__dict__.get("_playing") is True
+             and (keep is None or id(o) not in keep)]
+    seen = set()
+    while stack:
+        action = stack.pop()
+        if (not isinstance(action, TGAction) or id(action) in seen
+                or (keep is not None and id(action) in keep)):
+            continue
+        seen.add(id(action))
+        action._playing = False
+        obj_id = getattr(action, "_obj_id", None)
+        if obj_id is not None and ids.registered(obj_id) is action:
+            ids.unregister(obj_id)
+        if isinstance(action, WarpSequence):
+            # Its ship is no longer flying the flythrough: drop it from the
+            # registry the host's animator sync would only clear once every
+            # warp (the player's carried one included) had ended.
+            ship = action.__dict__.get("_ship")  # owned-guard: WarpSequence's
+            if ship is not None and warp_state.is_flythrough(ship):
+                warp_state.end_flythrough(ship)
+        if isinstance(action, TGSequence):
+            for step in action._steps:
+                stack.append(step.action)
+                stack.append(step.dependency)
 
 
 def _reset_action_registry(keep=None) -> None:
@@ -4735,17 +4359,17 @@ def _reset_session_scratch() -> None:
     # rebuilds _SubtitleWindow).
     from engine.appc import crew_speech
     crew_speech.bus().reset()
-    # ObjectGroup._live: clear for parity with the per-test reset
+    # THE GROUP REGISTRY: every group unlisted, for parity with the per-test reset
     # (tests/conftest.py). Game.GetPlayerGroup() returns None in this engine
     # (engine/core/game.py:~446) -- there is no persistent Game-level player
     # group surviving a swap to justify leaving a prior mission's groups
     # registered -- so a stale group with an SDK instance handler must not go
-    # on hearing the next mission's set adds. Registration is self-healing:
-    # ObjectGroup.SetEventFlag re-adds `self` to `_live`, so any group that
+    # on hearing the next mission's set adds. Listing is self-healing:
+    # ObjectGroup.SetEventFlag lists the group again, so any group that
     # re-arms its flags after this reset (AddFleetCommandHandlers does, at
-    # registration) is live again.
-    from engine.appc.objects import ObjectGroup
-    ObjectGroup._live.clear()
+    # registration) is delivered to again (objects_native.h).
+    import _dauntless_host
+    _dauntless_host.object_groups_unlist()
     # Reset the UpdateToolTip throttle and clear the tooltip owner. Without
     # this, _tooltip_dispatch_state["last"] keeps the PRIOR mission's game
     # time (which can be minutes) while the new mission's clock restarts at
@@ -4779,7 +4403,7 @@ def _reset_missionlib_state() -> None:
     # 2-second retry loop that never completes — the comm character (e.g. Liu
     # in E1M1) never speaks or renders. ResetViewscreen() clears the flag
     # (first thing it does) and re-enables the Hail/Contact menus; call it
-    # before _sets.clear() so its CallWaiting() still sees the live bridge.
+    # before DeleteAllSets() so its CallWaiting() still sees the live bridge.
     # Best-effort, matching the surrounding reset discipline.
     try:
         import MissionLib
@@ -4982,6 +4606,31 @@ def _init_campaign_music(game, mission_module_name: str) -> None:
         dev_mode.log_swallowed("campaign music init", e)
 
 
+def release_previous_game() -> None:
+    """The dev loader (the mission picker's swap, the headless harness)
+    builds a new Game, Episode and Mission; the old ones go. Each is a
+    TGObject, registered strongly when built (engine/core/ids.py), and
+    nothing unregistered them: the old Game still held its player, and
+    through the player's dead set the whole old world lived on after every
+    dev swap (Stage 4c fixes, final re-review). Their ids are released and
+    the old Game drops its player -- the field, no ET_SET_PLAYER: the old
+    mission's handlers are gone and the new one's not yet registered (our
+    design). A campaign change keeps its Game (mission_change)."""
+    from engine.core import ids
+    from engine.core.game import Game_GetCurrentGame, _set_current_game
+    game = Game_GetCurrentGame()
+    if game is None:
+        return
+    episode = game.GetCurrentEpisode()
+    mission = episode.GetCurrentMission() if episode is not None else None
+    for o in (mission, episode, game):
+        obj_id = getattr(o, "_obj_id", None) if o is not None else None
+        if obj_id is not None and ids.registered(obj_id) is o:
+            ids.unregister(obj_id)
+    game.__dict__["_player"] = None
+    _set_current_game(None)
+
+
 def _init_mission(mission_module_name: str):
     """Initialize a mission via the same path gameloop_harness uses.
 
@@ -4992,6 +4641,7 @@ def _init_mission(mission_module_name: str):
     import App
 
     reset_sdk_globals()
+    release_previous_game()
 
     mission = Mission()
     episode = Episode()
@@ -5119,26 +4769,13 @@ def _iter_planets(*, verbose: bool = False) -> Iterable:
                 yield obj
 
 
-def _iter_suns() -> Iterable:
-    """Walk every Sun in the viewed set (see _live_sets)."""
-    from engine.appc.planet import Sun
-    for pSet in _live_sets():
-        for obj in _iter_set_objects(pSet):
-            if isinstance(obj, Sun):
-                yield obj
-
-
 def _aggregate_suns() -> list:
     """Collect sun render descriptors in BC native world units."""
     from engine.appc.planet import aggregate_suns_for_renderer
     return aggregate_suns_for_renderer(_paths.game_root(), _live_sets())
 
 
-# ── Warp-VFX (Stage 2) host helpers: sun dim + cinematic ship turn ──────────
-
-# Fraction of a sun's radius removed at peak streak (streak_intensity == 1.0).
-# 0.7 -> suns shrink to 30% radius at the tunnel's brightest. Tunable.
-_WARP_SUN_DIM = 0.7
+# ── Warp-VFX (Stage 2) host helpers: cinematic ship turn ────────────────────
 
 # Warp ship-speed profile (see engine/warp_vfx.ship_speed for the envelope):
 #   * cruise at impulse level _WARP_ALIGN_IMPULSE_LEVEL while aligning,
@@ -5211,25 +4848,13 @@ _hull_discharge = None  # HullDischargeDriver | None
 _nebula_wake = None     # NebulaWakeTracker | None
 
 
-def _dim_suns(suns, streak):
-    """Shrink sun radius/corona_radius by (1 - DIM*streak) for the warp dim.
-
-    The sun render descriptor (engine/appc/planet.aggregate_suns_for_renderer)
-    carries no brightness field; sun_pass scales apparent brightness with the
-    on-screen radius, so radius is the only available dim lever. Returns new
-    dicts (never mutates the aggregated descriptors)."""
-    scale = 1.0 - _WARP_SUN_DIM * float(streak)
-    if scale < 0.0:
-        scale = 0.0
-    out = []
-    for s in suns:
-        d = dict(s)
-        if "radius" in d:
-            d["radius"] = d["radius"] * scale
-        if "corona_radius" in d:
-            d["corona_radius"] = d["corona_radius"] * scale
-        out.append(d)
-    return out
+def _nebula_clump_rate(neb) -> float:
+    """The hull-discharge rate input of nebula `neb`: its hull damage
+    (GetDamage()[0]), or 0.0 for a nebula whose damage is None (MetaNebula
+    `_damage` accepts None since Stage 7b Task 5; the native tracker refuses
+    such a nebula, counted, so it does no damage; review L1)."""
+    damage = neb.GetDamage()
+    return 0.0 if damage is None else damage[0]
 
 
 def _warp_apply_turn(player, frac, heading):
@@ -5497,7 +5122,7 @@ def _pump_scenery_contact(player, session) -> None:
 
 def _pump_rock_promotion(player, session) -> None:
     """Rock promotion (rock-promotion spec §2): the nearest big field rocks
-    become real RockClass objects. Sim side -- it adds and removes set
+    become real rocks (the rock flag). Sim side -- it adds and removes set
     objects -- beside the scenery contacts; a raise never breaks the frame."""
     try:
         import App
@@ -5744,16 +5369,6 @@ def _apply_planet_atmosphere(r_, iid, set_name: str, obj_name: str,
     _atmosphere.record_live(iid, key, set_name, obj_name, nif_path, source=source)
 
 
-def _iid_eq(a, b) -> bool:
-    """InstanceId equality: pybind's InstanceId has no __eq__, only readonly
-    `index`/`generation`, so plain `==` is identity there and would never
-    match two Python wrappers of the same engine instance. Plain values
-    (the dial group's tests use strings) fall through to `==`. One rule,
-    shared with the live registry's forget_live."""
-    from engine.planets import atmosphere as _atmosphere
-    return _atmosphere.iid_eq(a, b)
-
-
 def _nearest_live_entry(session, entries, is_valid):
     """The entry in `entries` (an atmosphere.LivePlanet / surface.LiveSurface
     sequence) nearest the player, by SURFACE distance (|p_player - centre| -
@@ -5784,7 +5399,7 @@ def _nearest_live_entry(session, entries, is_valid):
         centre = None
         radius = None
         for planet, iid in session.planet_instances.items():
-            if _iid_eq(iid, entry.iid):
+            if iid == entry.iid:
                 ploc = planet.GetWorldLocation()
                 centre = _frames.in_view(view, _frames.containing_set(planet),
                                          ploc.x, ploc.y, ploc.z)
@@ -5792,7 +5407,7 @@ def _nearest_live_entry(session, entries, is_valid):
                 break
         if centre is None:
             for key, iid in session.celestial_instances.items():
-                if _iid_eq(iid, entry.iid):
+                if iid == entry.iid:
                     body = session.celestial_placed.get(key)
                     if body is not None:
                         centre = body.position
@@ -6024,9 +5639,14 @@ def _ship_texture_search(nif_path, ship) -> list[str]:
         nif_rel = nif_dir.relative_to(_paths.game_root()).as_posix()
     except ValueError:
         nif_rel = None
+    # Then the installed mods' copies of that folder (#57: a texture or glow
+    # pack for a stock ship), in game_asset_dirs' order: project
+    # replacements, then mods, then stock. --disable-mods leaves current()
+    # empty.
     own_replacements = [] if nif_rel is None else [
         str(p) for rel in (f"{nif_rel}/{tier}", nif_rel)
-        for p in _mods.replacements().dirs_for(rel)]
+        for p in (*_mods.replacements().dirs_for(rel),
+                  *_mods.current().dirs_for(rel))]
     return [
         *own_replacements,
         str(Path(nif_path).parent / tier),
@@ -6197,16 +5817,19 @@ def _resolve_active_set(player):
     ):
         return rendered
     if player is not None:
-        for s in App.g_kSetManager._sets.values():
-            if any(o is player for o in getattr(s, "_objects", {}).values()):
-                if (getattr(s, "_lights", None) or
-                    getattr(s, "_backdrops", None)):
-                    return s
+        # The sets holding the player come from the set index (its entries
+        # mirror every `_objects`, LEAVING ones included), not a walk of
+        # every member (native App layer Stage 4c Task 6; our design). Still
+        # tested in _sets order: the first holding lit set wins.
+        from engine.appc import set_index
+        held = set_index.held_sets(player)
+        if held:
+            for s in App.g_kSetManager._sets.values():
+                if any(h is s for h in held):
+                    if (getattr(s, "_lights", None) or
+                        getattr(s, "_backdrops", None)):
+                        return s
     return None
-
-
-# Back-compat alias — existing lighting tests reference this name.
-_resolve_active_lighting_set = _resolve_active_set
 
 
 def _aggregate_lights(pSet, player=None):
@@ -6244,21 +5867,66 @@ def _authored_backdrops(pSet):
     return aggregate_for_renderer(pSet, _paths.game_root())
 
 
+# The backdrop memo (Stage 11+12 Task D4): ONE entry,
+# (key, pSet, model, result, projected). The pSet and model are held so an
+# id() in the key cannot be recycled while the entry stands.
+_backdrop_memo = None
+# The list object last handed to the renderer (`_push_backdrops`).
+_backdrop_pushed = None
+
+
+def _backdrop_memo_clear() -> None:
+    """Forget the memo and the last push (reset_mission_state)."""
+    global _backdrop_memo, _backdrop_pushed
+    _backdrop_memo = None
+    _backdrop_pushed = None
+
+
+def _push_backdrops(renderer, backdrops) -> None:
+    """r.set_backdrops(backdrops), skipped when it is the very list object
+    the renderer was last given (the memo returned it again)."""
+    global _backdrop_pushed
+    if backdrops is _backdrop_pushed:
+        return
+    renderer.set_backdrops(backdrops)
+    _backdrop_pushed = backdrops
+
+
 def _aggregate_backdrops(pSet):
     """Backdrop descriptors for the active set.
 
     Procedural toggle ON  -> map-driven sky (the sector model projected from
     this system's vantage), falling back to authored backdrops if the system
     is unmapped. Toggle OFF -> stock BC (authored backdrops).
+
+    Memoised on (set, set name, toggle, id(model)); a projected hit returns
+    the SAME list object. Authored backdrops read a mutable set, so that
+    branch is always recomputed and the previous list is returned only when
+    the new one is equal to it.
     """
-    name = pSet.GetName() if pSet is not None else None
-    if r.procedural_sky_enabled():
+    global _backdrop_memo
+    procedural = bool(r.procedural_sky_enabled())
+    model = None
+    if procedural:
         from engine.appc import sky_projection as sp
         model = sp.load_sector_model()
+    name = pSet.GetName() if pSet is not None else None
+    key = (id(pSet), name, procedural, id(model))
+    memo = _backdrop_memo
+    hit = memo is not None and memo[0] == key
+    if procedural:
+        if hit and memo[4]:
+            return memo[3]
         vantage = sp.vantage_for_set(pSet, model)
         if vantage is not None:
-            return sp.project_sky(vantage, model)
-    return _authored_backdrops(pSet)
+            out = sp.project_sky(vantage, model)
+            _backdrop_memo = (key, pSet, model, out, True)
+            return out
+    out = _authored_backdrops(pSet)
+    if hit and not memo[4] and memo[3] == out:
+        return memo[3]
+    _backdrop_memo = (key, pSet, model, out, False)
+    return out
 
 
 # BC's universal NIF→world scale.  Sourced from BC's ModelPropertyEditor
@@ -6285,7 +5953,8 @@ def _model_extent_from_aabb(center: tuple, half_extents: tuple) -> float:
 def _cache_shield_hull_box(ship, center: tuple, half_extents: tuple) -> None:
     """Cache the ship's hull AABB on the ship for shield-face selection.
 
-    `combat._shield_face_from_hit_point` needs the hull's proportions to decide
+    THE FACE RULE (damage.h shield_face; its authority comment is in
+    native/src/combat/src/damage.cc) needs the hull's proportions to decide
     which shield face a world hit point belongs to: comparing raw body-frame
     components applies a 45° cone to a hull that is 4-8x longer than it is
     tall, so dorsal/ventral hits get billed to FRONT/REAR/LEFT/RIGHT. It also
@@ -6303,10 +5972,11 @@ def _cache_shield_hull_box(ship, center: tuple, half_extents: tuple) -> None:
     never block spawning the instance.
     """
     s = BC_MODEL_SCALE
-    ship._shield_hull_box = (
+    # The ship's native record's member (T20 slice 20-M2): its C setter.
+    ship._set_shield_hull_box((
         (center[0] * s, center[1] * s, center[2] * s),
         (half_extents[0] * s, half_extents[1] * s, half_extents[2] * s),
-    )
+    ))
 
 
 def _model_sphere_radius_from_aabb(center: tuple, half_extents: tuple) -> float:
@@ -6349,13 +6019,6 @@ def _seed_ship_radius(ship, extent: float, sphere_radius: float) -> None:
         ship.SetRadius(r * BC_MODEL_SCALE)
     except Exception as _e:
         dev_mode.log_swallowed("realize ship.SetRadius fallback", _e)
-
-
-def _rot_determinant(rot) -> float:
-    """3x3 determinant of a row-major BC TGMatrix3."""
-    return (rot.m00 * (rot.m11*rot.m22 - rot.m12*rot.m21)
-          - rot.m01 * (rot.m10*rot.m22 - rot.m12*rot.m20)
-          + rot.m02 * (rot.m10*rot.m21 - rot.m11*rot.m20))
 
 
 def _world_matrix_from(loc, rot, s: float) -> list:
@@ -6486,7 +6149,11 @@ class MissionSession:
     manager (which is itself about to be cleared).
     """
     mission_name: str
-    ship_instances:   dict[Any, int] = field(default_factory=TrackedInstances)
+    # The OWNER of the Object rows' obj_iid (Stage 9+10 Task A1): each
+    # mutation here writes the key's row (engine/core/tracked_instances.py),
+    # and a new session's map takes over from the previous one.
+    ship_instances:   dict[Any, int] = field(
+        default_factory=lambda: TrackedInstances(owns_rows=True))
     # Subsystem glow-dimming controllers, keyed by render instance id.
     # Best-effort VFX; ships without the relevant subsystems get fewer regions.
     ship_glow_controllers: dict[int, Any] = field(default_factory=dict)
@@ -6528,17 +6195,9 @@ class MissionSession:
     # Last articulation pose PUSHED per render instance id -- a tuple of
     # per-part pose 6-tuples, one per rigged part -- a re-push guard only,
     # exactly like slot_bindings. The authoritative pose lives on the ship
-    # (ShipClass._articulation_poses); this just stops a settled hull from
+    # (the ship's pose state); this just stops a settled hull from
     # re-crossing into C++ every frame.
     ship_articulation: dict[Any, tuple] = field(default_factory=dict)
-    # Ship instance ids the render scope has HIDDEN (out of the viewed frame
-    # or past the draw distance; _reconcile_runtime_instances). Consulted by
-    # every other per-frame visibility writer so none re-shows them.
-    scope_hidden: set = field(default_factory=set)
-    # Ship instance ids the warp-transit hide hid on the last
-    # _sync_instance_transforms run (empty when not warping). Read by
-    # _push_running_lights, whose pass ignores the visible flag.
-    warp_hidden_iids: set = field(default_factory=set)
     # The system map's planets and moons (system-frames Plan 3 Task 4),
     # diffed each tick against celestial.draw_list(viewing_set()) by
     # _reconcile_celestial_instances. celestial_instances: body key -> iid;
@@ -6552,12 +6211,25 @@ class MissionSession:
     celestial_scale: dict[Any, float] = field(default_factory=dict)
     player: Optional[Any] = None
 
+    @property
+    def scope_hidden(self) -> frozenset:
+        """Ship instance ids the render scope has HIDDEN (out of the viewed
+        frame or past the draw distance; _reconcile_runtime_instances): the
+        hide mask's persistent scope bit (native App layer Stage 11+12 Task
+        D2, native/src/host/hide_mask.h), on the session map's entries, so
+        it leaves with an entry. Every other visibility writer is combined
+        with it natively, so none re-shows them. A snapshot: written only
+        by the scene reconcile (_h.render_reconcile, Task D3)."""
+        return hull_visibility.hidden_for("scope")
+
     def teardown(self, renderer) -> None:
         from engine.planets import atmosphere as _atmosphere
         from engine.planets import surface as _surface
         for iid in list(self.ship_instances.values()):
             renderer.destroy_instance(iid)
             _forget_part_labels(iid)
+        # (Each instance's native render state is forgotten at the map's
+        # clear door below: the render roster, Stage 11+12 Task D1.)
         for iid in list(self.planet_instances.values()):
             renderer.destroy_instance(iid)
         for iid in list(self.celestial_instances.values()):
@@ -6574,8 +6246,8 @@ class MissionSession:
         self.ship_running_lights.clear()
         self.ship_running_light_specs.clear()
         self.ship_articulation.clear()
-        self.scope_hidden.clear()
-        self.warp_hidden_iids.clear()
+        # (The scope and warp hides were bits of the map's entries: gone at
+        # its clear door above, native App layer Stage 11+12 Task D2.)
         self.planet_instances.clear()
         self.planet_natural_scale.clear()
         # The bindings themselves died with the instances above; drop the
@@ -6585,6 +6257,32 @@ class MissionSession:
         self.sim_sources.clear()
         self.interp_modes.clear()
         self.player = None
+
+    def __post_init__(self) -> None:
+        # The map's drop hook (engine/core/tracked_instances.py): the
+        # per-instance dicts the sync pruned every frame before Stage 11+12
+        # Task D1, pruned at the door instead.
+        from engine.core import tracked_instances as _ti
+        if _ti.owner() is self.ship_instances:
+            _ti.set_drop_hook(self.ship_instances, self._instance_dropped)
+
+    def _instance_dropped(self, ship, iid) -> None:
+        """`iid` left the session map (a pop, a clear, an overwrite): the
+        dicts keyed by it go (the glow controller, item A's Python "last
+        pushed"), its emitter registration and its interpolation track. Its
+        native render state went at the roster's door."""
+        try:
+            self.ship_glow_controllers.pop(iid, None)
+            self.emissive_scales.pop(iid, None)
+            self.sim_sources.pop(iid, None)
+            self.interp_modes.pop(iid, None)
+        except TypeError:
+            return                      # an unhashable test value
+        _nrf.forget_dropped(iid)
+        # And the interpolation buffer's track: the per-frame prune of the
+        # sync before D1 (native_transform_buffer.forget).
+        from engine.core import native_transform_buffer as _ntb
+        _ntb.forget(iid)
 
 
 def _iter_ships_in_set(pSet) -> Iterable:
@@ -6605,7 +6303,7 @@ def _iter_planets_in_set(pSet) -> Iterable:
 
 def _cache_ship_hull_pieces(ship, handle, r_, iid=None) -> None:
     """Cache the hull's individual pieces on `ship` for shape-aware collision
-    and avoidance (engine.appc.hull_bounds). GetRadius() is one sphere round
+    (engine.appc.hull_bounds). GetRadius() is one sphere round
     the whole model and so cannot express a CONCAVE hull: a ship in a
     starbase's docking bay sits well inside it while touching no structure,
     and a ship with no pieces is shoved off another hull long before the
@@ -6624,7 +6322,7 @@ def _cache_ship_hull_pieces(ship, handle, r_, iid=None) -> None:
     ONE helper for BOTH realize sites (realize_set_objects and
     _MissionLoader._realize_session). Live 2026-09-21 the second site had
     never called this: every ship realized through the mission controller
-    collided as a 2x-inflated whole-body sphere (hull_piece_count == 0),
+    collided as a 2x-inflated whole-body sphere (no cached pieces),
     so collision scuffs were zero-energy sphere kisses.
 
     Called DIRECTLY, not through a getattr guard. model_bounds is in
@@ -6710,6 +6408,7 @@ def _mark_sim_source(session, ship, iid, model_scale: float) -> None:
     already reads the sim pose. ONE helper for BOTH realize sites, right
     after _mark_rigged. Always pushes: a recycled iid must not look sourced."""
     session.sim_sources.pop(iid, None)
+    _nrf.forget_iid(iid)
     try:
         _ps = float(ship.GetScale())
     except Exception:
@@ -7015,7 +6714,7 @@ def teardown_set_objects(session, pSet, renderer) -> None:
             # look already-posed, or a re-realized BoP would render its wings
             # at the static pose until its deflection next CHANGED.
             session.ship_articulation.pop(iid, None)
-            session.scope_hidden.discard(iid)
+            # (Its scope hide was a bit of its map entry: gone at the pop.)
             # Per-iid light caches (emitter lights, running lights): a
             # recycled iid must not inherit a destroyed hull's lights.
             session.ship_emitters.pop(iid, None)
@@ -7023,7 +6722,9 @@ def teardown_set_objects(session, pSet, renderer) -> None:
             session.ship_running_light_specs.pop(iid, None)
             _forget_part_labels(iid)
             # The transform-slot binding died with the instance; drop the
-            # re-bind guard so a re-realized object binds afresh.
+            # re-bind guard so a re-realized object binds afresh. (Its
+            # render-feed paths and native state went at the pop: the
+            # render roster's door, Stage 11+12 Task D1.)
             session.slot_bindings.pop(ship, None)
     from engine.planets import atmosphere as _atmosphere
     from engine.planets import surface as _surface
@@ -7093,21 +6794,27 @@ def _cull_centre(view, player):
     return _frames.local_in(view, player)
 
 
-def _set_scope_visible(session, renderer, ship, visible: bool) -> None:
-    """Show or hide `ship`'s instance for the render scope, calling the
-    renderer only on a change. `session.scope_hidden` is the record the other
-    per-frame visibility writers (warp hide, cloak, bridge view) consult, so
-    none of them re-shows a ship the scope hides."""
-    iid = session.ship_instances.get(ship)
-    if iid is None:
-        return
-    hidden = session.scope_hidden
-    if visible and iid in hidden:
-        hidden.discard(iid)
-        renderer.set_visible(iid, True)
-    elif not visible and iid not in hidden:
-        hidden.add(iid)
-        renderer.set_visible(iid, False)
+def _teardown_ship_instance(session, renderer, ship) -> None:
+    """The reconcile's REMOVAL of one realized ship: its instance destroyed
+    and every per-instance record keyed by it dropped. Both branches of
+    _reconcile_runtime_instances run it for each ship they remove."""
+    iid = session.ship_instances.pop(ship, None)
+    if iid is not None:
+        renderer.destroy_instance(iid)
+        # The per-instance records keyed by the dead iid (the same
+        # set teardown_set_objects drops): a recycled iid must not
+        # inherit them.
+        session.ship_glow_controllers.pop(iid, None)
+        session.ship_articulation.pop(iid, None)
+        session.ship_emitters.pop(iid, None)
+        session.ship_running_lights.pop(iid, None)
+        session.ship_running_light_specs.pop(iid, None)
+        _forget_part_labels(iid)
+        # (Its scope hide was a bit of its map entry: gone at the pop,
+        # Stage 11+12 Task D2.)
+        # The transform-slot binding died with the instance. (Its
+        # render-feed paths and native state went at the pop.)
+        session.slot_bindings.pop(ship, None)
 
 
 def _reconcile_runtime_instances(session, renderer, *,
@@ -7188,52 +6895,27 @@ def _reconcile_runtime_instances(session, renderer, *,
     # otherwise leave ghost planets of unrelated systems in the scene.
     view = _frames.viewing_set()
     if view is not None:
-        from engine.systems import render_scope
+        # These rules run natively (native App layer Stage 11+12 Task D3,
+        # native/src/host/render_reconcile.h): per kept set, in
+        # g_kSetManager._sets order, the set's ships in `_objects` order,
+        # the scope decision (render_scope's draw distance + hysteresis,
+        # from the SIM pose); each set's realize list comes back through
+        # `_realize` (realize_set_objects, unchanged) before the next set is
+        # walked, and its decisions (the hide mask's scope bit) are applied
+        # after it. The REMOVALS -- every realized ship in no kept set (a
+        # despawn, a set that left both the player's and the viewed frame;
+        # a ship merely out of range is HIDDEN, never removed) -- come back
+        # in the session map's order. Steady state: no realize, no removal.
         game = Game_GetCurrentGame()
         cur_player = game.GetPlayer() if game is not None else None
-        p_set = _frames.containing_set(cur_player)
         centre = _cull_centre(view, cur_player)
-        hidden = session.scope_hidden
-        live_ships = set()
-        for pSet in App.g_kSetManager._sets.values():
-            v_off = _frames.offset_between(view, pSet)
-            in_player_frame = (p_set is not None and
-                               _frames.offset_between(p_set, pSet) is not None)
-            if v_off is None and not in_player_frame:
-                continue
-            to_realize = []
-            decisions = []          # (ship, visible) to apply after realize
-            for ship in _iter_ships_in_set(pSet):
-                iid = session.ship_instances.get(ship)
-                if ship is cur_player:
-                    visible = v_off is not None
-                elif v_off is None:
-                    visible = False
-                elif centre is None:
-                    visible = None              # no decision this tick
-                else:
-                    loc = ship.GetWorldLocation()
-                    visible = render_scope.within_draw_distance(
-                        (loc.x + v_off[0], loc.y + v_off[1], loc.z + v_off[2]),
-                        centre, shown=iid is not None and iid not in hidden)
-                if iid is None:
-                    if (ship is cur_player or visible
-                            or (visible is None and pSet is view)):
-                        to_realize.append(ship)
-                        if visible is False:    # the player, off-frame
-                            decisions.append((ship, False))
-                    continue
-                live_ships.add(ship)
-                if visible is not None:
-                    decisions.append((ship, visible))
-            if to_realize:
-                realize_set_objects(session, pSet, renderer, verbose=verbose,
-                                    include_planets=pSet is view,
-                                    ships=to_realize)
-                live_ships.update(s_ for s_ in to_realize
-                                  if s_ in session.ship_instances)
-            for ship, visible in decisions:
-                _set_scope_visible(session, renderer, ship, visible)
+
+        def _realize(pSet, ships):
+            realize_set_objects(session, pSet, renderer, verbose=verbose,
+                                include_planets=pSet is view, ships=ships)
+        for ship, _iid in _native_host.render_reconcile(
+                view, cur_player, centre, _realize):
+            _teardown_ship_instance(session, renderer, ship)
     else:
         viewed = App.g_kSetManager.get_explicit_rendered_set()
         live_ships = set()
@@ -7243,28 +6925,10 @@ def _reconcile_runtime_instances(session, renderer, *,
             if any(ship not in session.ship_instances for ship in set_ships):
                 realize_set_objects(session, pSet, renderer, verbose=verbose,
                                     include_planets=pSet is viewed)
-
-    # REMOVALS: any realized ship not in the live (kept) roster is destroyed
-    # and forgotten — covers despawns and ships whose set left both the
-    # player's and the viewed frame. A ship merely out of range is HIDDEN
-    # above, never removed here.
-    for ship in list(session.ship_instances.keys()):
-        if ship not in live_ships:
-            iid = session.ship_instances.pop(ship, None)
-            if iid is not None:
-                renderer.destroy_instance(iid)
-                # The per-instance records keyed by the dead iid (the same
-                # set teardown_set_objects drops): a recycled iid must not
-                # inherit them.
-                session.ship_glow_controllers.pop(iid, None)
-                session.ship_articulation.pop(iid, None)
-                session.ship_emitters.pop(iid, None)
-                session.ship_running_lights.pop(iid, None)
-                session.ship_running_light_specs.pop(iid, None)
-                _forget_part_labels(iid)
-                session.scope_hidden.discard(iid)
-                # The transform-slot binding died with the instance.
-                session.slot_bindings.pop(ship, None)
+        # REMOVALS: any realized ship in no set is destroyed and forgotten.
+        for ship in list(session.ship_instances.keys()):
+            if ship not in live_ships:
+                _teardown_ship_instance(session, renderer, ship)
 
     # PLAYER/CAMERA: detect a player identity change (covers RecreatePlayer).
     _sync_player_identity(session, on_player_change)
@@ -7461,6 +7125,19 @@ def _check_mapped_bodies_untouched(view) -> None:
               f"-- drawn where the map puts it", flush=True)
 
 
+def _push_frame_view() -> None:
+    """The viewed set (frames.viewing_set()) to the native frames rows'
+    scalar (native/src/host/frames_rows.h; native App layer Stage 11+12
+    Task A3): once a frame, live or frozen, immediately before the scene
+    reconcile. The reconcile does not read the scalar (it is handed the
+    view, D3-1); the scalar's readers are the native chunk tick
+    (debris_chunks.cc, Task C2) and the collision walk's stops
+    (collision_stops.cc), both after _run_frame_sim's own push right before
+    the chunk tick; this push keeps it current for the rest of the frame.
+    A row-less view is -1 there (nothing viewed)."""
+    _native_host.frame_view_set(_frames.viewing_set())
+
+
 def _reconcile_scene(session, renderer, *, nif_cache=None,
                      on_player_change=None, verbose: bool = False) -> None:
     """The frame's scene reconcile: load the player's system, then make the
@@ -7478,9 +7155,11 @@ def _reconcile_scene(session, renderer, *, nif_cache=None,
 
     Order inside: _ensure_system_loaded first, so a region set it creates is
     realized by the scope reconcile in the same pass. The scope reconcile is
-    the FIRST visibility writer of the frame -- warp hide, the SPV hull hide,
-    bridge-player visibility and the cloak push all AND with scope_hidden,
-    and the scope only writes on a change."""
+    the FIRST visibility writer of the frame: it only records
+    `session.scope_hidden` (the hide mask's scope bit); the other reasons
+    (warp hide, SPV hull hide, bridge-player visibility, cloak) are recorded
+    after it, and `hull_visibility.flush` ORs them all and pushes the hull
+    on a change."""
     with frame_profiler.scope("scene.system_load"):
         _ensure_system_loaded(session)
     if session is None:
@@ -7562,8 +7241,18 @@ def _process_object_deletions() -> None:
     EndSimulation ("End Combat") flags every non-player ship + torpedo this way
     to clear the battle; without this they linger in the set and on screen.
     After removal the per-tick reconciliation tears down their render instances.
-    Reads the flag via __dict__ (not getattr) so a TGObject __getattr__ _Stub
-    can never masquerade as a truthy flag and delete live objects."""
+    The flag is the set index's (native App layer Stage 4c Task 6; our
+    design): SetDeleteMe's flag, a member of the native record
+    (objects_native.h; no stub can masquerade as a truthy flag), read
+    at the set door and pushed by SetDeleteMe, its only writer. Nothing
+    flagged is one native read. Otherwise each set's flagged identifiers are
+    read WHEN THE PASS REACHES THE SET, in slot order, as the old walk of its
+    members did, so an object a handler flags in a set not reached yet goes
+    this pass (the old walk's answers: recorded test vectors,
+    tests/fixtures/sdk_route_vectors.json.gz)."""
+    from engine.appc import set_index
+    if not set_index.delete_me_pending():
+        return
     import App
     sets = getattr(App.g_kSetManager, "_sets", None)
     if not sets:
@@ -7572,8 +7261,7 @@ def _process_object_deletions() -> None:
         objs = getattr(pSet, "_objects", None)
         if not objs:
             continue
-        doomed = [name for name, obj in list(objs.items())
-                  if obj.__dict__.get("_delete_me", False)]
+        doomed = set_index.flagged_identifiers(pSet)
         for name in doomed:
             obj = objs.get(name)
             # A flagged ship can still fire before this sweep removes it
@@ -7694,7 +7382,22 @@ def reset_mission_state(renderer=None) -> None:
     """
     from engine.appc import ship_lifecycle
     ship_lifecycle.reset()
-    beam_blockers.end_step()
+    # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+    global _cine_cc, _cine_stopped
+    _cine_cc, _cine_stopped = None, False
+    r.cinematic_reset()
+    _backdrop_memo_clear()
+    hull_visibility.clear()
+    from engine.appc import collision_state as _collision_state
+    _collision_state.clear()
+    from engine.appc import native_collisions as _native_collisions
+    _native_collisions.reset_counts()
+    from engine.appc import native_render_feed as _native_render_feed
+    _native_render_feed.reset_counts()
+    # The scene reconcile's §12 counts (Stage 11+12 Task D3).
+    _native_host.render_reconcile_reset_counts()
+    # The contact refresh's §12 counts (Stage 11+12 Task E2).
+    _native_host.contacts_refresh_reset_counts()
     # The first pump after a swap is a full contact rebuild.
     contact_refresh.reset()
     _hud_change_state.clear()
@@ -7702,6 +7405,18 @@ def reset_mission_state(renderer=None) -> None:
     hum_allocator.mark_dirty()
     from engine.appc import ai_native
     ai_native.reset_stats()
+    # The AI script-error dedup log: node ids recur across missions, so a
+    # stale (node id, exception type) would swallow the new mission's report.
+    from engine.appc import ai_driver as _ai_driver
+    _ai_driver.reset_script_error_log()
+    from engine.appc import sensor_detection as _sensor_detection
+    _sensor_detection.reset_counts()
+    # The player's contact manager (bands, pending identifications, the
+    # continuity clocks, the recorded player): the old mission's contacts.
+    # (_reset_sensor_state clears it too, for the campaign mission change,
+    # which does not come through here.)
+    from engine.appc import sensor_contacts as _sensor_contacts
+    _sensor_contacts.reset()
     # Effects held for the tick boundary name the old mission's ships.
     _effect_queue.reset()
     # That reset drops any queued LOOP_STOP, and the old ships go without
@@ -7712,10 +7427,16 @@ def reset_mission_state(renderer=None) -> None:
     _tg_sound.stop_sfx_loops()
     from engine.appc import ship_death
     ship_death.reset()
+    # Torpedoes in flight: their sets go with the swap, and so do they (a
+    # campaign mission change's DeleteSet releases only the deleted sets'
+    # ones, with their other objects).
+    projectiles.reset()
     from engine.rocks import death as _rock_death
     _rock_death.reset()
-    from engine.appc import debris_chunk as _debris_chunk
-    _debris_chunk.clear(renderer)
+    # The debris chunks (native, Stage 11+12 Task C2): with a renderer (the
+    # swap) their instances are destroyed too; the per-test reset (None)
+    # only empties the table.
+    _native_host.chunks_clear(renderer is not None)
     from engine.rocks import minors as _minors
     _minors.reset(renderer)
     from engine.rocks import promotion as _promotion
@@ -7744,21 +7465,49 @@ def reset_mission_state(renderer=None) -> None:
     shockwaves.reset()
     from engine.appc import warp_in_flash as _warp_in_flash
     _warp_in_flash.reset()
+    # Hit VFX of the old mission's sets (their set handles are the old
+    # rows'; the native table holds no set alive).
+    hit_vfx.reset()
     # Quick Battle late arrivals: pending orders and the cached event
-    # type (the event-type counter restarts at 1200 on a swap).
+    # type (forgetting the type is no longer needed: the counter is never
+    # reset at mission start).
     from engine.quickbattle import late_arrivals as _qb_late
     _qb_late.reset()
-    # The Objectives buttons' click event type, cached for the same reason.
+    # The Objectives buttons' click event type (cached; same note as above).
     from engine.appc import mission_goals as _mission_goals
     _mission_goals.reset()
     # Group changes and condition events queued for the next tick boundary
-    # (ObjectGroup.deliver_changes, ai.deliver_condition_events): an edit or
-    # a condition flip in the old mission's last tick must not be posted
-    # into the new mission, nor keep the old groups and events alive.
-    from engine.appc.objects import ObjectGroup as _ObjectGroup
-    _ObjectGroup._changed = []
-    from engine.appc import ai as _ai_queue
-    _ai_queue._pending_condition_events.clear()
+    # (the native tick queues, Stage 8d): an edit or a condition flip in the
+    # old mission's last tick must not be posted into the new mission, nor
+    # keep the old groups and events alive.
+    _native_host.tickq_clear("groups")
+    _native_host.tickq_clear("conditions")
+    # Transform writes and frees another thread queued for the drain
+    # (Stage 11+12 Task A2, store_offmain.h): their handles are the old
+    # mission's slots.
+    _native_host.transform_offmain_clear()
+    # The proximity pass's pair table (Stage 11+12 Task B3, proximity_pass.h):
+    # it holds the old mission's sets, checks and watched objects until the
+    # next door; the next pass rebuilds.
+    _native_host.proximity_table_clear()
+    # The step scan's held Ships roster read (Stage 11+12 Task B2,
+    # step_scan.h: Object row handles; Track A+B fix round 1, B-m2), and
+    # native_combat's Python half of the step (its scan and roster list):
+    # the old mission's ships, never a later step's roster.
+    _native_combat.clear_step()
+    _native_host.combat_step_reset()
+    # The viewed-set scalar (Stage 11+12 Task A3, frames_rows.h): the old
+    # mission's set until the next frame pushes the new view.
+    _native_host.frame_view_set(None)
+    # The render roster (Stage 11+12 Task D1, render_roster.h): the old
+    # mission's ships and instances (empty after the session's teardown on
+    # a swap), the frame's force-python set and the item counts.
+    _native_host.render_roster_reset()
+    # NOT the attached-source table (Stage 11+12 Task E1, audio_attach.h):
+    # as the Python dict before it, it survives the swap, so a sound
+    # attached to an owner the swap keeps (the in-transit player carried in
+    # the "warp" set across a warp mission change) keeps following it; a
+    # record whose owner the swap freed drops at the next pump (owner gone).
     # Blind-warp parked marks (engine/appc/warp.py): the swap deletes the
     # warp set with every other set.
     from engine.appc import warp as _warp_parked
@@ -7776,11 +7525,9 @@ def reset_mission_state(renderer=None) -> None:
     from engine.appc import particles
     particles.reset()
     damage_eligibility.reset()
-    # The decal emission throttle is keyed by id(ship), and id() is a
-    # RECYCLED address: a dead ship's entry is inherited by whatever lands
-    # at that address next, which silently suppresses the new ship's
-    # first decal.
-    hit_feedback._last_decal_emit.clear()
+    # HIT_PRESENT's decal throttle and pending wear (native, hit_present.h):
+    # a mission starts with none (the pending entries hold their ships).
+    hit_feedback.reset_decal_throttle()
     from engine.appc import hull_wear
     hull_wear.reset()
     from engine.appc import hull_hit_smoke
@@ -7853,8 +7600,8 @@ class HostController:
         # InstanceIds of comm-set background geometry, keyed by set name.
         # Populated by realize_set for non-bridge sets; survives mission swaps.
         self.comm_instances_by_set: dict = {}
-        # Stable small positive int id per comm set name, allocated at
-        # realize_all_sets time (sequential from 1). The renderer tags each
+        # Stable small positive int id per comm set name, allocated by
+        # _realize_comm_sets (sequential from 1). The renderer tags each
         # comm instance with its set's id (r.set_comm_set_id); the bridge pass
         # renders one tagged set into the viewscreen RTT. _active_comm_feed
         # resolves which (if any) is the live viewscreen feed each frame.
@@ -7894,9 +7641,6 @@ class HostController:
             self.session.teardown(self.renderer)
         # The native combat step scan holds the old mission's ships_list.
         _native_combat.clear_step()
-        # Frees and off-main pushes still pending land now, before the next
-        # mission builds a row (spec 2026-11-03 ruling R2).
-        _native_combat.drain()
         reset_mission_state(self.renderer)
         reset_sdk_globals()
         # A mission swap mid-warp would otherwise leak the WarpVFX manager
@@ -7938,6 +7682,12 @@ class HostController:
             pass
         if self.panel_registry is not None:
             self.panel_registry.invalidate_all()
+        # Frees and off-main pushes still pending land now, before the next
+        # mission builds a row (spec 2026-11-03 ruling R2). AFTER the resets
+        # above, not before: reset_mission_state and reset_sdk_globals drop
+        # the old mission's last references, and frees they record would
+        # otherwise wait past the swap for the next tick boundary.
+        _native_combat.drain()
         assert self.loader is not None, "HostController.loader must be set"
         try:
             self.session = self.loader.load(name)
@@ -8005,7 +7755,7 @@ class _MissionLoader:
     """Bundles _init_mission + render-instance construction so HostController
     can call a single .load(name) method.
 
-    Kept inside this module so it can use the existing _iter_ships /
+    Kept inside this module so it can use the existing _iter_active_ships /
     _iter_planets / _ship_nif_path / _planet_nif_path helpers without
     re-exporting them.
     """
@@ -8558,8 +8308,8 @@ def _compute_camera(view_mode, director, *, player, dt, pose_of=None) -> tuple:
 
 def _player_forward_speed_gups(player, rot) -> float:
     """velocity · ship-forward (rot.GetCol(1)) in GU/s — negative astern —
-    or 0 when the object has no real velocity surface (a TGObject's
-    __getattr__ hands back a truthy stub, so ask the MRO)."""
+    or 0 when the object has no real velocity surface (an unimplemented
+    BC method is an explicit stub, so ask the MRO)."""
     from engine.core.ids import implements
     if player is None or not implements(player, "GetVelocityTG"):
         return 0.0
@@ -8790,9 +8540,77 @@ def _active_cutscene_camera():
         _pcam = _game.GetPlayerCamera() if _game is not None else None
         if _pcam is not None:
             _mode = _pcam.GetCurrentCameraMode()       # hierarchy-resolved
+            # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+            # BC's DropAndWatch (F9/F1, or a script's cinematic mode) with a
+            # player: the native cinematic director takes the frame.
+            from engine.appc.camera_modes import DropAndWatchMode as _DAW
+            if isinstance(_mode, _DAW) and _game.GetPlayer() is not None:
+                return (_pcam, _CINE)
             if _mode is not None and _mode.IsValid():
                 return (_pcam, _mode)
     return None
+
+
+# BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+class _CinematicDirectorCamera:
+    """The mode slot of `_active_cutscene_camera`'s (camera, mode) when the
+    native cinematic director (`_dauntless_host.cinematic`) owns the frame.
+    Not a CameraMode: run() hands it to `_cinematic_director_step`, never to
+    `_cutscene_pose`."""
+
+    def __repr__(self):
+        return "<cinematic director>"
+
+
+_CINE = _CinematicDirectorCamera()
+
+# The (camera, _CINE) the director drew last frame, else None: how leaving
+# is seen (stop() once) and what a paused frame holds.
+_cine_cc = None
+# True on the frame the director stopped (its bars slide out then).
+_cine_stopped = False
+
+
+# BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+def _cinematic_director_step(cc, player, real_dt, alpha, *, frozen):
+    """Run the native director when `cc` (this frame's `_active_cutscene_camera`)
+    names it. Returns (cc, pose): pose is (eye, look POINT, up, fov_y) in the
+    VIEWED set's coordinates, or None when the director did not draw.
+
+    - `real_dt` is the unscaled wall frame time; frozen (pause) passes 0 and
+      the director that drew last frame holds its shot (spec §4.7: run()
+      resolves no cutscene camera while frozen).
+    - interactive = the cinematic window's IsInteractive(): F9/F1 is, a
+      script's StartCinematicMode is not, and gets no slow motion (§4.6).
+    - None from the director: BC's DropAndWatch for this frame (or nothing
+      when it is invalid, as before the director).
+    - The first frame the director does not draw after one it did: stop().
+    """
+    global _cine_cc, _cine_stopped
+    if frozen and cc is None and _cine_cc is not None:
+        cc = _cine_cc
+    pose = None
+    if cc is not None and cc[1] is _CINE:
+        import App as _App
+        _win = _App.TopWindow_GetTopWindow().FindMainWindow(_App.MWT_CINEMATIC)
+        interactive = bool(_win.IsInteractive()) if _win is not None else True
+        fb_w, fb_h = host_io.framebuffer_size()
+        pose = r.cinematic_frame(player, 0.0 if frozen else real_dt, alpha,
+                                 interactive, fb_w, fb_h)
+        if pose is None:
+            _mode = None if frozen else cc[0].GetCurrentCameraMode()
+            cc = (cc[0], _mode) if _mode is not None and _mode.IsValid() else None
+        else:
+            # Player-set coordinates -> the viewed set's (same set: as is).
+            _view, _pset = _frames.viewing_set(), _frames.containing_set(player)
+            eye = _frames.in_view(_view, _pset, *pose[0]) or tuple(pose[0])
+            look = _frames.in_view(_view, _pset, *pose[1]) or tuple(pose[1])
+            pose = (eye, look, tuple(pose[2]), pose[3])
+    _cine_stopped = pose is None and _cine_cc is not None
+    if _cine_stopped:
+        r.cinematic_stop()
+    _cine_cc = cc if pose is not None else None
+    return cc, pose
 
 
 def _is_bridge_set(pSet) -> bool:
@@ -8923,10 +8741,11 @@ def realize_set(controller, r, set_obj, *, is_bridge: bool,
         carrier = set_obj
         nif = set_obj.GetBackgroundModelNIF()
 
-    # NOTE: use __dict__, not getattr — the comm carrier is a SetClass whose
-    # __getattr__ returns a truthy _RendererStub for any unknown attribute, so
-    # getattr(carrier, "render_instance", None) would NEVER be None and the
-    # room geometry would never realize. __dict__ sees only real attributes.
+    # NOTE: use __dict__, not getattr — the comm carrier is a SetClass, whose
+    # catch-all __getattr__ (removed in Stage 4d) returned a truthy
+    # _RendererStub for any unknown attribute, so getattr(carrier,
+    # "render_instance", None) was NEVER None and the room geometry never
+    # realized. __dict__ sees only real attributes.
     if nif and carrier.__dict__.get("render_instance") is None:
         if is_bridge and controller.bridge_instance is not None:
             try:
@@ -8985,8 +8804,12 @@ def realize_set(controller, r, set_obj, *, is_bridge: bool,
             iid = r.create_comm_instance(handle) if handle is not None else None
         if iid is not None:
             r.set_world_transform(iid, IDENTITY_MAT4)
-            if hasattr(carrier, "render_instance"):
-                carrier.render_instance = iid
+            # Unconditional: a comm carrier is a plain SetClass with no
+            # render_instance until this line sets it. A hasattr() guard here
+            # was only ever True through SetClass's catch-all __getattr__
+            # (removed in Stage 4d); without the write, the per-tick
+            # _realize_comm_sets sweep rebuilt every comm room each tick.
+            carrier.render_instance = iid
             controller.nif_to_handle[nif_abs] = handle
             if is_bridge:
                 controller.bridge_instance = iid
@@ -9128,8 +8951,8 @@ def _reconcile_bridge_config(controller, r) -> bool:
     the last realise. Returns True when it did. No-op with no bridge set.
 
     Gated on isinstance(_bridge, BridgeSet), NOT hasattr(_bridge, "GetConfig")
-    -- SetClass.__getattr__ returns a truthy stub for ANY unknown attribute,
-    so hasattr is always True on any set and would never gate.
+    -- SetClass carries an explicit stub for every BC renderer name (Stage
+    4d), so hasattr is True for those on any set and would not gate.
     """
     import App as _App
     from engine.appc.bridge_set import BridgeSet
@@ -9140,23 +8963,6 @@ def _reconcile_bridge_config(controller, r) -> bool:
         return False
     _realize_bridge(controller, r)
     return True
-
-
-def realize_all_sets(controller, r) -> None:
-    """Realize every SDK-created set into the renderer after mission load.
-
-    The 'bridge' set is the player bridge; any other set that declared a
-    background model or characters is a comm/remote set. Replaces the old
-    bridge-specific geometry / viewscreen / officer-placement call sequence —
-    the bridge is now just one set realized through the generic realize_set
-    path.
-    """
-    import App as _App
-    mgr = _App.g_kSetManager
-    for name, s in list(mgr.iter_sets()):          # use the manager's set map
-        if name == "bridge":
-            realize_set(controller, r, s, is_bridge=True)
-    _realize_comm_sets(controller, r)
 
 
 def _realize_comm_sets(controller, r) -> None:
@@ -9255,6 +9061,7 @@ def _sync_comm_character_visibility(controller, r) -> None:
             if iid is None:
                 continue
             try:
+                # hull-visibility-guard: bridge/set character, not a hull
                 r.set_visible(iid, not ch.IsHidden())
             except Exception as _e:
                 dev_mode.log_swallowed("comm char visibility sync", _e)
@@ -9359,6 +9166,7 @@ def _sync_bridge_character_visibility(controller, r) -> None:
         if iid is None:
             continue
         try:
+            # hull-visibility-guard: bridge character, not a hull
             r.set_visible(iid, not ch.IsHidden())
         except Exception as _e:
             dev_mode.log_swallowed("bridge char visibility sync", _e)
@@ -9476,6 +9284,7 @@ def _realize_character_instance(controller, r, character, set_name, is_bridge,
     character._placed_location = character.GetLocation()
     if start_hidden:
         try:
+            # hull-visibility-guard: character, not a hull
             r.set_visible(iid, False)
         except Exception as _e:
             dev_mode.log_swallowed("char initial hide", _e)
@@ -9706,23 +9515,19 @@ def drive_viewscreen_static_and_brightness(r, controller, ramp, dt,
         controller._vs_off_texture_sent = off_path
 
 
-def _apply_bridge_player_visibility(r, player_iid, *, is_bridge, spv_open,
-                                    scope_hidden=False) -> frozenset:
+def _apply_bridge_player_visibility(r, player_iid, *, is_bridge,
+                                    spv_open) -> None:
     """Hide the player ship while in bridge view so it doesn't appear on its
     own viewscreen feed (and the centre-mounted forward cam doesn't clip its
     hull). No-op while the Ship Property Viewer owns the frame (it manages
-    visibility itself). Idempotent — safe to call every frame.
-
-    `scope_hidden`: the render scope hides the player while a cutscene shows
-    another frame (_reconcile_runtime_instances); this must not re-show it.
-
-    Returns the iids it hid FOR BRIDGE VIEW (the player, or nothing), so the
-    running lights — which ignore the visible flag — go dark with the hull
-    (`_push_running_lights(hidden_iids=...)`)."""
-    if spv_open or player_iid is None:
-        return frozenset()
-    r.set_visible(player_iid, not is_bridge and not scope_hidden)
-    return frozenset((player_iid,)) if is_bridge else frozenset()
+    visibility itself). Records a "bridge" hull_visibility reason each frame;
+    the push happens in `hull_visibility.flush`, which also folds in the render
+    scope, so `r` is kept only for the callers' signature (the unused
+    `scope_hidden` kwarg went with Stage 11+12 Task P, P-11).
+    The running lights go dark with the hull through the same reason."""
+    if spv_open or player_iid is None or not is_bridge:
+        return
+    hull_visibility.hide(player_iid, "bridge")
 
 
 def _ensure_target_menu() -> None:
@@ -9876,8 +9681,9 @@ def _drive_handover_smoother(player_iid, prev_interp, cur_interp,
     """Open a smoothing window when the player's render pipeline flips.
 
     The player is drawn live while manually flown and interpolated while an AI
-    or script drives it, and those two pipelines sit a tick apart (see
-    engine/core/handover_smoother, the Python twin of the native blend).
+    or script drives it, and those two pipelines sit a tick apart (the
+    native blend's answers are held to recorded test vectors,
+    tests/fixtures/transform_buffer_vectors.json.gz).
     Crossing between them without easing jumps the drawn pose by that offset.
     The native window starts from the pose the compose last drew for the
     player (`interp_handover_begin`), which is what was on screen last frame.
@@ -9986,8 +9792,10 @@ def _sync_ship_articulation(session, ship, iid) -> None:
     """Push `ship`'s articulated part poses (BoP wings) to its render instance.
 
     READ-ONLY on game state: each part's pose is advanced on the sim tick by
-    engine.appc.articulation.tick_ship and read back here via
-    `articulation.pose_for_part`. Called when the pose CHANGES (phase 3a):
+    the native articulation step (a row-less ship is refused, Stage 3e
+    Task 6) and owned by C++ (Stage 3c); it is
+    read here via `articulation.pose_for_part`. Called when the pose
+    CHANGES (phase 3a):
     articulation notifies `pose_sink`, whose live sink is
     `_push_articulation`, plus once at realize and by the SPV sweep -- never
     per frame from `_sync_instance_transforms`, so the node overrides the
@@ -10011,7 +9819,7 @@ def _sync_ship_articulation(session, ship, iid) -> None:
     THERE IS NO "forced pose" ARGUMENT HERE, deliberately. A forced pose --
     the Ship Property Viewer's NIF pose, or a selected {State}
     Transformation node's pose -- is applied to
-    `ship._articulation_poses` at the SPV's own event edges by
+    the ship's pose state (`articulation.pose_for_part`) at the SPV's own event edges by
     `articulation.force_pose`, so it arrives through the line below like
     every other pose. A second, render-side forcing path is what drew a Bird
     of Prey's wings down while every cannon pin floated at its stale raised
@@ -10040,8 +9848,8 @@ def _sync_ship_articulation(session, ship, iid) -> None:
             # share one map). Re-posing it here would overwrite the hide with
             # a live matrix -- the wing would snap back onto the hull and
             # animate with the rest, and a subsequent identity push would
-            # erase the hide for good. See part_severance.sever /
-            # part_detach_render.
+            # erase the hide for good. See the severance's sever
+            # (breakup_native.h) / part_detach_render.
             continue
         # The rig is authored in SHIP units (shared with articulation's
         # derived per-part boxes and subsystem mounts); the binding works in
@@ -10086,7 +9894,7 @@ def _sync_spv_articulation(session, spv_panel) -> None:
 
     It pushes the ship's LIVE poses, exactly like the unfrozen path. It does
     NOT know about the forced state: the SPV writes the forced pose into
-    `ship._articulation_poses` at its event edges
+    the ship's pose state (`articulation.pose_for_part`) at its event edges
     (`articulation.force_pose` / `force_state_poses`, from the panel's open
     and its part-node selection -- `_sync_part_pose`), so by the
     time this runs the live poses ARE the forced ones. That is the whole
@@ -10109,9 +9917,65 @@ def _emissive_scale_for(ship, is_player: bool, hd_boost: float) -> float:
     return hd_boost if is_player else 1.0
 
 
+def _ship_render_python(r, session, xform_buf, ship, iid, is_player, live,
+                        hd_boost, model_scale, view_offset) -> None:
+    """One ship's render feed in Python: the emissive scale, the sim source
+    and the interpolation mode, each against the session's "last pushed".
+    The per-ship fallback of the native item A (engine/appc/
+    native_render_feed.py, native App layer Stage 2: an SPV-previewed
+    ship, a binding fallback, or every ship while the dev forced-glow
+    preview is on; a row-less ship is refused, Stage 3e Task 6) and, with the native render feed off, every ship's.
+    `view_offset(ship)` is the sync's memoised _view_offset."""
+    # Destroyed (dying/dead) ships lose self-illumination —
+    # a dark hulk in space. Hull stays lit by external light.
+    _es = _emissive_scale_for(ship, is_player, hd_boost)
+    if session.emissive_scales.get(iid) != _es:
+        r.set_emissive_scale(iid, _es)
+        session.emissive_scales[iid] = _es
+    _off = view_offset(ship)
+    # NOTE: scale is read live, not interpolated — the buffer only
+    # stores loc+rot. Fine for steady scale; a mid-animation GetScale()
+    # change applies the current scale to the blended pose
+    # (imperceptible).
+    try:
+        _ps = float(ship.GetScale())
+    except Exception:
+        _ps = 1.0
+    # Every ship, the player included: gameplay point queries read this
+    # sim pose whatever is drawn (phase 3a), and the native compose draws
+    # from it (phase 3c).
+    _push_sim_source(session, ship, iid, model_scale * _ps, _off)
+    _set_interp_mode(session, xform_buf, iid, live)
+
+
+def _reset_ship_render(session, iid) -> None:
+    """The ship's render feed changed path (spec §6 call 8): both "last
+    pushed" caches forget it and its live flag goes back to the native
+    default, so the new path pushes everything once. No state moves
+    between the paths."""
+    session.emissive_scales.pop(iid, None)
+    session.sim_sources.pop(iid, None)
+    session.interp_modes.pop(iid, None)
+    _nrf.forget_ships_iid(iid)
+    host_io.interp_set_live(iid, False)
+
+
+def _set_player_interp_mode(session, xform_buf, player, iid, live,
+                            python_iids=()) -> None:
+    """The frame's pre-sync player mode (before the camera samples the
+    drawn pose): through the cache that owns the player's render feed, the
+    native one while its item runs natively, else `_set_interp_mode`'s.
+    One owner per ship, so the sync that follows sends nothing twice (our
+    design). `python_iids` is what the sync is given."""
+    if not _nrf.player_interp_mode(player, iid, live, xform_buf,
+                                   force_python=python_iids):
+        _set_interp_mode(session, xform_buf, iid, live)
+
+
 def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
                               game_time, model_scale, player_control=None,
-                              player_is_interpolated=None) -> None:
+                              player_is_interpolated=None,
+                              python_iids=()) -> None:
     """Draw ship + planet world transforms for one frame.
 
     Ships (phase 3c): no matrix is built or pushed here. Every ship's render
@@ -10132,8 +9996,10 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
 
     Also ages each ship's glow controller on `game_time` (the same game
     clock the decal system ages on, engine.appc.damage_decals), drops
-    self-illumination for out-of-action hulks, prunes the transform
-    buffer + dead glow controllers, and pushes planet transforms.
+    self-illumination for out-of-action hulks, and pushes planet
+    transforms. (An instance that left the session map was untracked and
+    its glow controller dropped at the map's door: the render roster,
+    Stage 11+12 Task D1, iterated by items A and B.)
     `model_scale` is BC_MODEL_SCALE; non-player ships additionally
     multiply by their live GetScale().
 
@@ -10149,6 +10015,16 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     Articulation is NOT pushed here (phase 3a): the node overrides follow
     the sim pose per change, through `pose_sink` -> `_push_articulation`.
     `_sync_spv_articulation` is the SPV's unguarded per-frame sweep.
+
+    The emissive scale, the sim source and the interpolation mode are the
+    native render feed's item A (engine/appc/native_render_feed.py, native
+    App layer Stage 2): one native call decides and pushes them from the
+    combat mirror for every ship it can; `_ship_render_python` runs the
+    rest. `python_iids` are sent to Python whatever (the SPV's previewed
+    player, spec §6 call 10). The glow controllers are item B: one native
+    call steps every ship it can and `ShipGlowController.update` runs the
+    rest (the same `python_iids` rule). The warp hide is one native call
+    (`hide_warp`, the hide mask: native App layer Stage 11+12 Task D2).
     """
     # player is always set when a session exists, so _player_iid is a
     # real iid (never None) at runtime.
@@ -10174,10 +10050,6 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     _warp_hide = _wh.is_active() and _wh.streak_intensity() > 0.0
     _warp_apply_vis = _warp_hide or _warp_hidden
     _warp_hidden = _warp_hide
-    # The ships this frame's warp hide hides: their running lights ignore the
-    # visible flag, so _push_running_lights reads this to darken them too.
-    _warp_hid_iids = set()
-    _live_ship_iids = []
     # Hull-discharge emissive boost for the player: `_hull_discharge` is a
     # module global (HullDischargeDriver | None).  Returns exactly 1.0 when
     # idle / toggle-off / driver-None, so the hull is never left stuck bright.
@@ -10197,63 +10069,48 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
     # regions are never touched at all. Same read the emitter lights make, so
     # volumes and cast light spool up and burst together.
     _player_warp_glow = _warp_glow_envelope(player)
-    for ship, iid in session.ship_instances.items():
-        _wg = session.ship_glow_controllers.get(iid)
-        if _wg is not None:
-            # The player polls its glow state every frame; AI ships at 20 Hz
-            # (subsystem_glow.AI_GLOW_POLL_S).
-            _wg.update(game_time,
-                       _player_throttle_frac if ship is player else None,
-                       _player_warp_glow if ship is player else None,
-                       is_player=ship is player)
-        # Destroyed (dying/dead) ships lose self-illumination —
-        # a dark hulk in space. Hull stays lit by external light.
-        _es = _emissive_scale_for(ship, ship is player, _hd_boost)
-        if session.emissive_scales.get(iid) != _es:
-            r.set_emissive_scale(iid, _es)
-            session.emissive_scales[iid] = _es
-        _off = _view_offset(ship)
-        # NOTE: scale is read live, not interpolated — the buffer only
-        # stores loc+rot. Fine for steady scale; a mid-animation GetScale()
-        # change applies the current scale to the blended pose
-        # (imperceptible).
-        try:
-            _ps = float(ship.GetScale())
-        except Exception:
-            _ps = 1.0
-        # Every ship, the player included: gameplay point queries read this
-        # sim pose whatever is drawn (phase 3a), and the native compose draws
-        # from it (phase 3c).
-        _push_sim_source(session, ship, iid, model_scale * _ps, _off)
-        _set_interp_mode(session, xform_buf, iid,
-                         iid == _player_iid and not player_is_interpolated)
-        _live_ship_iids.append(iid)
-        if iid == _player_iid and _off is None:
-            continue
-        if _warp_apply_vis:
-            r.set_visible(iid, not _warp_hide
-                          and iid not in session.scope_hidden)
-            if _warp_hide:
-                _warp_hid_iids.add(iid)
+    # Items A and B walk the render roster (Stage 11+12 Task D1: the session
+    # map's order, no pair list); the SPV's previewed player is pushed once
+    # as the frame's force-python set.
+    _nrf.push_force_python(python_iids)
+    _native = _nrf.ships(
+        _player_iid, player_is_interpolated, _hd_boost, model_scale,
+        lambda _s, _i: _reset_ship_render(session, _i))
+    # The glow controllers (item B): one native call steps every ship it
+    # can; ShipGlowController.update runs the rest.
+    _glow = _nrf.glow(session.ship_glow_controllers, player,
+                      game_time, _player_throttle_frac, _player_warp_glow)
+    for ship, iid, _wg in _glow:
+        # The player polls its glow state every frame; AI ships at 20 Hz
+        # (subsystem_glow.AI_GLOW_POLL_S).
+        _wg.update(game_time,
+                   _player_throttle_frac if ship is player else None,
+                   _player_warp_glow if ship is player else None,
+                   is_player=ship is player)
+    _covered, _python = _native
+    if _covered:
+        xform_buf.note_tracked(_covered)
+    for ship, iid in _python:
+        _ship_render_python(
+            r, session, xform_buf, ship, iid, ship is player,
+            iid == _player_iid and not player_is_interpolated,
+            _hd_boost, model_scale, _view_offset)
+    # The warp hide: ONE decision a frame for every ship hull, held by the
+    # native hide mask for the frozen frames that skip this sync (their
+    # begin_frame(frozen=True) puts it back; native App layer Stage 11+12
+    # Task D2). The player stays drawn in its own (viewed) set: decided
+    # here, once, by the same rule the per-ship loop applied to it.
+    _warp_exempt = None
+    if (_warp_hide and _player_iid is not None
+            and _view_offset(player) is None):
+        _warp_exempt = _player_iid
+    _native_host.hide_warp(_warp_hide, _warp_exempt)
     # One native call draws every tracked ship (contradiction 10: here, not
     # inside frame(), so every reader before frame() sees this frame's pose).
     host_io.interp_compose(interp_alpha)
-    xform_buf.prune(_live_ship_iids)
-    session.warp_hidden_iids = _warp_hid_iids
-    # Drop controllers for instances no longer present.
-    _wg_live_iids = set(session.ship_instances.values())
-    for _dead in list(session.ship_glow_controllers.keys()):
-        if _dead not in _wg_live_iids:
-            del session.ship_glow_controllers[_dead]
-    for _dead in list(session.emissive_scales.keys()):
-        if _dead not in _wg_live_iids:
-            del session.emissive_scales[_dead]
-    for _dead in list(session.sim_sources.keys()):
-        if _dead not in _wg_live_iids:
-            del session.sim_sources[_dead]
-    for _dead in list(session.interp_modes.keys()):
-        if _dead not in _wg_live_iids:
-            del session.interp_modes[_dead]
+    # (No prunes: an instance leaving the session map is untracked and its
+    # glow controller and "last pushed" dicts dropped at the map's door --
+    # MissionSession._instance_dropped, Stage 11+12 Task D1.)
     for planet, iid in session.planet_instances.items():
         ns = session.planet_natural_scale.get(planet, 1.0)
         # Planets render at their live pose (no interpolation), so the store
@@ -10261,12 +10118,14 @@ def _sync_instance_transforms(r, session, player, xform_buf, interp_alpha,
         # instead of two transform reads and a 16-float push.
         _apply_live_world_transform(r, session, planet, iid, ns)
         if _warp_apply_vis:
+            # hull-visibility-guard: planet, not a hull
             r.set_visible(iid, not _warp_hide)
     # The map's planets and moons (_reconcile_celestial_instances) take the
     # same warp hide. They have no scope_hidden: nothing else ever hides one,
     # so the stop-frame restore is simply visible.
     if _warp_apply_vis:
         for iid in session.celestial_instances.values():
+            # hull-visibility-guard: celestial body, not a hull
             r.set_visible(iid, not _warp_hide)
 
 
@@ -10328,8 +10187,9 @@ def _drive_star_map(star_map_panel, framebuffer_size, cef_view_h) -> None:
     wrong draws the map mirrored up the screen.
 
     The logical->framebuffer scale is read off the height alone because the
-    CEF view is kept at the window size in POINTS with dsf = framebuffer /
-    window (see _compute_cef_resize), so both axes share one factor: the
+    CEF view is kept at the window size in POINTS, divided by the desktop
+    UI scale where the window is in physical pixels, with dsf = framebuffer
+    / view (see _compute_cef_resize), so both axes share one factor: the
     device-scale-factor.
     """
     is_open = star_map_panel.is_open()
@@ -10348,21 +10208,6 @@ def _drive_star_map(star_map_panel, framebuffer_size, cef_view_h) -> None:
     host_io.starmap_set_camera(_cam.eye(), _cam.target, _cam.up(),
                                _cam.fov_y_rad, _cam.near, _cam.far)
     host_io.starmap_set_scene(*_starmap_buffers(star_map_panel.scene))
-
-
-def engage_warp(button, controller) -> None:
-    """Helm "Warp" click -> run the warp spine. Module scope so it is testable.
-
-    Thin wrapper over engine.appc.warp_button.engage — that module is now the
-    single body shared by this direct call and the ET_WARP_BUTTON_PRESSED
-    engine step (warp_button.engine_warp_step), see spec §1. `controller` is
-    unused: the player fallback it used to supply
-    (`controller.session.player`) is now `engine.appc.warp._player_hook`,
-    configured in `run()` by the same `configure_warp_hooks(current_player=...)`
-    call that wires the render hooks — confirmed still wired there.
-    """
-    from engine.appc import warp_button
-    warp_button.engage(button)
 
 
 def record_course_selection(module) -> None:
@@ -10406,8 +10251,8 @@ def _run_preboot_panel(panel, view_w=1280, view_h=720):
     -run loop learned the hard way applies (tests/host/test_first_run_pump_loop.py
     pins it, and the comments below carry the reasons): the scene pass is
     off, the page-load handler re-invalidates the panel so its first payload
-    lands, and mouse moves/edges are forwarded because run()'s own
-    forwarding only exists inside the game loop. Added here: every key and
+    lands, and mouse moves/edges and the wheel are forwarded because run()'s
+    own forwarding only exists inside the game loop. Added here: every key and
     typed character is drained from the window each frame and forwarded to
     CEF in one batch (cef_send_text_events -- native pairs them into real
     KEYDOWN+CHAR/KEYUP), and Escape is also offered to the panel
@@ -10443,6 +10288,8 @@ def _run_preboot_panel(panel, view_w=1280, view_h=720):
 
     _cef_send_mouse_move = getattr(_h, "cef_send_mouse_move", None) if _h else None
     _cef_send_mouse_click = getattr(_h, "cef_send_mouse_click", None) if _h else None
+    _consume_scroll = getattr(_h, "consume_scroll_y", None) if _h else None
+    _cef_send_wheel = getattr(_h, "cef_send_mouse_wheel", None) if _h else None
     _drain_text = getattr(_h, "drain_text_events", None) if _h else None
     _send_text_events = getattr(_h, "cef_send_text_events", None) if _h else None
     _esc_key = getattr(getattr(_h, "keys", None), "KEY_ESCAPE", 256) if _h else 256
@@ -10473,6 +10320,13 @@ def _run_preboot_panel(panel, view_w=1280, view_h=720):
                         _cef_send_mouse_click(_mx, _my, 0, True)
                     if host_io.mouse_button_released(_h.keys.MOUSE_BUTTON_LEFT):
                         _cef_send_mouse_click(_mx, _my, 0, False)
+                # The wheel too, or a long list (the Mods screen) can't
+                # scroll: run()'s wheel routing also lives in the game loop.
+                if _consume_scroll is not None and _cef_send_wheel is not None:
+                    _wheel = _consume_scroll()
+                    if _wheel:
+                        _cef_send_wheel(int(_mx), int(_my),
+                                        int(round(_wheel * _WHEEL_PX_PER_NOTCH)))
             if _drain_text is not None and _send_text_events is not None:
                 events = _drain_text()
                 if events:
@@ -10541,6 +10395,28 @@ def _run_first_run_screen(resolution, resolver=None, view_w=1280, view_h=720):
     panel = FirstRunPanel(resolution, resolver=resolver)
     _run_preboot_panel(panel, view_w, view_h)
     return panel.resolution
+
+
+def _test_swap_plan_from_env(environ):
+    """DAUNTLESS_RENDER_TEST_SWAP=<frames>:<mod>[,<mod>...] -> (frames, mods).
+
+    Test-only: run() swaps to the next module every <frames> frames. Unset or
+    empty is None silently; a malformed value warns once and is None.
+    """
+    raw = environ.get("DAUNTLESS_RENDER_TEST_SWAP", "")
+    if not raw:
+        return None
+    head, sep, tail = raw.partition(":")
+    mods = [m.strip() for m in tail.split(",") if m.strip()]
+    try:
+        frames = int(head)
+    except ValueError:
+        frames = 0
+    if not sep or frames <= 0 or not mods:
+        print("[render-test] DAUNTLESS_RENDER_TEST_SWAP ignored: expected "
+              "<frames>:<mod>[,<mod>...], got %r" % raw, file=sys.stderr)
+        return None
+    return frames, mods
 
 
 def _boot_notice_wanted(environ, max_ticks, cef_ready, modules=None) -> bool:
@@ -10775,6 +10651,9 @@ class FrameSimContext:
     # The last running frame's player interpolation flag (the motion
     # trace's; None until a running frame sets it).
     interp_player: Any = None
+    # The Ship Property Viewer panel (or _NULL_PICKER): while it is open the
+    # previewed player's render feed runs Python (spec §6 call 10).
+    spv_panel: Any = None
 
 
 class FrameSimResult(NamedTuple):
@@ -10843,6 +10722,8 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
     _prev_drawn_player_pose = ctx.prev_drawn_player_pose
     _interp_player = ctx.interp_player
     _mx, _my, _cursor_in_panel = mx, my, cursor_in_panel
+    # Hull hide reasons are per frame (engine/hull_visibility.py).
+    hull_visibility.begin_frame()
 
     # --- frame sim: begin ---
     frame_profiler.mark("sim")
@@ -10869,6 +10750,11 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         # pending frees and off-main pushes are applied here (no
         # kernel session is open between frames).
         _native_combat.drain()
+    # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+    # The director's slow motion (1.0 unless its kill shot runs).
+    # _player_dt is derived after this, so it slows during the kill shot too
+    # (music ramps, listener Doppler and letterbox easing included).
+    _frame_dt = _frame_dt * r.cinematic_time_scale()
     _accumulator, _sim_ticks_this_frame = step_accumulator(
         _accumulator, _frame_dt, TICK_DT, MAX_FRAME_DT
     )
@@ -10917,6 +10803,11 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
             # Same discontinuity: never blend the player in from a
             # pose that belonged to the previous scene.
             host_io.interp_handover_cancel()
+            # Nor fly the new mission's player at the old one's throttle
+            # (the helm is one object for the whole run; our design). The
+            # new session names its player at realize, so no player change
+            # fires for it below.
+            player_control.reset()
             _prev_interp_player = None
             _prev_drawn_player_pose = None
             # Nor re-base across a swap: the old sets are gone.
@@ -10951,12 +10842,16 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
     # (RecreatePlayer's destroy+recreate). Snap so the new player
     # doesn't lerp from the destroyed ship's pose, and re-seed the
     # director's ship-radius distances.
-    def _on_player_change(new_player, _d=director, _xb=_xform_buf):
+    def _on_player_change(new_player, _d=director, _xb=_xform_buf,
+                          _pc=player_control):
         _r = new_player.GetRadius()
         _d.chase.set_ship_radius(_r)
         _d.tracking.set_ship_radius(_r)
         _d.snap()
         _xb.reset_all()
+        # The helm belongs to the ship it flew: the new player keeps its
+        # own motion, never the old one's throttle (our design).
+        _pc.reset(new_player)
     # Sync the player BEFORE the sim reads it: the preload-done event
     # above may have just run RecreatePlayer, and the scene reconcile
     # that would otherwise catch it runs after the sim (Ruling 11).
@@ -11122,9 +11017,10 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
             _poll_mouse_buttons(_h)
             _poll_function_keys(_h, input_map)
             _poll_fire_keys(_h, input_map)
+            _poll_target_keys(_h, input_map)
             _poll_modifier_chords(_h)
             # General key stream → BC's raw ET_KEYBOARD window event.
-            # Runs AFTER the three tables above so their _fn_key_prev
+            # Runs AFTER the tables above so their _fn_key_prev
             # entries are already written for this frame (it skips the
             # keys they own, but the ordering keeps that invariant
             # obvious).
@@ -11168,10 +11064,13 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         # The tick may have killed or spawned a ship: the list is
         # materialized once per tick, after its GameLoop tick, and both
         # consumers below share it.
+        # The same read is the combat step's scan roster
+        # (_native_combat.tick_ships: the Ships roster, read once, as
+        # _all_ships_for_tick reads it; Stage 11+12 Task B2).
         with frame_profiler.scope("sim.ship_list"):
-            _ships_this_tick = list(_all_ships_for_tick())
+            _ships_this_tick = _native_combat.tick_ships()
         # Weapon events and sounds both produce are delivered
-        # when this closes (native combat on; _combat_effect_scope).
+        # when this closes (_combat_effect_scope; always on).
         with _combat_effect_scope():
             with frame_profiler.scope("sim.weapons"):
                 _advance_weapons(_ships_this_tick, TICK_DT)
@@ -11258,24 +11157,28 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                 _radiation_driver = RadiationDriver(_profile.sample_for_object)
                 _nebula_tracker.env_listeners.append(
                     _radiation_driver.on_local_event)
+            # Two stages per tick, the nebula's first (native App layer
+            # Stage 4d, R2): the nebula step delivers its events at the end
+            # of its own effect-queue session (engine/appc/nebula_runtime);
+            # the damage kinds a delivery produces are held for the
+            # frame-end boundary below. That session's end also delivers
+            # any tractor event still pending (an SDK handler run since
+            # _combat_tick_boundary -- player sync, contact proximity --
+            # may Start/StopFiring a tractor): earlier in the same frame
+            # than the frame-end boundary that used to deliver it, ahead
+            # of the nebula events (accepted, our design).
+            # The radiation stage is native too (engine/appc/radiation,
+            # Stage 4d Task 2): its own session, after the nebula's, reading
+            # the tracker's armed ships itself.
             for _tick_i in range(_sim_ticks_this_frame):
-                _nebula_tracker.update(
-                    _neb_set,
-                    _neb_set.GetClassObjectList(App.CT_SHIP),
-                    TICK_DT,
-                )
-                _radiation_driver.update(
-                    _neb_set.GetClassObjectList(App.CT_SHIP), TICK_DT,
-                    shared=_nebula_tracker.ships_in_armed_nebula())
+                _nebula_tracker.update(_neb_set, TICK_DT)
+                _radiation_driver.update(_neb_set, TICK_DT)
 
             # Shared nebula-state locals used by ALL nebula drivers
             # (thunder, hull-discharge, wake).  Computed once here so
             # each per-toggle block can read them without duplication.
-            player_id = id(player) if player is not None else None
-            in_neb = player_id is not None and any(
-                player_id in ships
-                for ships in _nebula_tracker._inside.values()
-            )
+            in_neb = (player is not None
+                      and _nebula_tracker.inside_any(player))
             _gt = App.g_kUtopiaModule.GetGameTime()
 
             # The radial profile at the player: hull sparks follow its
@@ -11326,7 +11229,7 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                         for obj in pset.GetClassObjectList(App.CT_NEBULA):
                             neb = App.MetaNebula_Cast(obj)
                             if neb is not None and neb.IsObjectInNebula(player):
-                                clump_rate = neb.GetDamage()[0]
+                                clump_rate = _nebula_clump_rate(neb)
                                 break
                 sparking, dmg_rate = _profile_fx.discharge_inputs(
                     in_neb, clump_rate, _prof_sample, _warping)
@@ -11347,7 +11250,7 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                     if not hull_pts:
                         # Fallback: subsystem mounts (central, but better
                         # than nothing) when no surface sample is available.
-                        from engine.appc.subsystems import subsystem_world_position
+                        from _dauntless_host import subsystem_world_position
                         _hview = _frames.viewing_set()
                         for sub in player.GetSubsystems():
                             wp = subsystem_world_position(sub, player)
@@ -11386,7 +11289,7 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         # BC's warp FSM (dewarp transitions + warp-in slides) advances
         # on game time inside GameLoop.tick (warp_state.tick_warp_states),
         # which runs above, before collisions: a ship in warp is
-        # non-collidable (collisions._collisions_enabled), so a dewarp
+        # non-collidable (the collision step's warping gate), so a dewarp
         # that completes this frame is collidable THIS frame, not next.
         # sync_flythrough is the leak guard — once the warp animator is
         # inactive the flythrough ship cannot still read as warping,
@@ -11396,15 +11299,21 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         _warp_state.sync_flythrough(_wv_state.get().is_active())
 
         with frame_profiler.scope("sim.debris_chunks"):
-            from engine.appc import debris_chunk as _debris_chunk
             with frame_profiler.scope("dc.tick"):
-                _debris_chunk.tick(_player_dt, r)
+                # The chunk tick is native (Stage 11+12 Task C2,
+                # native/src/host/debris_chunks.h): it reads the viewed set
+                # from the frames rows, so the view is pushed first, as it
+                # is at this point (the reconcile's push, _push_frame_view,
+                # comes later in the frame and pushes it again). Through
+                # the native module, as every sim call here: `_h` is the
+                # window host, None on a headless frame.
+                _native_host.frame_view_set(_frames.viewing_set())
+                _native_host.chunks_tick(_player_dt)
             from engine.appc import hull_breakup as _hull_breakup
             with frame_profiler.scope("dc.breakup_drain"):
                 _hull_breakup.drain()
-            from engine.appc import hull_wear as _hull_wear
             with frame_profiler.scope("dc.wear_drain"):
-                _hull_wear.drain()
+                _native_host.hull_wear_drain()
 
         with frame_profiler.scope("sim.collisions"):
             collisions.tick_collisions(
@@ -11465,11 +11374,15 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
         # sim, a frame that changed the view drew map bodies in the
         # OLD view's coordinates. INVARIANT: it is the FIRST visibility
         # writer of the frame -- warp hide (in _sync_instance_
-        # transforms), SPV, bridge player and cloak all run after it
-        # and AND their conditions with scope_hidden, and the scope
-        # only writes on a change. Order guarded by
+        # transforms), SPV, bridge player and cloak all run after it;
+        # the scope only records scope_hidden and hull_visibility.flush
+        # pushes the combined hide. Order guarded by
         # tests/host/test_scene_reconcile_ordering.py.
         with frame_profiler.scope("sim.reconcile"):
+            # The viewed set again (the chunk tick's push came first: its
+            # readers are the chunk tick and the collision stops); the
+            # reconcile below is handed the view and reads no scalar.
+            _push_frame_view()
             _reconcile_scene(
                 session, controller.renderer, nif_cache=controller,
                 on_player_change=_on_player_change, verbose=verbose)
@@ -11509,9 +11422,18 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                 _interp_player = _player_render_interpolated(
                     player, sim_frozen=pause.sim_frozen,
                     cutscene_active=_active_cutscene_camera() is not None)
+                # The SPV's previewed player runs its render feed in
+                # Python (spec §6 call 10): here and in the sync below.
+                _spv = ctx.spv_panel
+                _spv_python = (
+                    (_player_iid_i,)
+                    if (_player_iid_i is not None and _spv is not None
+                        and dev_mode.is_enabled() and _spv.is_open())
+                    else ())
                 if _player_iid_i is not None:
-                    _set_interp_mode(session, _xform_buf,
-                                     _player_iid_i, not _interp_player)
+                    _set_player_interp_mode(session, _xform_buf, player,
+                                            _player_iid_i, not _interp_player,
+                                            python_iids=_spv_python)
                 # The frame-end publish: every tracked ship's current
                 # snapshot from the live store, after every per-frame
                 # pose writer and before the camera samples it.
@@ -11563,16 +11485,21 @@ def _run_frame_sim(ctx: FrameSimContext, *, mx: float, my: float,
                     r, session, player, _xform_buf, _interp_alpha,
                     App.g_kUtopiaModule.GetGameTime(), BC_MODEL_SCALE,
                     player_control=player_control,
-                    player_is_interpolated=_interp_player)
+                    player_is_interpolated=_interp_player,
+                    python_iids=_spv_python)
     else:
         # Frozen frame (pause, DevTools): no sim ran, so nothing
         # changed the view; reconcile as every frame always has, still
         # ahead of the SPV / bridge-player / cloak visibility writers.
         with frame_profiler.scope("sim.reconcile"):
+            _push_frame_view()
             _reconcile_scene(
                 session, controller.renderer, nif_cache=controller,
                 on_player_change=_on_player_change, verbose=verbose)
             player = session.player if session is not None else None
+            # No sync ran, so the warp hide is not re-decided: the hide
+            # mask puts back the last live sync's decision (Task D2).
+            hull_visibility.begin_frame(frozen=True)
             # Same catch-up as the live branch above -- a frozen frame
             # (e.g. the pause menu opened the same tick RecreatePlayer
             # ran) must not leave the cameras on an unknown radius.
@@ -11613,7 +11540,7 @@ def run(mission_name: Optional[str] = None,
     Mission resolution: an explicit ``mission_name`` argument loads that single
     mission (byte-for-byte the existing path); with no mission name the host
     boots the REAL SDK QuickBattle entry cascade to an auto-started player-only
-    battle. ``SHIP_GATE_MISSION`` is still available to callers that pass it.
+    battle.
 
     Debug knobs (env vars):
       OPEN_STBC_HOST_HEADLESS=1     — hide the window (used by tests).
@@ -11629,8 +11556,7 @@ def run(mission_name: Optional[str] = None,
     # No mission name => boot the REAL SDK QuickBattle entry cascade (auto-start
     # player-only battle). A caller that passes an explicit mission_name (the
     # test harness, dev mission picker, every existing mission) keeps the
-    # single-mission path byte-for-byte. SHIP_GATE_MISSION stays available for
-    # callers that want it explicitly.
+    # single-mission path byte-for-byte.
     # DAUNTLESS_MISSION picks the boot mission when the caller passed none.
     # dauntless.exe's main() calls run() with no arguments, so without this
     # there is no way to launch the binary into anything but QuickBattle --
@@ -11644,11 +11570,6 @@ def run(mission_name: Optional[str] = None,
             mission_name = _env_mission
 
     boot_quickbattle = mission_name is None
-
-    # Collect + freeze the heap after each mission load (engine/core/
-    # gc_freeze.py). Never under pytest: the suite must not run frozen.
-    if "pytest" not in sys.modules:
-        gc_freeze.arm()
 
     # Build identity first: whatever happens after this, the log says which
     # build produced it. A bug report against an unidentifiable zip is one
@@ -11691,17 +11612,31 @@ def run(mission_name: Optional[str] = None,
     # Detect the framebuffer's device-pixel ratio so CEF renders at
     # high-DPI density on Retina. Without this, the composite pass
     # bilinear-upscales a 1280x720 bitmap to the 2560x1440 framebuffer
-    # and text reads as soft/blurry.
+    # and text reads as soft/blurry. The same call applies the desktop's
+    # UI scale where the window is reported in physical pixels (Windows,
+    # Linux X11; engine/ui/ui_scale.py), here at boot so the first-run and
+    # Mods screens and the boot notice get it too (#46, #51, #38).
+    # `[graphics] ui_scale` is read ONCE, here: a settings.json edit takes
+    # effect at the next launch.
     _cef_dsf = 1.0
+    from engine.ui import ui_scale as _ui_scale
+    _ui_scale_override = _ui_scale.read_override()
     try:
         _fb_w, _fb_h = host_io.framebuffer_size()
         _win_w, _win_h = host_io.window_size()
-        if _win_w > 0:
-            _cef_dsf = float(_fb_w) / float(_win_w)
+        _sized = _compute_cef_resize(
+            _fb_w, _fb_h, _win_w, _win_h, 0, 0, 0.0,
+            ui_scale=_ui_scale.layout_scale(
+                _fb_w, _fb_h, _win_w, _win_h,
+                host_io.window_content_scale(), _ui_scale_override))
+        if _sized is not None and _fb_w > 0:
+            _CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf = _sized
     except Exception as _e:
         dev_mode.log_swallowed("CEF device-pixel-ratio probe", _e)
     _cef_ready = r.cef_initialize(_CEF_VIEW_W, _CEF_VIEW_H, str(_cef_html),
                                   device_scale_factor=_cef_dsf)
+    # Panels hit-testing their CEF chrome read this (ui_scale.cef_px_per_css).
+    _ui_scale.publish_cef_view(_CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf)
     if not _cef_ready:
         # Non-fatal in builds where CEF is disabled (the stub returns False).
         # If CEF is enabled and initialize failed, the binary will print the
@@ -11768,7 +11703,17 @@ def run(mission_name: Optional[str] = None,
     r.set_asset_overrides(
         _mods.renderer_overrides_with_replacements(_mods.current()))
 
-    _setup_sdk()
+    # setup_sdk() makes the native combat mirror live (Stage 7a), so a stale
+    # build or a failed self-check raises HERE, ahead of the try/finally
+    # below that tears down every later exit. Like the unresolved-paths exit
+    # above, CEF and the GL window come down explicitly (no audio yet: its
+    # backend starts just below), then the same error propagates unchanged.
+    try:
+        _setup_sdk()
+    except BaseException:
+        r.cef_shutdown()
+        r.shutdown()
+        raise
 
     # The audio backend must be live BEFORE Foundation plugins run: an
     # Autoload SoundDef goes TGSoundManager.LoadSound -> _audio.load_sound,
@@ -11837,6 +11782,13 @@ def run(mission_name: Optional[str] = None,
     # rather than every frame. Both are only used inside the loop below.
     from engine.appc import collisions
     from engine.appc import camera_shake
+
+    # Collect + freeze the heap after each mission load (engine/core/
+    # gc_freeze.py). Never under pytest: the suite must not run frozen.
+    # Armed here, right before the try whose finally disarms, so no early
+    # return above leaves the gc.callbacks hook installed.
+    if "pytest" not in sys.modules:
+        gc_freeze.arm()
 
     try:
         # Controller owns the renderer, the nif-handle cache, and the
@@ -12054,6 +12006,7 @@ def run(mission_name: Optional[str] = None,
             get_player=_get_player,
             get_characters=_live_bridge_characters,
             anim_mgr=_App.g_kAnimationManager,
+            renderer=r,
         )
         _hit_wrapper = _App.TGPythonInstanceWrapper()
         _hit_wrapper.SetPyWrapper(_hit_reactions)
@@ -12181,7 +12134,7 @@ def run(mission_name: Optional[str] = None,
             # reset_sdk_globals() call (swap or initial load). The handler
             # object (_hit_reactions) is swap-safe — it re-fetches player and
             # characters per event via lambdas. Only the registration entry in
-            # g_kEventManager._broadcast_handlers is wiped by reset_sdk_globals,
+            # g_kEventManager's broadcast handlers are wiped by reset_sdk_globals,
             # so we re-add it here via the persistent wrapper.
             _App.g_kEventManager.AddBroadcastPythonMethodHandler(
                 _App.ET_WEAPON_HIT, _hit_wrapper, "on_weapon_hit", None)
@@ -12257,8 +12210,12 @@ def run(mission_name: Optional[str] = None,
                 _sensor_dials.register()
                 from engine.wings import dials as _wing_dials
                 _wing_dials.register()
+                from engine.instincts import dials as _instinct_dials
+                _instinct_dials.register()
                 from engine.appc import running_light_dials as _rl_dials
                 _rl_dials.register()
+                from engine import bridge_hit_sway_dials as _sway_dials
+                _sway_dials.register()
                 from engine.appc import warp_in_dials as _warp_in_dials
                 _warp_in_dials.register()
                 from engine.appc import plating_dials as _plating_dials
@@ -12676,6 +12633,8 @@ def run(mission_name: Optional[str] = None,
         # (_combat_tick_boundary), not the end of the GameLoop tick.
         loop = GameLoop(owns_boundary=False)
         ticks = 0
+        _test_swap = _test_swap_plan_from_env(_os_mod.environ)
+        _test_swap_i = 0
         init_audio()
         _bootstrap_firing_pipeline()
 
@@ -12689,8 +12648,9 @@ def run(mission_name: Optional[str] = None,
         _bridge_left_pick_active = False
         from engine.core.native_transform_buffer import NativeTransformBuffer
         # Render interpolation is native (phase 3c): snapshots, the compose
-        # and the player's helm-handover blend (engine/core/handover_smoother
-        # is its Python twin) all live behind host_io's interp_* bindings.
+        # and the player's helm-handover blend (held to recorded test vectors,
+        # tests/fixtures/transform_buffer_vectors.json.gz) all live behind
+        # host_io's interp_* bindings.
         _xform_buf = NativeTransformBuffer()
 
         def _tick_gameloop():
@@ -12876,6 +12836,7 @@ def run(mission_name: Optional[str] = None,
             crew_menu_panel=crew_menu_panel,
             perf_monitor_panel=perf_monitor_panel,
             configuration_panel=configuration_panel,
+            spv_panel=ship_property_viewer,
             collisions=collisions,
             verbose=verbose,
             tick_dt=TICK_DT,
@@ -12919,13 +12880,21 @@ def run(mission_name: Optional[str] = None,
                 try:
                     _fbw, _fbh = host_io.framebuffer_size()
                     _wnw, _wnh = host_io.window_size()
+                    # The desktop scale is re-read with the size, so a
+                    # move to a monitor at another scale re-lays the UI out.
                     _delta = _compute_cef_resize(
                         _fbw, _fbh, _wnw, _wnh,
-                        _CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf)
+                        _CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf,
+                        ui_scale=_ui_scale.layout_scale(
+                            _fbw, _fbh, _wnw, _wnh,
+                            host_io.window_content_scale(),
+                            _ui_scale_override))
                     if _delta is not None:
                         _CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf = _delta
                         _cef_resize(_CEF_VIEW_W, _CEF_VIEW_H,
                                     device_scale_factor=_cef_dsf)
+                        _ui_scale.publish_cef_view(
+                            _CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf)
                 except Exception as _e:
                     dev_mode.log_swallowed("CEF window-resize forward", _e)
 
@@ -13046,10 +13015,11 @@ def run(mission_name: Optional[str] = None,
                 _bridge_tactical_active = (
                     view_mode.is_bridge
                     and crew_menu_panel.open_menu_label() == "Tactical")
+                _tcw_shown = _tcw_visible()
                 _tac_visible = _tactical_hud_visible(
                     is_exterior=view_mode.is_exterior,
                     spv_open=ship_property_viewer.is_open(),
-                    cutscene_active=_top_window.IsCutsceneMode(),
+                    tcw_visible=_tcw_shown,
                     bridge_tactical_active=_bridge_tactical_active,
                     cinematic_active=_top_window.is_cinematic_active())
                 target_list_view.visible    = _tac_visible
@@ -13066,7 +13036,7 @@ def run(mission_name: Optional[str] = None,
                 tactical_orders_panel.visible = _tactical_orders_visible(
                     tactical_menu_open=_tactical_menu_open,
                     spv_open=ship_property_viewer.is_open(),
-                    cutscene_active=_top_window.IsCutsceneMode(),
+                    tcw_visible=_tcw_shown,
                     cinematic_active=_top_window.is_cinematic_active())
 
                 # Contact membership AND per-row visibility — derived from the
@@ -13344,6 +13314,11 @@ def run(mission_name: Optional[str] = None,
             # render-target authority; bridge_flag()/GetRenderedSet() are
             # untouched). Reverts when CutsceneCameraEnd pops the mode.
             _cc = None if pause.sim_frozen else _active_cutscene_camera()
+            # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+            # The director runs here, before any reader of _cc: a frame it
+            # cannot serve falls back to BC's DropAndWatch (_cc re-resolved).
+            _cc, _cine_pose = _cinematic_director_step(
+                _cc, player, _wall_dt, _interp_alpha, frozen=pause.sim_frozen)
             with frame_profiler.scope("prep.crew"):
                 _apply_bridge_pass_state(
                     view_mode.is_bridge and _cc is None, _h, view_mode)
@@ -13380,13 +13355,19 @@ def run(mission_name: Optional[str] = None,
                         player=player, dt=_player_dt, pose_of=_cam_pose_of)
                     # Cutscene camera (computed above) drives the main-scene pose,
                     # converting the mode's forward DIRECTION to a look-at POINT.
-                    if _cc is not None:
+                    # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+                    # The director's pose, unshaken (it has its own shake).
+                    if _cine_pose is not None:
+                        eye, target, up_vec = _cine_pose[:3]
+                    elif _cc is not None:
                         eye, target, up_vec = _cutscene_pose(
                             _cc[1], _player_dt, _cam_pose_of)
                     # Camera shake — apply to the exterior view. The bridge
                     # first-person camera below gets its own perturb call
                     # against the shared shake state.
-                    eye, target, up_vec = camera_shake.perturb(eye, target, up_vec)
+                    if _cine_pose is None:
+                        eye, target, up_vec = camera_shake.perturb(
+                            eye, target, up_vec)
                     # If a cutscene camera path is queued or playing, pull the
                     # view back to bridge so the update pump below can reach it.
                     if cutscene.has_pending_camera() and not pause.sim_frozen:
@@ -13604,7 +13585,7 @@ def run(mission_name: Optional[str] = None,
                                    _spv_in_view(_cam.target), _cam.up(),
                                    _cam.fov_y_rad, _cam.near, _cam.far)
                 if _player_iid_spv is not None:
-                    r.set_visible(_player_iid_spv, False)
+                    hull_visibility.hide(_player_iid_spv, "spv")
                     r.set_hologram_ship(_player_iid_spv)
                 # Selection-scoped pins: only the selected subsystem's pin
                 # renders while one is selected; all render when deselected.
@@ -13688,8 +13669,7 @@ def run(mission_name: Optional[str] = None,
             else:
                 if _spv_was_open:
                     # open → closed: restore + clear once.
-                    if _spv_hidden_iid is not None:
-                        r.set_visible(_spv_hidden_iid, True)
+                    # (the hull returns through hull_visibility.flush)
                     r.clear_hologram_ship()
                     r.clear_subsystem_pins()
                     r.clear_spv_overlay_beams()
@@ -13701,12 +13681,15 @@ def run(mission_name: Optional[str] = None,
                     r.set_hologram_only_mode(False, (0.0, 0.0, 0.0))
                     r.set_spv_hull_mode(False)
                     _spv_hidden_iid = None
-                _push_space_camera(r, eye, target, up_vec,
-                                   director.effective_fov_y_rad,
+                # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+                # The director's lens while it draws.
+                _scene_fov = (_cine_pose[3] if _cine_pose is not None
+                              else director.effective_fov_y_rad)
+                _push_space_camera(r, eye, target, up_vec, _scene_fov,
                                    SCENE_NEAR_GU, SCENE_FAR_GU)
                 # Data only -- no mutation here. near/far are positional
                 # and NOT interchangeable; see note_camera's docstring.
-                manual_aim.note_camera(eye, target, up_vec, director.effective_fov_y_rad,
+                manual_aim.note_camera(eye, target, up_vec, _scene_fov,
                                        SCENE_NEAR_GU, SCENE_FAR_GU)
                 # Feed the dynamic-light distance gate. Read by next frame's
                 # _advance_combat, which runs upstream of this solve.
@@ -13717,35 +13700,38 @@ def run(mission_name: Optional[str] = None,
                 # nothing means blend 0, which makes the host skip the pass
                 # entirely. Measured from `eye`, this frame's actual camera
                 # position, so a shaken or cutscene camera focuses correctly.
-                from engine.cameras import dof as _dof
-                _dof_mode = _cc[1] if _cc is not None else None
-                # The foreground ramp is sized in PLAYER SHIP RADII, so the
-                # hull reads the same on every ship (the chase camera sits at
-                # ~1.5x the radius).
-                # The foreground ramp spans the player's hull itself, so the
-                # whole ship defocuses and the ramp follows the chase camera's
-                # zoom. Both inputs come from this frame's real geometry --
-                # a guessed camera multiple got the chase distance wrong (1.5x
-                # assumed, 2.58x actual) and left the nacelles reading sharp.
-                _dof_r = (player.GetRadius()
-                          if (player is not None and hasattr(player, "GetRadius"))
-                          else None)
-                _focus_solver.set_foreground_frame(
-                    _dof_r,
-                    _dof.subject_distance_gu(eye, player)
-                    if player is not None else None)
-                _dof_solver_out = _focus_solver.update(
-                    _dof.subject_distance_gu(
-                        eye, _dof.focus_subject(player, _dof_mode)),
-                    _player_dt)
-                r.set_dof_params(_dof_solver_out.focus_gu,
-                                 _dof_solver_out.blend,
-                                 _dof_solver_out.near_strength,
-                                 _dof_solver_out.far_strength,
-                                 _dof_solver_out.far_ceiling,
-                                 _dof_solver_out.max_radius_frac,
-                                 _dof_solver_out.near_sharp_gu,
-                                 _dof_solver_out.near_full_gu)
+                # BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+                # The director set its own DOF this frame (natively).
+                if _cine_pose is None:
+                    from engine.cameras import dof as _dof
+                    _dof_mode = _cc[1] if _cc is not None else None
+                    # The foreground ramp is sized in PLAYER SHIP RADII, so the
+                    # hull reads the same on every ship (the chase camera sits at
+                    # ~1.5x the radius).
+                    # The foreground ramp spans the player's hull itself, so the
+                    # whole ship defocuses and the ramp follows the chase camera's
+                    # zoom. Both inputs come from this frame's real geometry --
+                    # a guessed camera multiple got the chase distance wrong (1.5x
+                    # assumed, 2.58x actual) and left the nacelles reading sharp.
+                    _dof_r = (player.GetRadius()
+                              if (player is not None and hasattr(player, "GetRadius"))
+                              else None)
+                    _focus_solver.set_foreground_frame(
+                        _dof_r,
+                        _dof.subject_distance_gu(eye, player)
+                        if player is not None else None)
+                    _dof_solver_out = _focus_solver.update(
+                        _dof.subject_distance_gu(
+                            eye, _dof.focus_subject(player, _dof_mode)),
+                        _player_dt)
+                    r.set_dof_params(_dof_solver_out.focus_gu,
+                                     _dof_solver_out.blend,
+                                     _dof_solver_out.near_strength,
+                                     _dof_solver_out.far_strength,
+                                     _dof_solver_out.far_ceiling,
+                                     _dof_solver_out.max_radius_frac,
+                                     _dof_solver_out.near_sharp_gu,
+                                     _dof_solver_out.near_full_gu)
                 # Reticle is an exterior-view HUD element; in bridge view it
                 # would draw over the bridge scene. Also hidden during a
                 # cutscene started with bHideReticle (BC's clean cinematic
@@ -13764,7 +13750,7 @@ def run(mission_name: Optional[str] = None,
                     # Mirrors the exterior camera set above; the label
                     # projection must use the same frustum as the box.
                     _rcam = _ReticleCam(eye=eye, target=target, up=up_vec,
-                                        fov_y_rad=director.effective_fov_y_rad,
+                                        fov_y_rad=_scene_fov,
                                         near=SCENE_NEAR_GU, far=SCENE_FAR_GU)
                     r.set_reticle_text(build_reticle_text(
                         player, _rcam, (_CEF_VIEW_W, _CEF_VIEW_H)))
@@ -13870,11 +13856,9 @@ def run(mission_name: Optional[str] = None,
             # the player is on the bridge in state. Without this the hide-on-
             # bridge (so the ship doesn't show on its own viewscreen) leaves the
             # cutscene exterior empty — the ship you're watching is invisible.
-            _bridge_hidden_iids = _apply_bridge_player_visibility(
+            _apply_bridge_player_visibility(
                 r, _player_iid_vs,
-                is_bridge=view_mode.is_bridge and _cc is None, spv_open=_spv_open,
-                scope_hidden=(session is not None
-                              and _player_iid_vs in session.scope_hidden))
+                is_bridge=view_mode.is_bridge and _cc is None, spv_open=_spv_open)
 
             # Audio listener (skipped while paused — silence the rumble).
             if not pause.sim_frozen:
@@ -13925,6 +13909,11 @@ def run(mission_name: Optional[str] = None,
             r.set_bridge_ambient_scale(_bridge_lighting.bridge_ambient_scale(
                 player, _bridge_preview,
                 _bridge_rt.ambient_scale if _bridge_rt is not None else None))
+            # The bridge's room colour for the same state (spec 2026-12-16);
+            # white when it sets none.
+            r.set_bridge_ambient_tint(_bridge_lighting.bridge_ambient_tint(
+                player, _bridge_preview,
+                _bridge_rt.ambient_tint if _bridge_rt is not None else None))
             r.set_bridge_lighting(bridge_ambient, bridge_directionals)
             # Bridge reflection-probe cross-fade (spec 2026-10-17 §4.2): the
             # renderer fades the base weights over 0.5 s, frozen under pause
@@ -14027,7 +14016,7 @@ def run(mission_name: Optional[str] = None,
                 # itself stands), so this is the last chance to see it.
                 if not r.procedural_sky_enabled():
                     _note_static_backdrops(backdrops)
-            r.set_backdrops(backdrops)
+            _push_backdrops(r, backdrops)
 
             # In-warp lighting: the system's sun is gone (torn down at burst), so
             # replace the earlier set_lighting() with a cool warp-tunnel key from
@@ -14042,10 +14031,11 @@ def run(mission_name: Optional[str] = None,
             suns, planets, lens_flares = _push_environment_feeds(
                 r, active_set, _warp_streaking, player=player)
 
-            _push_cloak_refraction(r, session, player)
-            _push_running_lights(r, session, hidden_iids=_bridge_hidden_iids,
+            _cloak_ran = _push_cloak_refraction(r, session, player)
+            _push_running_lights(r, session,
                 preview_iids=(ship_property_viewer.running_light_preview_iids()
-                          if _spv_open else ()))
+                          if _spv_open else ()),
+                cloak_ran=_cloak_ran)
 
             _pump_letterbox(r, _letterbox_anim, _player_dt)
 
@@ -14061,12 +14051,15 @@ def run(mission_name: Optional[str] = None,
                 print(f"[host_loop] tick 0 lens flares: "
                       f"{len(lens_flares)} flare(s)", flush=True)
 
+            # One decision for every ship-hull hide this frame (spec §7),
+            # pushed natively over the render roster (Stage 11+12 Task D2).
+            hull_visibility.flush()
             frame_profiler.mark("r.frame")
             r.frame()
             if _notice_ended_at is not None:
-                import time as _time
+                # _notice_ended_at is a _frame_clock() reading: same clock.
                 print("[boot-notice] first game frame %.2f s after the notice "
-                      "ended" % (_time.monotonic() - _notice_ended_at),
+                      "ended" % (_frame_clock() - _notice_ended_at),
                       file=sys.stderr, flush=True)
                 _notice_ended_at = None
             if motion_trace.enabled():
@@ -14092,6 +14085,11 @@ def run(mission_name: Optional[str] = None,
             if frame_profiler.should_report():
                 frame_profiler.print_report()
             ticks += 1
+            if _test_swap is not None and ticks % _test_swap[0] == 0:
+                _swap_mod = _test_swap[1][_test_swap_i % len(_test_swap[1])]
+                _test_swap_i += 1
+                print("[render-test] swap -> %s" % _swap_mod, file=sys.stderr)
+                controller.swap_mission(_swap_mod)
             if max_ticks is not None and ticks >= max_ticks:
                 break
             # A dev mission may ask to end the run (felix_destroy, after the
@@ -14122,6 +14120,9 @@ def run(mission_name: Optional[str] = None,
             controller.session.teardown(r)
     finally:
         gc_freeze.thaw()
+        # Its gc.callbacks hook must not outlive run(); a later run() arms
+        # again.
+        gc_freeze.disarm()
         from engine.core import mission_change as _mission_change
         _mission_change.configure(on_changed=None)
         # The warp hooks close over this controller too; left installed they

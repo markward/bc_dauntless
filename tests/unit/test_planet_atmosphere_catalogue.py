@@ -4,6 +4,7 @@ import json
 import pytest
 
 from engine.planets import atmosphere as atmo
+from tests.helpers.planet_stems import STOCK_STEMS
 
 
 def _write(tmp_path, monkeypatch, data):
@@ -15,6 +16,7 @@ def _write(tmp_path, monkeypatch, data):
 
 
 GAS = {"color": "#FF9A96", "thickness": 0.06, "density": 1.4, "limb": 1.0}
+
 
 
 def test_nif_stem_casefolds_and_drops_extension():
@@ -149,7 +151,7 @@ def test_path_is_resolved_at_use(tmp_path, monkeypatch):
 def test_shipped_catalogue_is_valid_and_covers_every_stock_stem():
     atmo.reload()
     raw = atmo.load()
-    assert set(atmo.STOCK_STEMS) <= set(raw)
+    assert set(STOCK_STEMS) <= set(raw)
     for key, entry in raw.items():
         atmo.parse_entry(key, entry)          # raises on malformed
     assert not any("/" in k for k in raw), "spec §3.4: no per-planet overrides ship"

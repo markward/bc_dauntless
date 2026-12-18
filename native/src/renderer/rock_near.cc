@@ -1149,7 +1149,7 @@ void NearField::step(const NearStepInput& in) {
             if (minors::sweep_min_distance(lb, seg0, seg, p, s) > reach) continue;
             // Still penetrating at the current pose: report every step, so the
             // ship cannot press into the rock unanswered -- Python's receding
-            // gate (v_rel >= 0) is the debounce, as collisions._respond_pair.
+            // gate (v_rel >= 0) is the debounce, as the collision step's.
             // The cooldown only silences repeats once the ship is clear.
             const float pen = std::max(0.0f, r.radius - gap_now(p));
             if (auto it = large_last_.find(key);

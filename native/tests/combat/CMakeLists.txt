@@ -1,5 +1,6 @@
 add_executable(combat_tests
     py_math_test.cc
+    warp_path_test.cc
     mirror_test.cc
     sensor_detect_test.cc
     weapon_geometry_test.cc
@@ -12,7 +13,6 @@ add_executable(combat_tests
     k1_fire_control_test.cc
     k0_charging_test.cc
     k2_beams_test.cc
-    k2_scan_test.cc
     k3_projectiles_test.cc
     k4_eligibility_test.cc
     damage_test.cc
@@ -20,13 +20,21 @@ add_executable(combat_tests
     impulse_test.cc
     motion_step_test.cc
     published_poses_test.cc
+    articulation_step_test.cc
     subsystem_step_test.cc
+    nebula_track_test.cc
+    radiation_step_test.cc
+    defensive_cloak_test.cc
+    warp_in_step_test.cc
     beam_feed_test.cc
     torpedo_feed_test.cc
     set_index_test.cc
     ai_avoid_test.cc
     ai_rating_test.cc
     ai_fire_test.cc
+    render_feed_test.cc
+    ai_walk_test.cc
+    field_strength_test.cc
 )
 target_link_libraries(combat_tests
     PRIVATE

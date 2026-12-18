@@ -3,31 +3,35 @@ native torpedo kernel when native combat is on (native combat phase 3, Task
 5; spec docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md
 §4.3-§4.5; map docs/reference/engine/native-combat/k3-k4-map.md §A5, §A6).
 
-Each scenario runs twice on fresh real ships and torpedoes -- native off
-(today's Python update_all) and native on (K3 decides; native_combat.run_k3
-answers its ASKs and applies its DONE) -- through the whole combat step
-(host_loop._advance_combat), and compares after every tick:
+Each scenario runs on fresh real ships and torpedoes with native on (K3
+decides in one walk; native_combat.run_k3 applies its DONE) through the
+whole combat step (host_loop._advance_combat), and is held after every tick
+to its case of tests/fixtures/k3_kernel_vectors.json.gz: the reference
+arm's run (K3's and K4's frozen oracles with the frozen Python damage path)
+on the same scene, recorded while the two agreed (c70b36b90, at fa2dd0039;
+_replay, tests/helpers/beam_vectors.py; replay only). A case holds:
 
-- every torpedo's position, velocity, age, guidance fields, mount key and
-  bubble entry (floats by .hex()), and whether it is still in flight;
-- the step's hits (points by .hex(), and whether the hit point IS the
-  torpedo's `_bubble_entry` object: update_all's returned ones, or those the
-  native step applies itself, native damage Task 4), and every hit as its
-  HIT_PRESENT delivers it (all inputs by .hex(), and whether `shield_point
-  is point`);
-- the full ordered event log (every AddEvent: type, source, destination,
-  tick; a weapon hit's damage, point and normal by .hex());
-- the incoming-torpedo table's velocity writes (torpedo_scan set_velocity,
-  per tick as a sorted multiset: an ASK-guided torpedo pushes during the walk,
-  the rest at DONE, so only the per-tick set is the contract) and its answer
-  to incoming_ids.
+- every torpedo's position, velocity, age, guidance fields and mount key
+  (floats by .hex()), and whether it is still in flight;
+- the step's hits (points by .hex(): those the native step applies itself,
+  native damage Task 4), and every hit as its HIT_PRESENT delivers it (all
+  inputs by .hex(), and whether `shield_point is point`: a hit's shield
+  point is read there, native App layer Stage 3c deleted `_bubble_entry`),
+  the call log in order;
+- the full ordered event log (every AddEvent: type by its App name, source,
+  destination, tick; a weapon hit's damage, point and normal by .hex());
+- the incoming-torpedo table's velocity for each torpedo while the table is
+  live (the K3 kernel writes it, Stage 3c §3.3) and its answer to
+  incoming_ids.
 
-The native arm must also show that K3 really ran (its run count, no
-whole-step hand-back) or, for the fallback scenarios, that it did not and
-why -- and its mirror (torpedo rows included) must still equal the Python at
-the end (audit_mirror).
+The run must also show that K3 really ran (its run count, no refusal).
+Scenarios whose outcome the reference never shared since Stage 3b (a
+refusal's outcome: the torpedo flies on, or a repeat is stepped once) run
+native only, with no case (_native_only).
 """
-import gc
+from tests.helpers import ship_members
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
 import sys
@@ -53,13 +57,12 @@ from engine.appc import combat  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
 from engine.appc import part_severance  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc import physical_parents  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
 from engine.appc import sensor_detection  # noqa: E402
 from engine.appc import subsystems  # noqa: E402
+from tests.helpers import mount_answers as ma  # noqa: E402
 from engine.appc import torpedo_scan  # noqa: E402
-from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.events import WeaponHitEvent  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
@@ -67,21 +70,31 @@ from engine.appc.ships import ShipClass  # noqa: E402
 from engine.core import ids  # noqa: E402
 from engine.systems import frames  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
+from tests.helpers import beam_vectors as bv  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
+from tests.helpers import game_clock  # noqa: E402
 from tests.helpers.k3_fight import spy_hits, spy_k3_hits  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import art_members
+from tests.helpers import event_posts  # noqa: E402
+from tests.helpers import driver_hooks  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
+
+# The deleted Python mount's answers, recorded (hygiene slice 2.9): each
+# `ma.*` question is the next answer of this test's case of
+# tests/fixtures/subsystem_mount_vectors.json.gz
+# (tests/helpers/mount_answers.py).
+_mount_answers = pytest.fixture(autouse=True)(ma.answers)
 
 
 @pytest.fixture(autouse=True)
 def _switch():
     nc.reset()
-    passive_state.reset()
     yield
     if _h.combat_k3_open():
         _h.combat_k3_abandon()
     nc.reset()
-    passive_state.reset()
     App.g_kModelPropertyManager.ClearLocalTemplates()
 
 
@@ -115,20 +128,24 @@ class World:
     """Real ships in one set, a pinned weapon clock, the logs.
 
     `ships` is ((name, hardpoint, (x, y, z), yaw[, script]), ...), built the
-    same way in both arms so labels line up. Torpedoes are labelled T1, T2,
-    ... in firing order. `after_hit` hooks run after each hit's HIT_PRESENT
+    same way as the recorded reference arm's so labels line up. Torpedoes
+    are labelled T1, T2, ... in firing order. `after_hit` hooks run after each hit's HIT_PRESENT
     is delivered (a stand-in for an ET_WEAPON_HIT handler, at the tick
     boundary as handlers are since native damage M2)."""
 
-    def __init__(self, mp, native, ships, tag):
+    def __init__(self, mp, ships, tag):
         nc.reset()
-        if native:
-            nc.configure(ON)
-            assert nc.enabled()
-        self.native = native
+        nc.configure({})
+        assert nc._h.combat_live()
         isolate_fight_audio(mp)
-        self.clock = [100.0]
-        mp.setattr(ws, "_game_time", lambda: self.clock[0])
+        # The game clock itself (plan P2, B3): the K1 session reads it in C.
+        self.clock = game_clock.pin(mp, 100.0)
+        # The step scan reads the Ships roster, every set in the manager
+        # (native App layer Stage 11+12 Task B2): only this world's set
+        # while it runs (the others are put back by close()), so the
+        # roster is the world's ships.
+        self._others = dict(App.g_kSetManager._sets)
+        App.g_kSetManager._sets.clear()
         self.set = App.SetClass_Create()
         self.tag = tag
         App.g_kSetManager.AddSet(self.set, tag)
@@ -148,7 +165,9 @@ class World:
         mp.setattr(App, "Game_GetCurrentPlayer",
                    lambda p=self.ships["Galaxy"]: p)
         self.order = list(self.ships.values())
-        self.listed = list(self.order)      # the step's ships_list
+        # The step's ships_list: the Ships roster, the world's ships in
+        # set order (the native scan reads the roster itself).
+        self.listed = list(self.order)
         self.instances = None
         self.labels = {id(s): s.GetName() for s in self.order}
         self.torps = []
@@ -158,11 +177,11 @@ class World:
         self.calls = []
         self.events = []
         self.after_hit = []
-        self.scan_writes = {}
+        self.scan_rows = 0      # scan velocities compared (_scan_row)
         projectiles._active.clear()
         # The incoming-torpedo table live (as the AI's incoming_ids keeps it
         # in a fight), so velocity writes reach it.
-        projectiles._scan_rebuild(projectiles._scan_table())
+        _h.torpedo_scan_rebuild()
         self._spy(mp)
 
     def _spy(self, mp):
@@ -170,15 +189,14 @@ class World:
         # Every hit as its HIT_PRESENT delivers it (native damage Task 4: K3
         # applies its hits with no combat.apply_hit call, and a spy ON it
         # would be obeyed -- the hits handed back), the after_hit hooks after
-        # each; K3's decided hits in both arms.
+        # each; K3's decided hits.
         spy_hits(mp, self.calls, lambda: self.n, self.label, _hx,
                  after=[lambda: [hook(self) for hook in list(self.after_hit)]])
 
         def hit_row(t, ship, point, normal):
             self.calls.append((
                 "hit", self.n, self.label(t), self.label(ship),
-                _hx(point), _hx(normal), _hx(t._bubble_entry),
-                point is t._bubble_entry))
+                _hx(point), _hx(normal)))
 
         def update_spy(dt, ships, *, ship_instances=None):
             hits = update_all(dt, ships, ship_instances=ship_instances)
@@ -188,17 +206,6 @@ class World:
 
         mp.setattr(projectiles, "update_all", update_spy)
         spy_k3_hits(mp, hit_row)
-
-        scan_cls = type(torpedo_scan.get_scan())
-        set_velocity = scan_cls.set_velocity
-
-        def set_velocity_spy(scan, tid, vx, vy, vz, _orig=set_velocity):
-            label = self.by_objid.get(tid, tid)
-            self.scan_writes.setdefault(self.n, []).append(
-                (label, _hx((float(vx), float(vy), float(vz)))))
-            return _orig(scan, tid, vx, vy, vz)
-
-        mp.setattr(scan_cls, "set_velocity", set_velocity_spy)
 
         orig = App.g_kEventManager.AddEvent
 
@@ -211,7 +218,7 @@ class World:
             self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def label(self, obj):
         if obj is None:
@@ -225,14 +232,14 @@ class World:
     def fire(self, src, at, vel, target=None, offset=None, ttl=None,
              damage=50.0):
         t = Torpedo()
-        t._source_ship = src
+        _sm.put(t, _source_ship=src)
         t.SetTranslateXYZ(*at)
-        t._velocity = TGPoint3(*vel)
-        t._damage = damage
+        obj_members.put(t, _velocity=TGPoint3(*vel))
+        _sm.put(t, _damage=damage)
         if ttl is not None:
             t.SetLifetime(ttl)
         if target is not None:
-            t._target_ship = target
+            _sm.put(t, _target_ship=target)
             if offset is not None:
                 t.SetTargetOffset(offset)
         label = "T%d" % (len(self.torps) + 1)
@@ -246,26 +253,42 @@ class World:
         for t in list(projectiles._active):
             projectiles.expire(t)
         App.g_kSetManager.DeleteSet(self.tag)
+        App.g_kSetManager._sets.update(self._others)
 
     def _torp_row(self, t):
-        d = t.__dict__
         p = t.GetTranslate()
-        key = d.get("_mount_key")
+        key = _sm.get(t, '_mount_key')
         if key is not None:
             key = (self.label(key[0]), _hx(key[1]), _hx(key[2]),
                    _hx(key[3]), self.label(key[4]))
         return (self.label(t), t in projectiles._active, _hx(p),
-                _hx(t._vel), _hx(d.get("_age")),
-                _hx(d.get("_last_seen_target_pos")),
-                _hx(d.get("_last_target_vel")), key,
-                _hx(t._bubble_entry))
+                _hx(_sm.get(t, '_velocity')), _hx(_sm.get(t, '_age')),
+                _hx(_sm.get(t, '_last_seen_target_pos')),
+                _hx(_sm.get(t, '_last_target_vel')), key)
+
+    def _scan_row(self):
+        """Each in-flight torpedo's incoming-torpedo scan velocity, while
+        the table is live (a dirty table's rows wait for its rebuild)."""
+        if _h.torpedo_registry_probe()["scan_dirty"]:
+            return None
+        scan = torpedo_scan.get_scan()
+        out = []
+        for t in projectiles._active:
+            if isinstance(t, Torpedo):
+                v = scan.velocity(t.GetObjID())
+                out.append((self.label(t), None if v is None else _hx(
+                    tuple(float(c) for c in v))))
+                self.scan_rows += v is not None
+        return out
 
     def record(self):
         row = [self._torp_row(t) for t in self.torps]
         for s in self.order:
+            # The slot itself: a ship with no row refuses its C getter
+            # (C runtime phase 2 Task 13); the recorder reads either way.
             row.append((self.label(s),
                         _hx(float(s.GetHull().GetCondition()))))
-        row.append(("scan_writes", sorted(self.scan_writes.get(self.n, []))))
+        row.append(("scan", self._scan_row()))
         observer = self.ships.get("Vorcha")
         if observer is not None and type(projectiles._active) is \
                 projectiles._ActiveList:
@@ -286,56 +309,81 @@ class World:
         self.record()
 
 
-def _both(monkeypatch, script, ticks, ships=None, setup=None):
-    """Run `script(world, tick)` before each of `ticks` ticks, native off
-    then on; compare. Returns (reference world, native world, native
-    counts)."""
-    worlds = []
-    counts = None
-    for native in (False, True):
-        with monkeypatch.context() as mp:
-            w = World(mp, native, ships or GALAXY_VORCHA, "k3_%d" % native)
-            try:
-                if setup is not None:
-                    setup(w, mp)
-                for t in range(ticks):
-                    w.tick(before=lambda w, t=t: script(w, t))
-                if native:
-                    counts = nc.counts()
-                    nc.audit_mirror()
-                    assert nc.audit_failures() == [], nc.audit_failures()
-                    assert not _h.combat_k3_open()
-            finally:
-                w.close()
-            worlds.append(w)
-    ref, nat = worlds
-    assert len(ref.log) == len(nat.log) == ticks
-    for i, (a, b) in enumerate(zip(ref.log, nat.log), start=1):
-        assert len(a) == len(b)
-        for x, y in zip(a, b):
-            assert x == y, "tick %d differs:\n python %r\n native %r" % (
-                i, x, y)
-    for i, (a, b) in enumerate(zip(ref.calls, nat.calls)):
-        assert a == b, "call %d differs:\n python %r\n native %r" % (i, a, b)
-    assert len(ref.calls) == len(nat.calls)
-    assert nat.events == ref.events
-    return ref, nat, counts
+def _arm(monkeypatch, script, ticks, ships, setup):
+    with monkeypatch.context() as mp:
+        w = World(mp, ships or GALAXY_VORCHA, "k3")
+        try:
+            if setup is not None:
+                setup(w, mp)
+            for t in range(ticks):
+                w.tick(before=lambda w, t=t: script(w, t))
+            w.counts = nc.counts()
+            assert not _h.combat_k3_open()
+        finally:
+            w.close()
+    assert len(w.log) == ticks
+    return w
+
+
+def _trace(w):
+    """What the deleted comparison compared, as a fight_vectors.Trace: the
+    per-tick record, the call log in order (each call's tick its second
+    element) and the event log, each event type by its App name."""
+    tr = fv.Trace()
+    tr.per_tick("row", w.log)
+    tr.stream("calls", w.calls, 1)
+    tr.stream("events", [(bv.event_name(e[0]),) + tuple(e[1:])
+                         for e in w.events], 3)
+    return tr
+
+
+def _replay(monkeypatch, script, ticks, ships=None, setup=None):
+    """Run `script(world, tick)` before each of `ticks` ticks natively and
+    hold the run to this test's case of
+    tests/fixtures/k3_kernel_vectors.json.gz: the reference arm's run (K3's
+    and K4's frozen oracles with the frozen damage path), recorded in
+    c70b36b90 at fa2dd0039 (tests/helpers/beam_vectors.py; replay only).
+    Returns (the world, its counts)."""
+    got = {}
+
+    def live():
+        got["nat"] = _arm(monkeypatch, script, ticks, ships, setup)
+        return _trace(got["nat"])
+
+    bv.hold("k3_kernel", bv.case_name(), live)
+    nat = got["nat"]
+    return nat, nat.counts
 
 
 def _calls(world, kind):
     return [c for c in world.calls if c[0] == kind]
 
 
+def _refusals(counts):
+    return {k: n for k, n in counts["k3_refusals"].items() if n}
+
+
 def _k3_ran(counts):
     assert counts.get("k3_runs", 0) > 0, counts
-    assert counts.get("k3_python_steps", 0) == 0, counts
-    # Native damage Task 4: no hit the kernel decided is handed to Python.
-    assert counts["k3_hit_python"] == 0, counts["k3_hit_python_reasons"]
+    # Stage 3b: nothing refused, no hit refused by the damage chain.
+    assert _refusals(counts) == {}, counts["k3_refusals"]
 
 
-def _k3_stood_down(counts, why, at_least=1):
-    assert counts.get("k3_runs", 0) == 0, counts
-    assert counts["k3_python_reasons"][why] >= at_least, counts
+def _native_only(monkeypatch, script, ticks, ships=None, setup=None):
+    """`script` under native on only (a refusal's outcome the Python
+    reference does not share). Returns (world, counts)."""
+    with monkeypatch.context() as mp:
+        w = World(mp, ships or GALAXY_VORCHA, "k3_native_only")
+        try:
+            if setup is not None:
+                setup(w, mp)
+            for t in range(ticks):
+                w.tick(before=lambda w, t=t: script(w, t))
+            counts = nc.counts()
+            assert not _h.combat_k3_open()
+        finally:
+            w.close()
+    return w, counts
 
 
 GALAXY_VORCHA = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
@@ -387,14 +435,14 @@ def _volley(w, t):
 def test_volley_matches(monkeypatch):
     """Guided shots (one at a subsystem offset), a dumbfire and a wide shot
     that turns, from both ships at a drifting target: steer, advance, hit."""
-    ref, _nat, counts = _both(monkeypatch, _volley, 200)
-    assert _calls(ref, "hit") and _calls(ref, "hit_present")
-    assert any(e[0] == App.ET_WEAPON_HIT for e in ref.events)
-    assert any(e[0] == App.ET_TORPEDO_EXITED_SET for e in ref.events)
-    assert any(ref.scan_writes.values())
+    nat, counts = _replay(monkeypatch, _volley, 200)
+    assert _calls(nat, "hit") and _calls(nat, "hit_present")
+    assert any(e[0] == App.ET_WEAPON_HIT for e in nat.events)
+    assert any(e[0] == App.ET_TORPEDO_EXITED_SET for e in nat.events)
+    assert nat.scan_rows > 0
     _k3_ran(counts)
     # The offset shots' mounts attributed natively (round trips, Task 4).
-    assert counts["k3_asks"]["steer_point"] == 0, counts
+    assert counts["k3_refusals"]["steer_point"] == 0, counts
     assert counts["k3_native_attributions"] >= 2, counts
 
 
@@ -409,23 +457,23 @@ def test_ttl_and_hit_expire_order(monkeypatch):
             w.fire(g, (p.x, p.y - 6.5, p.z), (0.0, 60.0, 0.0))     # hits
             w.fire(g, (-50.0, 0.0, 0.0), (0.0, 60.0, 0.0), ttl=DT * 3.5)
 
-    ref, _nat, counts = _both(monkeypatch, script, 6)
-    exits = [e for e in ref.events if e[0] == App.ET_TORPEDO_EXITED_SET]
+    nat, counts = _replay(monkeypatch, script, 6)
+    exits = [e for e in nat.events if e[0] == App.ET_TORPEDO_EXITED_SET]
     assert [(e[1], e[3]) for e in exits] == [("T2", 4), ("T1", 4)], exits
-    order = [e[0] for e in ref.events if e[3] == 4]
+    order = [e[0] for e in nat.events if e[3] == 4]
     assert order.index(App.ET_WEAPON_HIT) > order.index(
         App.ET_TORPEDO_EXITED_SET), order
     _k3_ran(counts)
 
 
 def _shield_box(w, mp):
-    w.ships["Vorcha"]._shield_hull_box = ((0.0, 0.5, 0.0), (1.2, 2.5, 0.6))
+    ship_members.put(w.ships["Vorcha"], _shield_hull_box=((0.0, 0.5, 0.0), (1.2, 2.5, 0.6)))
 
 
 def test_bubble_hit_point_is_shield_point(monkeypatch):
-    """A shot into a raised bubble detonates ON it: update_all's hit point,
-    the torpedo's `_bubble_entry` and the hit's shield_point are ONE
-    object (the fallback tier, headless), in both arms."""
+    """A shot into a raised bubble detonates ON it: the hit's point and its
+    shield_point are ONE object as its HIT_PRESENT delivers them (the
+    fallback tier, headless), as in the recorded reference."""
 
     def script(w, t):
         if t == 0:
@@ -433,17 +481,17 @@ def test_bubble_hit_point_is_shield_point(monkeypatch):
             p = v.GetWorldLocation()
             w.fire(g, (p.x + 0.2, p.y - 12.0, p.z), (0.0, 60.0, 0.0))
 
-    ref, nat, counts = _both(monkeypatch, script, 20, setup=_shield_box)
-    (hit,) = _calls(ref, "hit")
-    assert hit[6] is not None and hit[7] is True, hit
-    (applied,) = _calls(ref, "hit_present")
+    nat, counts = _replay(monkeypatch, script, 20, setup=_shield_box)
+    assert len(_calls(nat, "hit")) == 1
+    (applied,) = _calls(nat, "hit_present")
     assert applied[9] is not None and applied[10] is True, applied
     _k3_ran(counts)
 
 
 def test_handler_launch_moves_next_tick(monkeypatch):
     """A torpedo launched by a hit's handler (at the hit's delivery, after
-    the step) is not moved until the next tick, in both arms."""
+    the step) is not moved until the next tick, as in the recorded
+    reference."""
 
     def setup(w, mp):
         def launch(world):
@@ -460,25 +508,27 @@ def test_handler_launch_moves_next_tick(monkeypatch):
             p = v.GetWorldLocation()
             w.fire(g, (p.x, p.y - 6.0, p.z), (0.0, 60.0, 0.0))
 
-    ref, _nat, counts = _both(monkeypatch, script, 30, setup=setup)
-    n = ref.launched
-    t2 = [r for r in ref.log[n - 1] if r[0] == "T2"][0]
+    nat, counts = _replay(monkeypatch, script, 30, setup=setup)
+    n = nat.launched
+    t2 = [r for r in nat.log[n - 1] if r[0] == "T2"][0]
     assert t2[2] == _hx((10.0, 110.0, 8.0)) and t2[4] == _hx(0.0), t2
-    t2_next = [r for r in ref.log[n] if r[0] == "T2"][0]
+    t2_next = [r for r in nat.log[n] if r[0] == "T2"][0]
     assert t2_next[2] != t2[2]
     _k3_ran(counts)
 
 
-def test_plain_list_active_runs_python(monkeypatch):
-    """`_active` replaced by a plain list (tests do it): the whole step is
-    Python's."""
+def test_a_plain_list_active_runs_natively(monkeypatch):
+    """`_active` replaced by a plain list (tests do it): nothing keeps its
+    rows in step, so the driver rebuilds the table every step and the
+    kernel decides, equal to Python (Stage 3b §4.6: no stand-down)."""
 
     def setup(w, mp):
         mp.setattr(projectiles, "_active", [])
 
-    ref, _nat, counts = _both(monkeypatch, _volley, 60, setup=setup)
-    assert any(r[1] for r in ref.log[-1] if str(r[0]).startswith("T"))
-    _k3_stood_down(counts, "plain_active", 60)
+    nat, counts = _replay(monkeypatch, _volley, 60, setup=setup)
+    assert any(r[1] for r in nat.log[-1] if str(r[0]).startswith("T"))
+    assert counts["k3_runs"] == 60, counts
+    _k3_ran(counts)
 
 
 def _patched_fn(module, name):
@@ -489,37 +539,20 @@ def _patched_fn(module, name):
     return setup
 
 
-def test_a_patched_target_visible_is_not_honoured(monkeypatch):
-    """projectiles._target_visible patched (a spy): the step stays native
-    (spec Part A, phase 6 A3), so only the Python arm calls it."""
-    seen = []
-    real = projectiles._target_visible
-
-    def setup(w, mp):
-        def spy(torpedo, target):
-            seen.append(w.native)
-            return real(torpedo, target)
-        mp.setattr(projectiles, "_target_visible", spy)
-
-    _ref, _nat, counts = _both(monkeypatch, _volley, 40, setup=setup)
-    assert False in seen and True not in seen
-    _k3_ran(counts)
-
-
-# Every other function (and constant) K3 stands in for (map §A8.3.9): a
-# patch of one leaves the step native (Part A, phase 6 A3).
+# Every function (and constant) K3 stands in for (map §A8.3.9): a patch of
+# one leaves the step native (Part A, phase 6 A3). (projectiles' own
+# _guide, _steer_point, _target_visible, _broadphase and _shifted went with
+# the Python step, Stage 3b; and subsystems.target_offset_world left
+# engine/ in hygiene slice 2.0, so it has no engine name to patch; its
+# answers are recorded vectors since slice 2.9.)
 _SNAPSHOT_FUNCTIONS = (
-    (projectiles, "_guide"), (projectiles, "_steer_point"),
-    (projectiles, "_broadphase"), (projectiles, "_shifted"),
-    (combat, "sphere_hit"), (combat, "_resolve_hit_point"),
-    (combat, "shield_bubble_entry"), (combat, "shields_block"),
-    (combat, "bubble_bound_radius"), (combat, "ray_sphere_entry"),
+    (combat, "_resolve_hit_point"),
+    (combat, "shields_block"),
+    (combat, "ray_sphere_entry"),
     (combat, "cloak_shields_suspended"), (combat, "_hull_box_for"),
     (combat, "_body_frame_delta"), (collisions, "world_radius"),
     (frames, "offset_between"), (frames, "containing_set"),
-    (frames, "shifted"), (subsystems, "target_offset_world"),
-    (subsystems, "_is_offline"),
-    (part_severance, "authored_mount_subsystem"),
+    (frames, "shifted"), (subsystems, "_is_offline"),
     (part_severance, "_mounted_subsystems"),
     (sensor_detection, "can_detect"), (host_io, "ray_trace_mesh"),
     (ids, "implements"),
@@ -531,8 +564,8 @@ _SNAPSHOT_FUNCTIONS = (
                               for m, n in _SNAPSHOT_FUNCTIONS])
 def test_a_patched_stood_in_function_is_not_honoured(
         monkeypatch, module, name):
-    _ref, _nat, counts = _both(monkeypatch, _volley, 12,
-                               setup=_patched_fn(module, name))
+    _nat, counts = _replay(monkeypatch, _volley, 12,
+                           setup=_patched_fn(module, name))
     _k3_ran(counts)
 
 
@@ -545,14 +578,14 @@ def test_a_changed_constant_reaches_the_kernel_when_pushed(
         monkeypatch, module, name, value):
     """A constant the kernel was pushed at resync, changed since and
     re-pushed (push_globals): the step stays native and matches Python's
-    with the new value. (Changed and NOT pushed, the kernel keeps the old
-    one: Part A, phase 6 A3, there is no snapshot compare.)"""
+    with the new value (recorded). (Changed and NOT pushed, the kernel keeps
+    the old one: Part A, phase 6 A3, there is no snapshot compare.)"""
 
     def setup(w, mp):
         mp.setattr(module, name, value)
         nc.push_globals()
 
-    _ref, _nat, counts = _both(monkeypatch, _volley, 12, setup=setup)
+    _nat, counts = _replay(monkeypatch, _volley, 12, setup=setup)
     _k3_ran(counts)
 
 
@@ -566,7 +599,7 @@ def test_a_foreign_ship_velocity_getter_is_not_honoured(monkeypatch):
         mp.setattr(ShipClass, "GetVelocityTG",
                    lambda self: real(self))
 
-    _ref, _nat, counts = _both(monkeypatch, _volley, 12, setup=setup)
+    _nat, counts = _replay(monkeypatch, _volley, 12, setup=setup)
     _k3_ran(counts)
 
 
@@ -584,15 +617,15 @@ def test_a_torpedo_subclass_overriding_translate_is_not_honoured(
         if t == 0:
             g = w.ships["Galaxy"]
             odd = OddTorpedo()
-            odd._source_ship = g
+            _sm.put(odd, _source_ship=g)
             odd.SetTranslateXYZ(0.0, 4.0, 0.0)
-            odd._velocity = TGPoint3(0.0, 60.0, 0.0)
+            obj_members.put(odd, _velocity=TGPoint3(0.0, 60.0, 0.0))
             w.labels[id(odd)] = "T1"
             w.torps.append(odd)
             projectiles.register(odd)
             w.by_objid[odd.GetObjID()] = "T1"
 
-    _ref, _nat, counts = _both(monkeypatch, script, 10)
+    _nat, counts = _replay(monkeypatch, script, 10)
     _k3_ran(counts)
 
 
@@ -614,12 +647,12 @@ def test_forced_part_pose_target_steers_natively(monkeypatch):
                    offset=g.GetShields().GetPosition())
             w.fire(v, (11.0, 115.0, 8.0), (2.0, -60.0, 1.0), target=g)
 
-    ref, _nat, counts = _both(monkeypatch, script, 130,
-                              ships=SCRIPTED_GALAXY_VORCHA)
-    assert _calls(ref, "hit")
+    nat, counts = _replay(monkeypatch, script, 130,
+                          ships=SCRIPTED_GALAXY_VORCHA)
+    assert _calls(nat, "hit")
     _k3_ran(counts)
     # The one offset shot attributed natively; no steer ASK at all.
-    assert counts["k3_asks"]["steer_point"] == 0, counts
+    assert counts["k3_refusals"]["steer_point"] == 0, counts
     assert counts["k3_native_attributions"] == 1, counts
     assert counts["k3_posed_steers"] > 30, counts
     assert _steer_reasons(counts, _POSED_STEER_REASONS) == 0, counts
@@ -627,15 +660,16 @@ def test_forced_part_pose_target_steers_natively(monkeypatch):
 
 def test_write_log_keeps_scan_velocity(monkeypatch):
     """A guided shot's velocity reaches the incoming-torpedo table at DONE
-    exactly as the `_velocity` setter would (the per-tick writes and the
-    table's incoming_ids answers compare), with no extra or missing write;
-    and a target outside the step's ships_list is an ASK guide, whose own
-    setter pushes."""
-
-    def setup(w, mp):
-        # The Bird of Prey is in the set but NOT in ships_list: a torpedo
-        # aimed at it is guided by Python (ASK guide).
-        w.listed = [w.ships["Galaxy"], w.ships["Vorcha"]]
+    (the kernel writes the scan row itself, Stage 3c §3.3) exactly as the
+    `_velocity` setter did in the recorded reference arm: every torpedo's
+    scan velocity and the table's incoming_ids answers are held per tick,
+    and both shots' turned velocities reach it; the Bird of Prey's shot
+    guided from its row (Stage 3b, §4.3). Until Stage 11+12 Task B2 the
+    Bird of Prey was in the set but left out of ships_list; the scan now
+    reads the Ships roster, where every ship of a managed set is (as the
+    host's list always had it), so the recording lists it. A target
+    outside the scan is test_native_k3_bindings'
+    test_the_scan_frames_a_target_outside_it."""
 
     def script(w, t):
         _move_vorcha(w, t)
@@ -647,75 +681,33 @@ def test_write_log_keeps_scan_velocity(monkeypatch):
 
     ships = GALAXY_VORCHA + (("Bop", "birdofprey", (-20.0, -150.0, 5.0),
                               0.0),)
-    ref, _nat, counts = _both(monkeypatch, script, 90, ships=ships,
-                              setup=setup)
-    writes = [lbl for n in ref.scan_writes for lbl, _v in ref.scan_writes[n]]
-    assert "T1" in writes and "T2" in writes
+    nat, counts = _replay(monkeypatch, script, 90, ships=ships)
+    launch = {"T1": _hx((6.0, 59.0, 2.0)), "T2": _hx((5.0, -59.0, 1.0))}
+    turned = {lbl for row in nat.log for r in row
+              if r[0] == "scan" and r[1] is not None
+              for lbl, v in r[1] if v is not None and v != launch.get(lbl)}
+    assert {"T1", "T2"} <= turned, turned
     _k3_ran(counts)
-    assert counts["k3_asks"]["guide"] > 0, counts
 
 
-def test_switch_off_unchanged_calls(monkeypatch):
-    """Switch off: update_all never reaches the driver or a K3 / step / torp
-    binding (byte-identical to before)."""
-    called = []
-    for name in dir(_h):
-        if name.startswith(("combat_k3", "combat_step", "combat_torp")):
-            real = getattr(_h, name)
-            monkeypatch.setattr(
-                _h, name,
-                lambda *a, _n=name, _r=real, **k: called.append(_n)
-                or _r(*a, **k))
-    monkeypatch.setattr(nc, "run_k3",
-                        lambda *a, **k: called.append("run_k3"),
-                        raising=False)
-    with monkeypatch.context() as mp:
-        w = World(mp, False, GALAXY_VORCHA, "k3_off")
-        # The free queue's drain asks combat_k3_open() whether a session is
-        # open -- a status read, not K3 dispatch. Garbage an EARLIER test
-        # left is collected at whatever moment the cyclic GC picks, and its
-        # finalizers queue frees: drain them now and hold the collector off
-        # for the window, so only this test's own switch-off path is seen.
-        nc.drain()
-        gc.disable()
-        del called[:]
-        try:
-            for t in range(40):
-                w.tick(before=lambda w, t=t: _volley(w, t))
-        finally:
-            gc.enable()
-            w.close()
-    assert called == []
-
-
-def test_audit_mode_runs_the_python_step(monkeypatch):
-    """DAUNTLESS_NATIVE_AUDIT=1: every can_detect is audited, which the
-    kernel's own can_detect would bypass, so K3 stands down ("audit")."""
-
-    def setup(w, mp):
-        if w.native:
-            nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1",
-                          "DAUNTLESS_NATIVE_AUDIT": "1"})
-            assert nc.audit_enabled()
-
-    _ref, _nat, counts = _both(monkeypatch, _volley, 30, setup=setup)
-    _k3_stood_down(counts, "audit", 30)
-
-
-def test_plain_dict_instances_runs_python(monkeypatch):
-    """`ship_instances` that is not a TrackedInstances: Python
-    ("instances"), as K2."""
+def test_a_plain_instances_dict_runs_natively(monkeypatch):
+    """`ship_instances` that is not a TrackedInstances: its table is sent
+    every step and the kernel decides, as K2's (Stage 3b §4.6)."""
 
     def setup(w, mp):
         w.instances = {}
 
-    _ref, _nat, counts = _both(monkeypatch, _volley, 20, setup=setup)
-    _k3_stood_down(counts, "instances", 20)
+    _nat, counts = _replay(monkeypatch, _volley, 20, setup=setup)
+    assert counts["k3_runs"] == 20, counts
+    _k3_ran(counts)
 
 
-def test_duplicate_torpedo_runs_python(monkeypatch):
-    """A torpedo in `_active` twice (Python advances it twice a tick): no
-    table can hold it, so the step is Python's ("row") until it is gone."""
+def test_a_duplicate_torpedo_is_stepped_once(monkeypatch):
+    """A torpedo in `_active` twice (Python advances it twice a tick): the
+    table holds it once, so the kernel steps it once and refuses the
+    repeated entry (`table`), every tick until it is gone; the other
+    torpedo still steps every tick. Native only: Python's reference steps the
+    repeat twice."""
 
     def script(w, t):
         g = w.ships["Galaxy"]
@@ -727,45 +719,56 @@ def test_duplicate_torpedo_runs_python(monkeypatch):
         elif t == 10:
             projectiles._active.remove(w.dup)     # one copy left
 
-    _ref, _nat, counts = _both(monkeypatch, script, 20)
-    assert counts["k3_python_reasons"]["row"] == 10, counts
-    assert counts["k3_runs"] == 10, counts
+    nat, counts = _native_only(monkeypatch, script, 20)
+    assert counts["k3_runs"] == 20, counts
+    assert _refusals(counts) == {"table": 10}, counts["k3_refusals"]
+    # Stepped once a tick: 20 ticks at 30 GU/s along z.
+    z = 0.0
+    for _ in range(20):
+        z = z + 30.0 * DT
+    row = [r for r in nat.log[-1] if r[0] == "T1"][0]
+    assert row[2] == _hx(TGPoint3(40.0, 0.0, z)), row
+    age = 0.0
+    for _ in range(20):
+        age += DT
+    t2 = [r for r in nat.log[-1] if r[0] == "T2"][0]
+    assert t2[1] is True and t2[4] == _hx(age), t2    # stepped every tick
 
 
-def test_no_step_scan_runs_python(monkeypatch):
+def test_update_all_outside_a_step_scans_itself(monkeypatch):
     """update_all called outside a combat step (no current step scan for
-    this ships_list): Python ("scan")."""
+    this ships_list): the driver takes the scan itself and K3 runs."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k3_noscan")
+        w = World(mp, GALAXY_VORCHA, "k3_noscan")
         try:
             _volley(w, 0)
             projectiles.update_all(DT, list(w.order))
         finally:
+            nc.clear_step()
             w.close()
     c = nc.counts()
-    assert c.get("k3_runs", 0) == 0 and \
-        c["k3_python_reasons"]["scan"] == 1, c
+    assert c["k3_runs"] == 1 and _refusals(c) == {}, c
 
 
-def test_stale_native_scan_runs_python(monkeypatch):
-    """`_step` is this ships_list's, but the native step state was re-scanned
-    since (another list): the serial the driver sends no longer matches, so
-    the kernel hands the step back ("scan") instead of walking the other
-    list's ships."""
+def test_a_stale_native_scan_is_retaken(monkeypatch):
+    """`_step` is this step's scan, but the native step state was
+    re-scanned since (its serial no longer matches): the driver re-scans
+    (the tick's held roster read) before the kernel walks it."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k3_stale")
+        w = World(mp, GALAXY_VORCHA, "k3_stale")
         try:
             _volley(w, 0)
-            st = nc.step_scan(w.listed)
+            st = nc.step_scan()
             assert st.ok
-            ok, _why, _sets = _h.combat_step_scan(
-                [w.ships["Galaxy"]], nc._kind("Object"), nc._KIND_SHIFT,
-                nc._k2_seen_set, nc._STEP_SHIP_PATCHES)
-            assert ok and _h.combat_step_serial() != st.serial
+            _h.combat_step_scan(nc._kind("Object"), nc._KIND_SHIFT)
+            assert _h.combat_step_serial() != st.serial
             projectiles.update_all(DT, w.listed)
             c = nc.counts()
-            assert c.get("k3_runs", 0) == 0, c
-            assert c["k3_python_reasons"]["scan"] == 1, c
+            assert c["k3_runs"] == 1 and _refusals(c) == {}, c
+            held = _h.test_step_state()["step"]
+            assert held is not st and held.ships is st.ships
+            assert _h.combat_step_dump()["ships"] == [
+                handle_of(s) for s in w.listed]
         finally:
             nc.clear_step()
             w.close()
@@ -776,14 +779,14 @@ def test_step_scan_rebuilds_a_dirty_torpedo_table(monkeypatch):
     native scan checks the rows, so every torpedo's set is in the step's
     sets and framed at scan time (not asked for one by one later)."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k3_dirty_scan")
+        w = World(mp, GALAXY_VORCHA, "k3_dirty_scan")
         try:
             _volley(w, 0)
-            nc.torpedo_table_mark_dirty()
-            assert nc._k3_dirty
-            st = nc.step_scan(w.listed)
+            _h.torpedo_table_mark_dirty()
+            assert nc._h.torpedo_table_is_dirty()
+            st = nc.step_scan()
             assert st.ok
-            assert not nc._k3_dirty
+            assert not nc._h.torpedo_table_is_dirty()
             assert list(_h.combat_torp_handles()) == [
                 t.__dict__["_k3_row"] for t in projectiles._active]
         finally:
@@ -791,13 +794,187 @@ def test_step_scan_rebuilds_a_dirty_torpedo_table(monkeypatch):
             w.close()
 
 
+def test_step_scan_frames_a_torpedo_the_table_rebuild_adds(monkeypatch):
+    """CC-5 (step_scan's order, T20 slice 20-I2b): the torpedo table is
+    made current BEFORE the native scan reads its rows. A torpedo the table
+    has no row for yet (a plain `_active`, so nothing keeps the rows in
+    step) in a set no ship is in: its set is in the step's sets only when
+    the rebuild came first."""
+    from engine.appc.sets import SetClass
+    with monkeypatch.context() as mp:
+        w = World(mp, GALAXY_VORCHA, "k3_table_first")
+        try:
+            mp.setattr(projectiles, "_active", [])
+            far = SetClass()
+            far.SetName("K3TableFar")
+            t = w.fire(w.ships["Galaxy"], (0.0, 4.0, 0.0), (0.0, 60.0, 0.0))
+            w.set.RemoveObjectFromSet(t.GetName())
+            far.AddObjectToSet(t, t.GetName())
+            assert "_k3_row" not in t.__dict__
+            nc.clear_step()
+            st = nc.step_scan()
+            assert "_k3_row" in t.__dict__
+            assert handle_of(far) in st.sets, st.sets
+        finally:
+            nc.clear_step()
+            w.close()
+
+
+def test_the_k3_driver_drains_then_takes_the_scan_then_the_table(
+        monkeypatch):
+    """CC-5 (THE K3 STEP's order, T20 slice 20-I2b): THE DRAIN first, then
+    THE CURRENT SCAN (re-taken here: none is held), whose part resolve
+    still sees the table dirty -- the driver makes the table current AFTER
+    the scan is taken. The drain (C since T20 slice 20-F2, combat_drain.h)
+    is seen through a queued record's own writer, which K3's drain runs
+    (gated on the drain's C site counter); the resolve is the scan's own
+    (gated on its C site counter)."""
+    with monkeypatch.context() as mp:
+        w = World(mp, GALAXY_VORCHA, "k3_order")
+        try:
+            _volley(w, 0)
+            nc.clear_step()
+            events = []
+            real_resolve = _h.part_resolve_stale
+            at = _h.test_part_resolve_sites()["step_scan"]
+            drained_at = _h.test_drain_sites()["k3"]
+
+            class _Owner:
+                pass
+            owner = _Owner()
+
+            def drain(o, a):
+                if _h.test_drain_sites()["k3"] > drained_at:
+                    events.append(("drain",))
+            _h.offmain_defer_call(owner, drain, None, "k3_order")
+
+            def resolve(ships):
+                if _h.test_part_resolve_sites()["step_scan"] > at:
+                    events.append(("resolve",
+                                   _h.torpedo_table_is_dirty()))
+                return real_resolve(ships)
+            driver_hooks.hook(mp, "parts.resolve_stale", resolve)
+            _h.torpedo_table_mark_dirty()
+            assert nc.run_k3(DT, w.listed, None) == []
+            assert events == [("drain",), ("resolve", True)], events
+            assert not _h.torpedo_table_is_dirty()
+            assert nc.counts()["k3_runs"] == 1
+        finally:
+            nc.clear_step()
+            w.close()
+
+
+def test_the_k3_driver_expires_before_it_applies_the_hits(monkeypatch):
+    """CC-5 (THE K3 STEP's order): every expiry of a step (TTL first, then
+    the hit shots: their ET_TORPEDO_EXITED_SET posts, seen by the TEST-ONLY
+    post observer) comes before the step's hits are applied (the driver's
+    "k3.apply_hits" hook point), and the hits' step-memo forget comes after
+    the apply (step_memo.forget_tables by name)."""
+    from engine.core import step_memo
+    log = []
+
+    def setup(w, mp):
+        def exited(evt, _orig):
+            if evt.GetEventType() == App.ET_TORPEDO_EXITED_SET:
+                log.append(("exited", w.n, w.label(evt.GetDestination())))
+            return _orig(evt)
+        event_posts.observe(mp, exited)
+        inner = driver_hooks.current("k3.apply_hits") or \
+            _h.combat_k3_apply_hits
+
+        def apply(pulse):
+            log.append(("apply", w.n))
+            return inner(pulse)
+        driver_hooks.hook(mp, "k3.apply_hits", apply)
+        real_forget = step_memo.forget_tables
+
+        def forget():
+            log.append(("forget", w.n))
+            return real_forget()
+        mp.setattr(step_memo, "forget_tables", forget)
+
+    def script(w, t):
+        g, v = w.ships["Galaxy"], w.ships["Vorcha"]
+        if t == 0:
+            p = v.GetWorldLocation()
+            w.fire(g, (p.x, p.y - 6.5, p.z), (0.0, 60.0, 0.0))     # hits
+            w.fire(g, (-50.0, 0.0, 0.0), (0.0, 60.0, 0.0), ttl=DT * 3.5)
+
+    _nat, counts = _native_only(monkeypatch, script, 6, setup=setup)
+    tick = [e for e in log if e[1] == 4 and e[0] != "forget"]
+    assert tick == [("exited", 4, "T2"), ("exited", 4, "T1"),
+                    ("apply", 4)], log
+    at = log.index(("apply", 4))
+    assert ("forget", 4) in log[at:], log
+    assert counts["k3_native_hits"] == 1, counts
+
+
+def test_every_expired_handle_is_read_before_any_expire(monkeypatch):
+    """CC-5 (THE K3 STEP): every expired handle is turned into its torpedo
+    BEFORE the first expire(). Two shots expire on one tick; the first's
+    ET_TORPEDO_EXITED_SET (seen as posted, a stand-in for a handler)
+    expires the second itself, which frees its row: the driver still holds
+    the second torpedo, whose own expire() is then a no-op, and the step
+    completes."""
+    log = []
+
+    def setup(w, mp):
+        def exited(evt, _orig):
+            r = _orig(evt)
+            if evt.GetEventType() == App.ET_TORPEDO_EXITED_SET:
+                t = evt.GetDestination()
+                log.append((w.n, w.label(t)))
+                if w.label(t) == "T1" and w.torps[1] in projectiles._active:
+                    projectiles.expire(w.torps[1])
+            return r
+        event_posts.observe(mp, exited)
+
+    def script(w, t):
+        g = w.ships["Galaxy"]
+        if t == 0:
+            w.fire(g, (-50.0, 0.0, 0.0), (0.0, 60.0, 0.0), ttl=DT * 2.5)
+            w.fire(g, (-60.0, 0.0, 0.0), (0.0, 60.0, 0.0), ttl=DT * 2.5)
+
+    _nat, counts = _native_only(monkeypatch, script, 5, setup=setup)
+    assert [e for e in log if e[1] in ("T1", "T2")] == [(3, "T1"), (3, "T2")]
+    assert counts["k3_runs"] >= 3, counts
+
+
+def test_the_walks_refusals_are_logged_before_the_expiries(monkeypatch):
+    """CC-5 (THE K3 STEP): the walk's refusals counted for the first time
+    are logged (THE ONCE TABLE, C: its TEST-ONLY observer) BEFORE the step's
+    expiries: at the `table` refusal's line (a torpedo listed twice) the
+    shot expiring on that same step is still in flight."""
+    seen = []
+
+    def setup(w, mp):
+        from tests.helpers import once_log
+
+        def log_once(key, message):
+            if key == ("k3_refusal", "table"):
+                seen.append(w.ttl in projectiles._active)
+        once_log.observe(mp, log_once)
+
+    def script(w, t):
+        g = w.ships["Galaxy"]
+        if t == 0:
+            w.dup = w.fire(g, (40.0, 0.0, 0.0), (0.0, 0.0, 30.0))
+            projectiles._active.append(w.dup)
+            w.ttl = w.fire(g, (-50.0, 0.0, 0.0), (0.0, 60.0, 0.0),
+                           ttl=DT * 0.5)
+
+    _nat, counts = _native_only(monkeypatch, script, 2, setup=setup)
+    assert seen == [True], seen
+    assert counts["k3_refusals"]["table"] >= 1, counts
+
+
 def test_step_scan_cleared_after_the_step(monkeypatch):
     """The step's scan (holding ships_list) does not outlive the step."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k3_clear")
+        w = World(mp, GALAXY_VORCHA, "k3_clear")
         try:
             w.tick(before=lambda w: _volley(w, 0))
-            assert nc._step is None
+            assert _h.test_step_state()["step"] is None
             assert nc.counts()["k3_runs"] == 1
         finally:
             w.close()
@@ -808,21 +985,21 @@ def test_step_scan_cleared_when_update_all_raises(monkeypatch):
     inside the combat step still drops the step's scan (it holds
     ships_list) and empties the native step state."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k3_raise_step")
+        w = World(mp, GALAXY_VORCHA, "k3_raise_step")
         try:
             _volley(w, 0)
             seen = []
 
             def boom(dt, ships, *, ship_instances=None):
-                seen.append(nc._step)
+                seen.append(_h.test_step_state()["step"])
                 raise ZeroDivisionError("boom")
             mp.setattr(projectiles, "update_all", boom)
             with pytest.raises(ZeroDivisionError):
                 host_loop._advance_combat(list(w.listed), DT,
                                           push_render_data=False)
             assert seen and seen[0] is not None and seen[0].ok
-            assert nc._step is None
-            assert not _h.combat_step_dump()["representable"]
+            assert _h.test_step_state()["step"] is None
+            assert not _h.combat_step_dump()["taken"]
         finally:
             w.close()
 
@@ -841,29 +1018,30 @@ def test_mission_swap_clears_the_step_scan(monkeypatch):
             pass
 
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k3_swap")
+        w = World(mp, GALAXY_VORCHA, "k3_swap")
         try:
-            assert nc.step_scan(w.listed).ok
-            assert _h.combat_step_dump()["representable"]
+            assert nc.step_scan().ok
+            assert _h.combat_step_dump()["taken"]
             h = HostController()
             h.renderer = _FakeRenderer()
             h.loader = _StubLoader()
             h.session = MissionSession(mission_name="prev")
             h.swap_mission("Next.Mission")
             h._drain_pending_swap()
-            assert nc._step is None
-            assert not _h.combat_step_dump()["representable"]
+            assert _h.test_step_state()["step"] is None
+            assert not _h.combat_step_dump()["taken"]
         finally:
             w.close()
 
 
-def test_ask_exception_abandons_and_reraises(monkeypatch):
-    """A Python ASK answer that raises (a target outside ships_list with a
-    raising GetVelocityTG: ASK guide): the session is abandoned and the
-    exception propagates; no age or position was applied (the Python body
-    would have advanced the torpedoes before it in the list)."""
+def test_a_targets_raising_getter_is_never_called(monkeypatch):
+    """A target whose GetVelocityTG raises (a mod's override): the walk
+    reads the target's row and never calls it (the Appc contract; no Python
+    runs mid-walk), so the step completes. (Until Stage 11+12 Task B2 it
+    was outside ships_list; the scan now reads the Ships roster, which
+    lists it.)"""
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k3_raise")
+        w = World(mp, GALAXY_VORCHA, "k3_raise")
         try:
             g, v = w.ships["Galaxy"], w.ships["Vorcha"]
             stray = ShipClass()
@@ -875,39 +1053,65 @@ def test_ask_exception_abandons_and_reraises(monkeypatch):
                 raise ZeroDivisionError("boom")
             stray.GetVelocityTG = boom
             first = w.fire(g, (0.0, 4.0, 0.0), (0.0, 60.0, 0.0), target=v)
-            w.fire(g, (1.0, 4.0, 0.0), (0.0, 60.0, 0.0), target=stray)
+            second = w.fire(g, (1.0, 4.0, 0.0), (0.0, 60.0, 0.0),
+                            target=stray)
             before = _hx(first.GetTranslate())
-            nc.step_scan(w.listed)
-            with pytest.raises(ZeroDivisionError):
+            nc.step_scan()
+            assert projectiles.update_all(DT, w.listed) == []
+            assert not _h.combat_k3_open()
+            assert _hx(first.GetTranslate()) != before
+            assert _sm.get(second, '_age') == DT
+            assert _refusals(nc.counts()) == {}
+            w.set.RemoveObjectFromSet("Stray")
+        finally:
+            nc.clear_step()
+            w.close()
+
+
+def test_a_kernel_error_abandons_and_reraises(monkeypatch):
+    """An exception from the walk (a protocol error) abandons the session
+    and propagates; nothing was applied (the kernel writes at DONE)."""
+    with monkeypatch.context() as mp:
+        w = World(mp, GALAXY_VORCHA, "k3_kernel_raise")
+        try:
+            g, v = w.ships["Galaxy"], w.ships["Vorcha"]
+            first = w.fire(g, (0.0, 4.0, 0.0), (0.0, 60.0, 0.0), target=v)
+            before = _hx(first.GetTranslate())
+
+            def boom():
+                raise RuntimeError("combat K3: protocol")
+            # The driver is C (T20 slice 20-I2b): its "k3.next" hook point
+            # stands where it called combat_k3_next.
+            driver_hooks.hook(mp, "k3.next", boom)
+            nc.step_scan()
+            with pytest.raises(RuntimeError, match="protocol"):
                 projectiles.update_all(DT, w.listed)
             assert not _h.combat_k3_open()
             assert _hx(first.GetTranslate()) == before
-            assert first._age == 0.0
-            w.set.RemoveObjectFromSet("Stray")
+            assert _sm.get(first, '_age') == 0.0
         finally:
+            nc.clear_step()
             w.close()
 
 
 def test_exception_right_after_begin_leaves_no_open_session(monkeypatch):
-    """An exception between combat_k3_begin and the walk's own try (the
-    driver's set-up: the ASK kind lookup, the handle walker) must not leak
-    an open session -- every later begin would throw. The next step runs
-    through K3 as normal."""
+    """An exception right after combat_k3_begin opened the session (the C
+    driver's fault point "k3.after_begin", at the top of the walk's own try,
+    cxx_errors.h THE FAULT SEAM; T20 slice 20-I2b) must not leak an open
+    session -- every later begin would throw. The next step runs through K3
+    as normal."""
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k3_begin_raise")
+        w = World(mp, GALAXY_VORCHA, "k3_begin_raise")
         try:
             _volley(w, 0)
-
-            def boom():
-                raise ZeroDivisionError("boom")
-            with monkeypatch.context() as inner:
-                inner.setattr(nc, "_K1Walk", boom)
-                nc.step_scan(w.listed)
-                try:
-                    with pytest.raises(ZeroDivisionError):
-                        projectiles.update_all(DT, w.listed)
-                finally:
-                    nc.clear_step()
+            _h.cxx_set_fault("k3.after_begin", "boom")
+            nc.step_scan()
+            try:
+                with pytest.raises(RuntimeError, match="boom"):
+                    projectiles.update_all(DT, w.listed)
+            finally:
+                _h.cxx_set_fault(None)
+                nc.clear_step()
             assert not _h.combat_k3_open()
             runs = nc.counts().get("k3_runs", 0)
             w.tick()
@@ -917,56 +1121,21 @@ def test_exception_right_after_begin_leaves_no_open_session(monkeypatch):
             w.close()
 
 
-def test_ask_guide_round_trip_advances_on_pushed_velocity(monkeypatch):
-    """By hand: a target outside the step scan is an ASK guide; the real
-    projectiles._guide answers it, its `_velocity` setter pushes the new
-    velocity into the K3 row, and the kernel advances the torpedo on THAT
-    velocity (the store position by .hex())."""
-    with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k3_rt")
-        try:
-            g, v = w.ships["Galaxy"], w.ships["Vorcha"]
-            t = w.fire(g, (0.0, 4.0, 0.0), (20.0, 50.0, 3.0), target=v)
-            start = t.GetTranslate()
-            nc.torpedo_table_rebuild(projectiles._active)
-            st = nc.step_scan([g])        # the target is not in the scan
-            assert st.ok
-            t_now, use_memo, drift = nc._k1_clocks()
-            assert _h.combat_k3_begin(
-                DT, (t_now, drift), use_memo,
-                {"n_active": 1, "scan_serial": st.serial}) is None
-            rec = _h.combat_k3_next()
-            assert rec[:3] == (1, "guide", t.__dict__["_k3_row"])
-            v0 = _hx(t._vel)
-            projectiles._guide(t, DT)
-            assert _hx(t._vel) != v0           # it really turned
-            _h.combat_k3_answer(None)
-            rec = _h.combat_k3_next()
-            assert rec[0] == 0
-            (wr,) = rec[1]
-            assert wr[2:] == (None,) * 4   # Python already wrote
-            _h.combat_k3_end()
-            want = start + t._vel * DT
-            assert _hx(t.GetTranslate()) == _hx(want)
-        finally:
-            nc._step = None
-            w.close()
-
-
 def test_reset_clears_step_and_k3_state(monkeypatch):
     with monkeypatch.context() as mp:
-        w = World(mp, True, GALAXY_VORCHA, "k3_reset")
+        w = World(mp, GALAXY_VORCHA, "k3_reset")
         try:
             _volley(w, 0)
-            nc.step_scan(w.listed)
+            nc.step_scan()
             before = _h.combat_step_serial()
             nc.reset()
-            assert nc._step is None
+            assert _h.test_step_state()["step"] is None
             assert _h.combat_step_serial() != before
-            assert not _h.combat_step_dump()["representable"]
+            assert not _h.combat_step_dump()["taken"]
             c = nc.counts()
             assert c["k3_runs"] == 0
-            assert all(n == 0 for n in c["k3_python_reasons"].values())
+            assert all(n == 0 for n in c["k3_refusals"].values())
+            assert all(n == 0 for n in c["scan_excluded"].values())
         finally:
             w.close()
 
@@ -976,8 +1145,8 @@ def test_available_needs_the_k3_and_step_bindings(monkeypatch):
                  "combat_step_serial"):
         with monkeypatch.context() as mp:
             mp.delattr(_h, name)
-            assert not nc.available(), name
-    assert nc.available()
+            assert not (not nc.missing_bindings()), name
+    assert (not nc.missing_bindings())
 
 
 # ── Posed parts (native-combat posed parts, Task 4) ─────────────────────────
@@ -1005,22 +1174,26 @@ def test_posed_target_steer_point_native(monkeypatch):
                 w.fire(v, (10.0 + i, 115.0, 8.0), vel, target=bop,
                        offset=cannon.GetPosition())
 
-    ref, _nat, counts = _both(monkeypatch, script, 130,
-                              ships=BOP_IN_THE_PATH)
-    assert moved and all(moved), moved
-    assert any(c[3] == "BoP" for c in _calls(ref, "hit")), ref.calls
+    nat, counts = _replay(monkeypatch, script, 130,
+                          ships=BOP_IN_THE_PATH)
+    assert moved == [True, True], moved
+    assert any(c[3] == "BoP" for c in _calls(nat, "hit")), nat.calls
     _k3_ran(counts)
-    assert counts["k3_asks"]["steer_point"] == 0, counts
+    assert counts["k3_refusals"]["steer_point"] == 0, counts
     assert counts["k3_native_attributions"] == 2, counts
     assert counts["k3_posed_steers"] > 30, counts
     assert _steer_reasons(counts, _POSED_STEER_REASONS) == 0, counts
 
 
-def test_stale_slot_falls_back_part_stale(monkeypatch):
+def test_a_stale_slot_is_refused_part_stale(monkeypatch):
     """With no step boundary resolving the slots, the posed target's mount
-    slot stays unresolved: the steer point is Python's (ASK steer_point,
-    counted part_stale), never a stale part read. Equal to Python."""
-    monkeypatch.setattr(nc, "resolve_stale_part_slots", lambda ships: None)
+    slot stays unresolved: the steer point is refused (steer_point, counted
+    part_stale) every guided tick and the torpedo flies on -- never a stale
+    part read, never a Python steer. Native only: the Python reference
+    steers and hits."""
+    # No step boundary resolves: the drivers' sweep replaced at its
+    # interpose point (the C sweep is called directly, T20 slice 20-I3a).
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", lambda ships: None)
 
     def script(w, t):
         v, bop = w.ships["Vorcha"], w.ships["BoP"]
@@ -1030,13 +1203,14 @@ def test_stale_slot_falls_back_part_stale(monkeypatch):
             w.fire(v, (10.0, 115.0, 8.0), (0.0, -60.0, 0.0), target=bop,
                    offset=cannon.GetPosition())
 
-    ref, _nat, counts = _both(monkeypatch, script, 130,
-                              ships=BOP_IN_THE_PATH)
-    assert any(c[3] == "BoP" for c in _calls(ref, "hit")), ref.calls
-    _k3_ran(counts)
-    assert counts["k3_steer_reasons"].get("part_stale", 0) > 30, counts
-    assert counts["k3_steer_reasons"].get("posed_target", 0) == 0, counts
+    nat, counts = _native_only(monkeypatch, script, 130,
+                               ships=BOP_IN_THE_PATH)
+    why = counts["k3_steer_reasons"]
+    assert why.get("part_stale", 0) > 30, counts
+    assert why.get("posed_target", 0) == 0, counts
     assert counts["k3_posed_steers"] == 0, counts
+    assert counts["k3_refusals"]["steer_point"] == why["part_stale"], counts
+    assert not any(c[3] == "BoP" for c in _calls(nat, "hit")), nat.calls
 
 
 # ── Manual Aim on a posed target (posed parts, Task 4b) ──────────────────────
@@ -1046,11 +1220,10 @@ def _wing_pick(bop, part="left wing", frac=(0.5, 0.5, 0.5)):
     """A Manual Aim pick on a Bird of Prey wing: a point inside that part's
     box the box rule gives to it, and no subsystem's mount (so _RESOLVE
     finds none and the pick is authored=False)."""
-    from engine.appc import part_severance
     lo, hi = articulation.part_boxes_for("birdofprey")[part]
     p = tuple(a + f * (b - a) for a, b, f in zip(lo, hi, frac))
-    assert articulation._live_part(bop, None, p, False, None) == part, p
-    assert part_severance.authored_mount_subsystem(bop, p) is None, p
+    assert art_members.live_part(bop, None, p, False, None) == part, p
+    assert _h.severance_authored_mount_subsystem(bop, p) is None, p
     return p
 
 
@@ -1078,12 +1251,12 @@ def test_manual_aim_on_posed_target_steers_natively(monkeypatch):
                 w.fire(v, (10.0 + i, 115.0, 8.0), vel, target=bop,
                        offset=TGPoint3(*p))
 
-    ref, _nat, counts = _both(monkeypatch, script, 130,
-                              ships=BOP_IN_THE_PATH)
-    assert moved == [True, True], moved
-    assert any(c[3] == "BoP" for c in _calls(ref, "hit")), ref.calls
+    nat, counts = _replay(monkeypatch, script, 130,
+                          ships=BOP_IN_THE_PATH)
+    assert moved == [True], moved
+    assert any(c[3] == "BoP" for c in _calls(nat, "hit")), nat.calls
     _k3_ran(counts)
-    assert counts["k3_asks"]["steer_point"] == 0, counts
+    assert counts["k3_refusals"]["steer_point"] == 0, counts
     assert counts["k3_native_attributions"] == 2, counts
     assert counts["k3_posed_steers"] > 30, counts
     assert _steer_reasons(counts, _POSED_STEER_REASONS) == 0, counts
@@ -1118,20 +1291,22 @@ def test_picked_spot_steers_at_body_point_natively(monkeypatch):
                 articulation.force_pose(bop, None)
             elif t == 50:
                 articulation.force_pose(bop, "warp")
-            # Python's own steer point: the pick itself, whatever the pose.
+            # The kernel's steer point (projectile_geometry.cc
+            # steer_point_native): the pick itself, whatever the pose.
             p = seen["p"]
-            got = projectiles._steer_point(w.torps[0], bop)
+            got = _h.combat_test_steer_point(handle_of(bop), p, -1,
+                                             (0.0, 0.0, 0.0))
             seen.setdefault("plain", []).append(
-                _hx(got) == _hx(subsystems.body_point_world(bop, p)))
+                _hx(TGPoint3(*got)) == _hx(ma.body(bop)))
 
-    ref, _nat, counts = _both(monkeypatch, script, 130,
-                              ships=BOP_IN_THE_PATH)
+    nat, counts = _replay(monkeypatch, script, 130,
+                          ships=BOP_IN_THE_PATH)
     assert seen.get("moved") is True, seen
-    assert seen.get("plain") == [True] * 6, seen     # both arms, 3 ticks
-    assert any(c[3] == "BoP" for c in _calls(ref, "hit")), ref.calls
+    assert seen.get("plain") == [True] * 3, seen     # 3 ticks
+    assert any(c[3] == "BoP" for c in _calls(nat, "hit")), nat.calls
     _k3_ran(counts)
     # Every shot's mount attributed natively; no steer ASK at all.
-    assert counts["k3_asks"]["steer_point"] == 0, counts
+    assert counts["k3_refusals"]["steer_point"] == 0, counts
     assert counts["k3_native_attributions"] == 3, counts
     assert _steer_reasons(counts, _POSED_STEER_REASONS) == 0, counts
     assert counts["k3_posed_steers"] > 30, counts
@@ -1141,24 +1316,26 @@ def test_picked_spot_steers_at_body_point_natively(monkeypatch):
 #
 # A shot's first guided tick at a new (target, offset) attributes the mount
 # (`_steer_point`: `_mount_key = (target, x, y, z,
-# authored_mount_subsystem(...))`). The kernel does it natively for a
-# ShipClass target whose mount order it can read, and logs the `_mount_key`
-# write for `_k3_apply` (quiet: no push echo). A mount it cannot tell
-# (kMountUnknown) or a non-ShipClass target still ASKs.
+# _h.severance_authored_mount_subsystem(...))`). The kernel does it natively for a
+# ShipClass target whose mount order it can read, and the row takes the
+# `_mount_key` at DONE (owned, Stage 3c: no Python write). A mount it cannot tell
+# (kMountUnknown), or a non-ShipClass target's, is the steer_point refusal.
 
 
 def _quiet_mount_pushes(w, mp):
-    """Count the `_mount_key` pushes made INSIDE update_all (a Python
-    `_steer_point` writing the key through the TorpedoField setter)."""
+    """Count the Python `_mount_key` writes made INSIDE update_all (a
+    Python `_steer_point` writing the key). The key is the torpedo record's
+    (C runtime phase 2 Task 11c) and its one Python writer is the raw
+    record write (`_dauntless_host.torpedo_set_members`, the oracle's)."""
     w.mount_pushes = []
     inside = [False]
-    push = nc._torp_push
+    setter = _h.torpedo_set_members
     update_all = projectiles.update_all
 
-    def push_spy(t, h, name, value):
-        if inside[0] and name == "_mount_key":
+    def push_spy(t, **members):
+        if inside[0] and "_mount_key" in members:
             w.mount_pushes.append((w.n, w.label(t)))
-        return push(t, h, name, value)
+        return setter(t, **members)
 
     def update_spy(dt, ships, *, ship_instances=None):
         inside[0] = True
@@ -1167,30 +1344,35 @@ def _quiet_mount_pushes(w, mp):
         finally:
             inside[0] = False
 
-    mp.setattr(nc, "_torp_push", push_spy)
+    mp.setattr(_h, "torpedo_set_members", push_spy)
     mp.setattr(projectiles, "update_all", update_spy)
 
 
 def _expire_reads_mount_key(w, mp):
-    """An expire() that reads the torpedo's `_mount_key` first (a stand-in
-    for an ET_TORPEDO_EXITED_SET handler): into the compared call log."""
-    expire = projectiles.expire
+    """Each expire()'s ET_TORPEDO_EXITED_SET, as it is posted (the TEST-ONLY
+    post observer, tests/helpers/event_posts.py: a stand-in for a handler),
+    reads the torpedo's `_mount_key` into the compared call log. (Until T20
+    slice 20-I2b a spy on projectiles.expire did; the C driver calls
+    expire's C body directly.)"""
 
-    def expire_spy(t):
-        key = t.__dict__.get("_mount_key")
-        w.calls.append(("expire", w.n, w.label(t), None if key is None else (
-            w.label(key[0]), _hx(key[1]), _hx(key[2]), _hx(key[3]),
-            w.label(key[4]))))
-        return expire(t)
+    def exited(evt, _orig):
+        if evt.GetEventType() == App.ET_TORPEDO_EXITED_SET:
+            t = evt.GetDestination()
+            key = _sm.get(t, '_mount_key')
+            w.calls.append(("expire", w.n, w.label(t), None if key is None
+                            else (w.label(key[0]), _hx(key[1]), _hx(key[2]),
+                                  _hx(key[3]), w.label(key[4]))))
+        return _orig(evt)
 
-    mp.setattr(projectiles, "expire", expire_spy)
+    event_posts.observe(mp, exited)
 
 
 def test_unattributed_steer_is_native(monkeypatch):
     """Shots at a subsystem's mount and at a spot no mount claims, from both
     ships: no steer_point ASK at all -- the kernel attributes each mount
-    itself and `_k3_apply` writes Python's tuple quietly: the target and
-    mount OBJECTS (identity), the offset's own floats, the row's mount
+    itself and the row holds the key (owned: read back as Python's tuple
+    of the target and mount OBJECTS, identity, and the offset's own
+    floats), the row's mount
     fields in step (no re-attribution next tick). One shot reaches its TTL
     on its first guided tick: expire() already sees its `_mount_key`.
     Per tick equal to Python."""
@@ -1217,44 +1399,46 @@ def test_unattributed_steer_is_native(monkeypatch):
             # order (the child) is the attribution.
             tops = [s for s in v.GetSubsystems()
                     if s is not None and s is not v.GetHull()]
-            parent = next(s for s in tops if getattr(s, "_children", None))
-            child = parent._children[-1]
+            parent = next(s for s in tops if _sm.get(s, '_children', None))
+            child = _sm.get(parent, '_children')[-1]
             later = tops[tops.index(parent) + 1]
             at = later.GetPosition()
-            child._position = TGPoint3(at.x, at.y, at.z)
+            _sm.put(child, _position=TGPoint3(at.x, at.y, at.z))
             seen["shared"] = (child, later)
             w.fire(g, (0.25, 4.0, -0.25), (1.0, 59.5, 2.0), target=v,
                    offset=later.GetPosition())
         elif t == 1:
             t1, t2, _t3, t4, t5 = w.torps
-            k1, k2, k4 = t1._mount_key, t2._mount_key, t4._mount_key
+            k1, k2, k4 = _sm.get(t1, '_mount_key'), _sm.get(t2, '_mount_key'), _sm.get(t4, '_mount_key')
             child, later = seen["shared"]
             assert child.GetName() != later.GetName()
-            seen[w.native] = (
+            seen["keys"] = (
                 k1[0] is v and k1[4] is v.GetShields(),
                 k2[0] is v and k2[4] is None,
                 k4[0] is g and k4[4] is g.GetShields(),
-                t5._mount_key[4] is child,
+                _sm.get(t5, '_mount_key')[4] is child,
                 tuple(type(c) for c in k1[1:4]))
-            if w.native:
-                row = _h.combat_torp_dump(t1._k3_row)
-                o = t1._target_offset
-                seen["row"] = (
-                    row["mount_attributed"],
-                    row["mount_sub"] == v.GetShields().__dict__["_nslot"],
-                    _hx(tuple(row["mount_offset"])) == _hx(o))
-                seen["key"] = _hx(tuple(k1[1:4])) == _hx(o)
+            row = _h.combat_torp_dump(t1._k3_row)
+            o = _sm.get(t1, '_target_offset')
+            seen["row"] = (
+                row["mount_attributed"],
+                row["mount_sub"] == handle_of(v.GetShields()),
+                _hx(tuple(row["mount_offset"])) == _hx(o))
+            seen["key"] = _hx(tuple(k1[1:4])) == _hx(o)
 
-    ref, nat, counts = _both(monkeypatch, script, 40, setup=setup)
+    nat, counts = _replay(monkeypatch, script, 40, setup=setup)
     _k3_ran(counts)
-    assert seen[False] == seen[True] == (True,) * 4 + ((float,) * 3,), seen
+    # The TTL shot's expire() already sees its `_mount_key` (the recorded
+    # call log holds the row).
+    assert any(c[0] == "expire" and c[3] is not None for c in nat.calls), \
+        [c for c in nat.calls if c[0] == "expire"]
+    assert seen["keys"] == (True,) * 4 + ((float,) * 3,), seen
     assert seen["row"] == (1, True, True) and seen["key"], seen
-    assert counts["k3_asks"]["steer_point"] == 0, counts
+    assert counts["k3_refusals"]["steer_point"] == 0, counts
     assert counts["k3_native_attributions"] == 5, counts
-    # The Python arm's _steer_point pushed nothing (switch off); the native
-    # arm's write is quiet: no push from inside update_all.
+    # The key is the row's: no Python write inside update_all.
     assert nat.mount_pushes == [], nat.mount_pushes
-    expires = [c for c in ref.calls if c[0] == "expire"]
+    expires = [c for c in nat.calls if c[0] == "expire"]
     assert expires and expires[0][3] is not None, expires
 
 
@@ -1269,38 +1453,43 @@ class _Unnamed:
         return TGPoint3(*self._p)
 
 
-def test_mount_unknown_still_asks(monkeypatch):
+def test_an_unknown_mount_is_refused_steer_point(monkeypatch):
     """A Vor'cha whose first mount-order entry is a subsystem the mirror
     cannot name: the kernel cannot attribute the shot's offset (the
-    unnamed one might match), so the steer point is Python's (ASK,
-    unattributed), which writes `_mount_key` itself. Equal to Python."""
+    unnamed one might match), so the steer point is refused (steer_point,
+    unattributed) on every guided tick and the torpedo flies on with no
+    `_mount_key`. Native only: the Python reference attributes it."""
 
     def script(w, t):
         g, v = w.ships["Galaxy"], w.ships["Vorcha"]
         if t == 0:
             first = next(s for s in v.GetSubsystems()
                          if s is not None and s is not v.GetHull())
-            first._children = [_Unnamed((31.5, 32.5, 33.5))] + list(
-                first._children)
-            nc.push_mount_order(v)
+            _sm.put(first, _children=[_Unnamed((31.5, 32.5, 33.5))] + list(
+                _sm.get(first, '_children')))
+            _h.part_push_mount_order(v)
             w.fire(g, (-0.5, 4.0, 0.0), (-3.0, 59.5, 1.0), target=v,
                    offset=v.GetShields().GetPosition())
 
-    _ref, _nat, counts = _both(monkeypatch, script, 20)
-    _k3_ran(counts)
-    assert counts["k3_steer_reasons"]["unattributed"] == 1, counts
+    nat, counts = _native_only(monkeypatch, script, 20)
+    why = counts["k3_steer_reasons"]["unattributed"]
+    assert why == 20, counts
+    assert counts["k3_refusals"]["steer_point"] == why, counts
     assert counts["k3_native_attributions"] == 0, counts
+    assert _sm.get(nat.torps[0], '_mount_key') is None
 
 
-def test_non_ship_target_still_asks(monkeypatch):
+def test_a_non_ship_target_with_an_offset_steers_at_its_body_point(
+        monkeypatch):
     """A guided shot with an offset at a target that is not a ShipClass (a
-    hulk): its mount order is never pushed, so the kernel cannot attribute
-    the mount. Such a target is never in the step scan (the scan holds
-    ShipClass rows only), so its torpedo's whole _guide is Python's (ASK
-    guide, target_not_in_scan) -- the attribution with it -- and none is
-    made natively. (The kernel-level refusal itself is the
-    ProjectileGeometry.GuideAttributesTheMountNatively gtest.) Equal to
-    Python."""
+    hulk, outside the step scan): guided from its row (Stage 3b §4.3), the
+    offset a plain body point (no mount order: kNoMount, as K1 and K2 aim
+    at one), steered natively every tick with no refusal and no
+    attribution (no `_mount_key` written). Equal to Python in flight (the
+    recorded reference arm's, which alone wrote `_mount_key = (hulk, x, y,
+    z, None)`). (The kernel-level
+    answer is the ProjectileGeometry.GuideAttributesTheMountNatively
+    gtest.)"""
     from engine.appc.objects import DamageableObject
 
     def setup(w, mp):
@@ -1316,40 +1505,54 @@ def test_non_ship_target_still_asks(monkeypatch):
             w.fire(w.ships["Galaxy"], (-0.5, 4.0, 0.0), (-3.0, 59.5, 1.0),
                    target=w.ships["Hulk"], offset=TGPoint3(0.5, 0.25, 0.0))
 
-    _ref, nat, counts = _both(monkeypatch, script, 20, setup=setup)
-    _k3_ran(counts)
-    assert counts["k3_guide_reasons"].get("target_not_in_scan", 0) > 0, \
-        counts
+    with monkeypatch.context() as mp:
+        w = World(mp, GALAXY_VORCHA, "k3_hulk")
+        try:
+            setup(w, mp)
+            for t in range(20):
+                w.tick(before=lambda w, t=t: script(w, t))
+            log = [[r[:7] for r in row if r[0] == "T1"] for row in w.log]
+            key = _sm.get(w.torps[0], '_mount_key')
+            counts = nc.counts()
+        finally:
+            w.close()
+    assert key is None, key
+    # In flight, the recorded reference's (tests/fixtures/
+    # k3_kernel_vectors.json.gz, recorded in 3fecd8ae2 at c70b36b90).
+    bv.answers("k3_kernel", bv.case_name(), log)
+    assert log[-1][0][3] != _hx(TGPoint3(-3.0, 59.5, 1.0))  # turned
+    assert _refusals(counts) == {}, counts["k3_refusals"]
     assert counts["k3_native_attributions"] == 0, counts
-    key = nat.torps[0].__dict__.get("_mount_key")
-    assert key is not None and key[0] is nat.ships["Hulk"] \
-        and key[4] is None, key
 
 
 # ── THE HITS (native damage, Task 4) ────────────────────────────────────────
 #
-# K3 applies its hits itself (every scenario above asserts none is handed
-# back, _k3_ran); what it cannot apply runs in Python in its place.
+# K3 applies its hits itself, in one post-walk batch (every scenario above
+# asserts none is refused, _k3_ran); what it cannot apply is refused
+# (tests/unit/test_native_k3_refusals.py).
 
 
-def test_a_spy_on_apply_hit_hands_every_hit_back(monkeypatch):
-    """A patched combat.apply_hit is obeyed: every hit is Python's, in
-    order, with the patch called once per hit in both arms."""
+def test_a_spy_on_apply_hit_is_not_obeyed(monkeypatch):
+    """A patched combat.apply_hit is no longer obeyed (Stage 3b §4.2, the
+    Appc contract; the gate went with K2's, Task 3): every hit lands
+    natively, the patch never called. A Python caller
+    reaches the patch (the setup's identity check)."""
     seen = []
 
     def setup(w, mp):
         stock = combat.apply_hit
 
-        def spy(*args, _w=w, **kw):
-            seen.append(_w.native)
+        def spy(*args, **kw):
+            seen.append(args)
             return stock(*args, **kw)
         mp.setattr(combat, "apply_hit", spy)
+        assert combat.apply_hit is spy
 
-    _ref, _nat, counts = _both(monkeypatch, _volley, 200,
-                               setup=setup)
-    assert counts["k3_native_hits"] == 0, counts
-    assert counts["k3_hit_python_reasons"]["not_ok"] > 0, counts
-    assert seen.count(True) == seen.count(False) > 0, seen
+    _nat, counts = _replay(monkeypatch, _volley, 200,
+                           setup=setup)
+    assert counts["k3_native_hits"] > 0, counts
+    assert _refusals(counts) == {}, counts["k3_refusals"]
+    assert seen == [], seen
 
 
 def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
@@ -1358,8 +1561,8 @@ def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
     for) on its instance, and its shield generator ApplyDamage (a
     ShieldSubsystem one: the shielded hit drains a face through it).
     Neither is obeyed natively: every hit lands natively (no hand-back) and
-    the native arm never calls either; the reference arm calls both. Both
-    spies return the stock answer, so the arms still agree."""
+    neither is called (a Python caller reaches both: the setup's identity
+    check). IsImmuneToDamage's spy returns the stock answer."""
     seen = []
 
     def setup(w, mp):
@@ -1367,28 +1570,32 @@ def test_a_patched_damage_method_on_the_target_is_not_honoured(monkeypatch):
         shields = ship.GetShields()
         for obj, name in ((ship, "IsImmuneToDamage"),
                           (shields, "ApplyDamage")):
-            stock = getattr(type(obj), name)
+            # ApplyDamage went with combat._apply_hit (C runtime phase 2
+            # Task 12): the generator has no stock method left, so its spy
+            # has nothing to return to (and is never called: `seen` would
+            # show it).
+            stock = getattr(type(obj), name, None)
 
-            def patched(*a, _o=obj, _stock=stock, _w=w, _n=name):
-                seen.append((_n, _w.native))
-                return _stock(_o, *a)
+            def patched(*a, _o=obj, _stock=stock, _n=name):
+                seen.append(_n)
+                return None if _stock is None else _stock(_o, *a)
             mp.setattr(obj, name, patched, raising=False)
+            # A Python caller reaches the patch.
+            assert getattr(obj, name) is patched
 
-    _ref, _nat, counts = _both(monkeypatch, _volley, 200,
-                               setup=setup)
+    _nat, counts = _replay(monkeypatch, _volley, 200,
+                           setup=setup)
     _k3_ran(counts)
     assert counts["k3_native_hits"] > 0, counts
-    assert ("IsImmuneToDamage", False) in seen, seen  # the reference's
-    assert ("ApplyDamage", False) in seen, seen
-    assert all(not native for _n, native in seen), seen
+    assert seen == [], seen
 
 
 def test_a_patched_torpedo_damage_radius_is_not_honoured(monkeypatch):
     """weapon_splash_radius reads GetDamageRadiusFactor on the torpedo. An
     instance attribute there is no longer obeyed natively (spec Part A,
     phase 6 follow-up 3): the hit lands natively with the mirrored DRF and
-    the native arm never calls it; the reference arm does. The spy returns
-    the stock answer, so the arms still agree."""
+    the kernel never calls it (a Python caller reaches the patch: the
+    script's identity check). The spy returns the stock answer."""
     seen = []
 
     def script(w, t):
@@ -1398,13 +1605,14 @@ def test_a_patched_torpedo_damage_radius_is_not_honoured(monkeypatch):
             torp = w.fire(g, (p.x, p.y - 6.0, p.z), (0.0, 60.0, 0.0))
             stock = type(torp).GetDamageRadiusFactor
 
-            def patched(_t=torp, _w=w):
-                seen.append(_w.native)
+            def patched(_t=torp):
+                seen.append(_t)
                 return stock(_t)
             torp.GetDamageRadiusFactor = patched
+            assert torp.GetDamageRadiusFactor is patched
 
-    ref, _nat, counts = _both(monkeypatch, script, 20)
+    nat, counts = _replay(monkeypatch, script, 20)
     _k3_ran(counts)
     assert counts["k3_native_hits"] == 1, counts
-    assert seen == [False], seen
-    (_hit,) = _calls(ref, "hit_present")
+    assert seen == [], seen
+    (_hit,) = _calls(nat, "hit_present")

@@ -10,6 +10,14 @@ uniform vec3 u_ambient;
 // Sentinel < 0 disables the discard — see BridgePass::draw_mesh, which
 // sets this from Material::alpha_test_enabled / alpha_test_threshold.
 uniform float u_alpha_test_threshold;
+// NiAlphaProperty blending (spec 2026-11-12 §6.4; renderer::BlendOutput).
+// 0 = solid (every solid draw sets it); 1 = premultiplied: the colour weighted
+// by a = base alpha * u_material_alpha with the glow added unweighted, for
+// ONE / ONE_MINUS_SRC_ALPHA; 2 = straight (colour, a) for any other authored
+// factor pair. u_material_alpha is NiMaterialProperty alpha, read only when
+// u_blend_output != 0.
+uniform int u_blend_output;
+uniform float u_material_alpha;
 // Non-zero only for the viewscreen RTT feed: an FBO colour attachment is
 // bottom-up (GL origin bottom-left) whereas the NIF screen UVs are authored
 // top-down like every .tga, so the feed samples upside-down without this
@@ -29,7 +37,7 @@ uniform float u_viewscreen_brightness;
 uniform float u_viewscreen_flash;
 
 // Officer lip-sync face blend (default off). When u_face_blend != 0 the head
-// mesh samples u_base_color (= face_tex_a) and u_face_b (= face_tex_b) and
+// mesh samples u_base_color (= face slot a) and u_face_b (= face slot b) and
 // lerps them by u_face_mix, so the mouth cross-fades between viseme textures.
 // 0 for all other geometry (byte-identical).
 uniform sampler2D u_face_b;
@@ -58,10 +66,15 @@ uniform sampler2D u_ao_depth;     // unit 4: the pre-pass depth (window depth, r
 uniform mat4      u_ao_inv_proj;
 uniform vec2      u_ao_screen;    // the view's size in pixels (the AO may be smaller)
 uniform int       u_ao_on;
+// Overhead shadow, computed by the AO pass into its alpha
+// (spec 2026-12-16-bridge-overhead-shadow-design.md §5.3).
+uniform int       u_sky_on;
+uniform vec4      u_sky_params;   // strength, spread (tan), post share, bias
 uniform float     u_ao_direct;    // 0..1: detail AO (.g) on spot/area diffuse
 uniform float     u_ao_final;     // 0..1: detail AO applied after the diffuse ceiling
 uniform float     u_ao_main_direct; // 0..1: main AO (.b) on spot/area diffuse
 uniform float     u_ao_main_final;  // 0..1: main AO applied after the diffuse ceiling
+uniform float     u_ao_map;         // 0..1: share of the _orm map's baked occlusion (R) applied
 uniform int       u_output_normal;
 
 // ── Developer Options debug view (Lighting tab) ────────────────────────
@@ -81,15 +94,17 @@ uniform float u_highlight_time;
 // u_pbr = 1 on the main bridge view (static bridge + officers) unless the
 // developer A/B switch turned it off; 0 for comm sets, which keep the legacy
 // shading below. Per channel the first hit wins: map -> per-shape override
-// (< 0 = none) -> default (roughness 1, metalness 0). Debug views 6..10 are
-// read only inside the PBR branch. CPU twins: renderer/bridge_pbr.h.
+// (< 0 = none) -> default (roughness 1, metalness 0). Both channels come
+// from ONE packed `_orm` map: R occlusion, G roughness, B metalness. The
+// occlusion (map_occlusion(), scaled by u_ao_map) darkens all diffuse after
+// the ceiling and the probe reflection, in the view and in a probe capture;
+// never emission, never the legacy path. Debug views 6..10 are read only
+// inside the PBR branch. CPU twins: renderer/bridge_pbr.h.
 uniform int       u_pbr;
 uniform sampler2D u_normal_map;   // unit 1: tangent-space normal (Bump stage)
-uniform sampler2D u_rough_map;    // unit 5: roughness in .r
-uniform sampler2D u_metal_map;    // unit 6: metalness in .r
+uniform sampler2D u_orm_map;      // unit 5: R occlusion, G roughness, B metalness
 uniform int       u_has_normal_map;
-uniform int       u_has_rough_map;
-uniform int       u_has_metal_map;
+uniform int       u_has_orm_map;  // 0: unit 5 holds the white fallback, never read
 uniform float     u_rough_override;
 uniform float     u_metal_override;
 // Scales every Fresnel term -- F0, the spots' and area lights' F, the
@@ -157,7 +172,24 @@ uniform int  u_spot_count;
 uniform vec3 u_spot_pos[MAX_SPOTS];
 uniform vec3 u_spot_dir[MAX_SPOTS];       // unit cone axis
 uniform vec3 u_spot_radiance[MAX_SPOTS];
-uniform vec4 u_spot_params[MAX_SPOTS];    // x cos_inner, y cos_outer, z range
+uniform vec4 u_spot_params[MAX_SPOTS];    // x cos_inner, y cos_outer, z range, w projection slot + 1 (0 none)
+// Texture projection (spec 2026-12-14-bridge-spot-texture-projection): a spot
+// with a slot multiplies its radiance (diffuse and specular, in the view and
+// in a probe capture) by its object's Base texture, decoded to linear and
+// stretched over the outer cone like a slide: the UV box's half-size meets
+// the cone's half-angle. At most MAX_SPOT_PROJ spots have a slot; the rest
+// light plain. One sampler per slot, each on its own unit on every use
+// (BridgePass binds a white texture on a slot not in use), picked by a
+// constant comparison: GLSL 4.10 cannot index samplers by a variable.
+const int MAX_SPOT_PROJ = 4;             // renderer::kBridgeMaxSpotProjections
+uniform sampler2D u_spot_proj_tex0;      // units 14..17 (kBridgeSpotProjUnit0)
+uniform sampler2D u_spot_proj_tex1;
+uniform sampler2D u_spot_proj_tex2;
+uniform sampler2D u_spot_proj_tex3;
+uniform vec3  u_spot_proj_r[MAX_SPOT_PROJ];   // image right / tan(outer)
+uniform vec3  u_spot_proj_u[MAX_SPOT_PROJ];   // image up / tan(outer)
+uniform vec4  u_spot_proj_uv[MAX_SPOT_PROJ];  // xy uv_min, zw uv size
+uniform float u_spot_proj_lod[MAX_SPOT_PROJ];
 
 // ── Static area lights: strips and panels (spec 2026-10-08-bridge-emitters §16.3) ──
 // Rectangles: centre (xyz) + range (w), perpendicular half-axes u and v;
@@ -199,23 +231,23 @@ float ao_view_z(vec2 uv) {
 // from a 4x4 tile, so a 4x4 average cancels it; each tap is weighted by how
 // close its depth is to this pixel's, so the average never mixes the AO of a
 // foreground silhouette with the surface behind it (a halo round officers).
-vec3 ao_term() {
-    if (u_ao_on == 0) return vec3(1.0);
+vec4 ao_term() {
+    if (u_ao_on == 0) return vec4(1.0);
     vec2 uvc = gl_FragCoord.xy / u_ao_screen;          // this fragment, 0..1
     vec2 tex = 1.0 / vec2(textureSize(u_ao, 0));      // one AO texel
     float zc = ao_view_z(uvc);                         // full-resolution depth
     float tol = 0.02 * abs(zc) + 0.25;   // depth tolerance grows with distance
     vec2 uv0 = uvc - 1.5 * tex;
-    vec3 sum = vec3(0.0);
+    vec4 sum = vec4(0.0);
     float wsum = 0.0;
     for (int y = 0; y < 4; ++y)
         for (int x = 0; x < 4; ++x) {
             vec2 uv = uv0 + vec2(x, y) * tex;
             float w = exp(-abs(ao_view_z(uv) - zc) / tol);
-            sum += texture(u_ao, uv).rgb * w;
+            sum += texture(u_ao, uv) * w;
             wsum += w;
         }
-    return wsum > 1e-4 ? sum / wsum : texture(u_ao, uvc).rgb;
+    return wsum > 1e-4 ? sum / wsum : texture(u_ao, uvc);
 }
 
 vec3 shading_normal() {
@@ -296,7 +328,7 @@ vec3 F_schlick_rough(float cos_t, vec3 f0, float rough) {
 vec3 f0_for(vec3 albedo_lin, float metal) { return mix(vec3(0.04), albedo_lin, metal); }
 
 // Lit diffuse is capped (encoded) under bloom; specular adds on top uncapped.
-// `post` scales the ceilinged diffuse (u_ao_final); 1 = none.
+// `post` scales the ceilinged diffuse (u_ao_final, u_ao_map); 1 = none.
 vec3 combine(vec3 diffuse_lin, vec3 spec_lin, float diffuse_max, float post) {
     vec3 d = encode(diffuse_lin);
     vec3 ds = encode(diffuse_lin + spec_lin);
@@ -359,6 +391,25 @@ float spot_cone(float cos_angle, float cos_outer, float cos_inner) {
     return s * s;
 }
 
+// The projected image's linear colour for spot `i` in slot `k`, along `dir`
+// (unit, light -> fragment). The image plane sits at distance 1 along the
+// axis; u_spot_proj_r/u are already divided by tan(outer half-angle), which
+// BridgePass keeps away from 0 and infinity, and `along` is floored, so a
+// fragment beside or behind the light (where spot_cone is 0 anyway) gets a
+// large but finite uv. Explicit LOD: no derivatives inside the spot loop.
+vec3 spot_projection(int i, int k, vec3 dir) {
+    float along = max(dot(dir, u_spot_dir[i]), 1e-4);
+    vec2 xy = vec2(dot(dir, u_spot_proj_r[k]), dot(dir, u_spot_proj_u[k])) / along;
+    vec2 uv = u_spot_proj_uv[k].xy + (xy * 0.5 + 0.5) * u_spot_proj_uv[k].zw;
+    float lod = u_spot_proj_lod[k];
+    vec3 c;
+    if (k == 0)      c = textureLod(u_spot_proj_tex0, uv, lod).rgb;
+    else if (k == 1) c = textureLod(u_spot_proj_tex1, uv, lod).rgb;
+    else if (k == 2) c = textureLod(u_spot_proj_tex2, uv, lod).rgb;
+    else             c = textureLod(u_spot_proj_tex3, uv, lod).rgb;
+    return decode(c);
+}
+
 // Adds every spot's linear diffuse and GGX specular at this fragment. The
 // probe capture passes its own normal/view and ignores `spec`.
 void accumulate_spots(vec3 N, vec3 V, float NdotV, vec3 albedo, float metal,
@@ -377,6 +428,8 @@ void accumulate_spots(vec3 N, vec3 V, float NdotV, vec3 albedo, float metal,
         float NdotH = max(dot(N, H), 0.0);
         vec3 F = F_schlick(max(dot(V, H), 0.0), F0) * u_reflectance;
         vec3 radiance = u_spot_radiance[i] * att * NdotL;
+        int slot = int(u_spot_params[i].w + 0.5) - 1;
+        if (slot >= 0) radiance *= spot_projection(i, slot, -L);
         diffuse += (vec3(1.0) - F) * (1.0 - metal) * albedo / kPi * radiance;
         spec += D_ggx(NdotH, rough) * G_smith(NdotV, NdotL, rough) * F
               / max(4.0 * NdotV * NdotL, 1e-4) * radiance;
@@ -572,7 +625,7 @@ vec3 emissive_term(vec2 uv, vec3 albedo) {
     return src * u_glow_rgb;
 }
 
-// The received light a glowing texel keeps (spec §6.1, §11.2): a lit screen
+// The received DIFFUSE light a glowing texel keeps (spec §6.1, §11.2): a lit screen
 // shows its emission, not emission + room light. m = 1 for albedo / flat,
 // the emissive texel's max channel for a map (its black areas stay ordinary
 // receivers).
@@ -586,9 +639,16 @@ float glow_dip(vec2 uv) {
     return 1.0 - m * clamp(u_glow_level, 0.0, 1.0);
 }
 
-float channel(int has_map, sampler2D map, float override_v, float dflt) {
-    if (has_map != 0) return texture(map, v_uv).r;
+// One material channel: component `comp` of `map` when the material has one,
+// else the override (< 0 = none), else the default.
+float channel(int has_map, sampler2D map, int comp, float override_v, float dflt) {
+    if (has_map != 0) return texture(map, v_uv)[comp];
     return override_v >= 0.0 ? override_v : dflt;
+}
+
+// Baked occlusion from the _orm map's red, scaled by the dial; 1 = open.
+float map_occlusion() {
+    return u_has_orm_map != 0 ? mix(1.0, texture(u_orm_map, v_uv).r, u_ao_map) : 1.0;
 }
 
 void main() {
@@ -607,7 +667,7 @@ void main() {
         // feed is black (it changes every frame; a probe is captured once).
         if (u_unlit != 0) { FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
         vec3 nc = shading_normal();
-        float metal_c = clamp(channel(u_has_metal_map, u_metal_map, u_metal_override, 0.0), 0.0, 1.0);
+        float metal_c = clamp(channel(u_has_orm_map, u_orm_map, 2, u_metal_override, 0.0), 0.0, 1.0);
         float hc = clamp(dot(nc, u_up) * 0.5 + 0.5, 0.0, 1.0);
         vec3 albedo_c = decode(base.rgb);
         vec3 lit = albedo_c * (1.0 - metal_c)
@@ -618,7 +678,7 @@ void main() {
         // above does not -- ~4% at F0 0.04. Accepted: the probe only feeds
         // the (small) dielectric reflection.
         if (u_spot_count > 0 || u_area_count > 0) {
-            float rough_c = clamp(channel(u_has_rough_map, u_rough_map, u_rough_override, 1.0), 0.04, 1.0);
+            float rough_c = clamp(channel(u_has_orm_map, u_orm_map, 1, u_rough_override, 1.0), 0.04, 1.0);
             vec3 Vc = normalize(u_eye - v_world);
             vec3 spec_unused = vec3(0.0);
             accumulate_spots(nc, Vc, max(dot(nc, Vc), 1e-4), albedo_c, metal_c, rough_c,
@@ -643,9 +703,11 @@ void main() {
         }
         // The view caps lit diffuse in display space; the probe stores the
         // same capped radiance, back in linear -- then the glow, decoded and
-        // UNCAPPED (> 1 stays HDR, so a reflected emitter can bloom).
-        FragColor = vec4(decode(diffuse_ceiling(encode(lit), u_diffuse_max)) + decode(glow_c),
-                         1.0);
+        // UNCAPPED (> 1 stays HDR, so a reflected emitter can bloom). The
+        // baked occlusion scales the capped diffuse in display space, as the
+        // view's combine() does, so a reflected surface matches itself.
+        FragColor = vec4(decode(diffuse_ceiling(encode(lit), u_diffuse_max) * map_occlusion())
+                         + decode(glow_c), 1.0);
         return;
     }
     if (u_unlit != 0) {
@@ -660,12 +722,22 @@ void main() {
     // past the diffuse ceiling, onto ALL diffuse (lights included): a bright
     // wall sits on the ceiling's knee, which flattens any darkening applied
     // before it. Neither moved: the whole AO (.r) as filtered.
-    vec3 ao_t = ao_term();
+    vec4 ao_t4 = ao_term();
+    vec3 ao_t = ao_t4.rgb;
     float ao = (u_ao_final > 0.0 || u_ao_main_final > 0.0)
              ? mix(ao_t.b, 1.0, u_ao_main_final) * mix(ao_t.g, 1.0, u_ao_final)
              : ao_t.r;
     float ao_post = mix(1.0, ao_t.b, u_ao_main_final) * mix(1.0, ao_t.g, u_ao_final);
-    if (u_debug_view == 3) { FragColor = vec4(vec3(ao), 1.0); return; }
+    // The overhead shadow, split before / after the diffuse ceiling.
+    float sky = u_sky_on != 0 ? (1.0 - ao_t4.a) * u_sky_params.x : 0.0;
+    if (u_debug_view == 12) { FragColor = vec4(vec3(1.0 - sky), 1.0); return; }
+    ao *= 1.0 - sky * (1.0 - u_sky_params.z);
+    ao_post *= 1.0 - sky * u_sky_params.z;
+    // "AO Only" shows the baked occlusion too, where the PBR path applies it.
+    if (u_debug_view == 3) {
+        FragColor = vec4(vec3(ao * (u_pbr != 0 ? map_occlusion() : 1.0)), 1.0);
+        return;
+    }
     if (u_debug_view == 4 || u_debug_view == 5) {
         uint id = uint(u_debug_view == 4 ? gl_PrimitiveID : u_mesh_id);
         FragColor = vec4(hash_color(id), 1.0);
@@ -675,8 +747,9 @@ void main() {
         vec3 N = n;
         if (u_has_normal_map != 0)
             N = perturb_normal(n, base_uv, texture(u_normal_map, base_uv).xyz * 2.0 - 1.0);
-        float rough = clamp(channel(u_has_rough_map, u_rough_map, u_rough_override, 1.0), 0.04, 1.0);
-        float metal = clamp(channel(u_has_metal_map, u_metal_map, u_metal_override, 0.0), 0.0, 1.0);
+        float rough = clamp(channel(u_has_orm_map, u_orm_map, 1, u_rough_override, 1.0), 0.04, 1.0);
+        float metal = clamp(channel(u_has_orm_map, u_orm_map, 2, u_metal_override, 0.0), 0.0, 1.0);
+        float occ = map_occlusion();
         if (u_debug_view == 6) { FragColor = vec4(vec3(rough), 1.0); return; }
         if (u_debug_view == 7) { FragColor = vec4(vec3(metal), 1.0); return; }
         if (u_debug_view == 10) { FragColor = vec4(N * 0.5 + 0.5, 1.0); return; }
@@ -707,7 +780,7 @@ void main() {
             vec3 pre = sample_probes(Rb, mip);
             vec2 ab = texture(u_brdf_lut, vec2(NdotV, rough)).rg;
             spec = pre * (F0 * ab.x + ab.y * u_reflectance)
-                 * specular_occlusion(NdotV, ao, rough);
+                 * specular_occlusion(NdotV, ao * occ, rough);
         }
         // Static spots and area lights: direct light, never multiplied by the
         // main AO. Their diffuse goes through the ceiling in combine(); only
@@ -722,12 +795,21 @@ void main() {
                 + (diffuse - diffuse_received)
                   * mix(1.0, ao_t.g, u_ao_direct) * mix(1.0, ao_t.b, u_ao_main_direct);
         float dip = glow_dip(base_uv);
+        // Diffuse only: a glowing screen is still glass, and keeps its
+        // reflection and highlights at any level.
         diffuse *= dip;
-        spec *= dip;
         if (u_debug_view == 8) { FragColor = vec4(encode(spec), 1.0); return; }
-        vec3 col = (combine(diffuse, spec, u_diffuse_max, ao_post) + emissive_term(base_uv, base.rgb))
+        vec3 col = (combine(diffuse, spec, u_diffuse_max, ao_post * occ) + emissive_term(base_uv, base.rgb))
                  * u_viewscreen_brightness;
         col = mix(col, vec3(1.0), clamp(u_viewscreen_flash, 0.0, 1.0));
+        if (u_blend_output != 0) {
+            vec3 emit = emissive_term(base_uv, base.rgb) * u_viewscreen_brightness;
+            float a = base.a * u_material_alpha;
+            FragColor = u_blend_output == 1
+                ? vec4((apply_highlight(col) - emit) * a + emit, a)
+                : vec4(apply_highlight(col), a);
+            return;
+        }
         FragColor = vec4(apply_highlight(col), 1.0);
         return;
     }
@@ -737,5 +819,13 @@ void main() {
     vec3 col = (diffuse_ceiling(albedo * received) * ao_post + emissive_term(base_uv, base.rgb))
              * u_viewscreen_brightness;
     col = mix(col, vec3(1.0), clamp(u_viewscreen_flash, 0.0, 1.0));
+    if (u_blend_output != 0) {
+        vec3 emit = emissive_term(base_uv, base.rgb) * u_viewscreen_brightness;
+        float a = base.a * u_material_alpha;
+        FragColor = u_blend_output == 1
+            ? vec4((apply_highlight(col) - emit) * a + emit, a)
+            : vec4(apply_highlight(col), a);
+        return;
+    }
     FragColor = vec4(apply_highlight(col), 1.0);
 }

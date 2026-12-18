@@ -15,12 +15,12 @@ from engine.appc.objects import ObjectGroup
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem, ImpulseEngineSubsystem
 from engine.core.loop import GameLoop, TICK_RATE
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 @pytest.fixture(autouse=True)
@@ -32,9 +32,9 @@ def _isolate():
 
 def _ship(pSet, name, x, y, z):
     s = ShipClass(); s.SetTranslateXYZ(x, y, z)
-    s._hull = HullSubsystem("H"); s._hull.SetMaxCondition(1000.0)
-    s._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    s._impulse_engine_subsystem.SetMaxSpeed(120.0)
+    ship_members.put(s, _hull=HullSubsystem("H")); s.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(s, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    s.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
     pSet.AddObjectToSet(s, name)
     return s
 

@@ -102,6 +102,30 @@ NIF_REGISTER_BLOCK(NiSpotLight, [](Reader& r) -> Block {
     return s;
 });
 
+// NiTextureEffect (v3.x): NiDynamicEffect base, model projection matrix (9
+// floats) and translation (3), filtering, clamping, texture type, coordinate
+// generation, source image link (uint32 each), clipping-plane flag (ONE byte
+// in v3.1, verified on a real BC file), plane (4 floats), PS2 L/K (int16
+// each), unknown short. Without a parser the walk stopped here and every
+// later block (shapes, NiImages) was dropped (#53).
+NIF_REGISTER_BLOCK(NiTextureEffect, [](Reader& r) -> Block {
+    NiTextureEffect e;
+    e.dyn = parse_dynamic_effect_base(r, "NiTextureEffect");
+    e.model_projection_matrix = r.read_mat3x3();
+    e.model_projection_translation = r.read_vec3();
+    e.texture_filtering = r.read_uint32();
+    e.texture_clamping = r.read_uint32();
+    e.texture_type = r.read_uint32();
+    e.coordinate_generation = r.read_uint32();
+    e.image_link = r.read_uint32();
+    e.enable_clipping_plane = r.read_uint8();
+    for (float& v : e.clipping_plane) v = r.read_float();
+    e.ps2_l = static_cast<std::int16_t>(r.read_uint16());
+    e.ps2_k = static_cast<std::int16_t>(r.read_uint16());
+    e.unknown_short = r.read_uint16();
+    return e;
+});
+
 NIF_REGISTER_BLOCK(NiAmbientLight, [](Reader& r) -> Block {
     NiAmbientLight a;
     a.light = parse_light_common(r, "NiAmbientLight");

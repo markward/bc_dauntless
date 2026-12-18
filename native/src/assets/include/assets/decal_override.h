@@ -20,21 +20,23 @@
 namespace assets {
 
 /// A replacement for Model::decals on one instance. Same ModelDecal shape as
-/// the baked list; `texture_ids` is the override's counterpart of
-/// Model::decal_masks -- one GL texture id per DISTINCT mask (at most
-/// kMaxDecalMasks), indexed by ModelDecal::mask_slot, owned by whoever
-/// resolved the masks (the host's DecalMaskCache). `mesh_masks[m]` is
+/// the baked list; `textures` is the override's counterpart of
+/// Model::decal_masks -- one texture per DISTINCT mask (at most
+/// kMaxDecalMasks), indexed by ModelDecal::mask_slot, resolved to a GL id at
+/// DRAW time (the mask's upload may still be queued when the override is
+/// built). The GL textures are owned by whoever resolved the masks (the
+/// host's DecalMaskCache); a ref only keeps the names record alive. `mesh_masks[m]` is
 /// Model::meshes[m]'s enable mask for THIS list (bit i => decals[i] may paint
 /// mesh m), the override's counterpart of Mesh::decal_mask(). At most
 /// kMaxDecals entries.
 struct DecalOverride {
     std::vector<ModelDecal>    decals;
-    std::vector<std::uint32_t> texture_ids;
+    std::vector<TextureRef>    textures;
     std::vector<std::uint16_t> mesh_masks;
 };
 
-/// Resolve a mask path to a GL texture id; 0 = could not load.
-using DecalMaskResolver = std::function<std::uint32_t(const std::filesystem::path&)>;
+/// Resolve a mask path to its texture; null = could not load.
+using DecalMaskResolver = std::function<TextureRef(const std::filesystem::path&)>;
 
 /// Build an override from `requests` against `model`'s meshes, exactly as
 /// build_model's apply_decals would: a named `shape` enables the decal only
@@ -42,8 +44,8 @@ using DecalMaskResolver = std::function<std::uint32_t(const std::filesystem::pat
 /// mesh. Masks dedupe exactly as there (detail::decal_mask_key): each
 /// distinct mask is resolved ONCE and shares one slot; an entry that would
 /// need a fifth distinct mask is skipped WITHOUT resolving it (warned once).
-/// An unknown shape, a degenerate projector or a mask the resolver returns 0
-/// for skips THAT entry (warned once) and takes no slot; survivors are
+/// An unknown shape, a degenerate projector or a mask the resolver returns
+/// null for skips THAT entry (warned once) and takes no slot; survivors are
 /// packed, so bit i always means decals[i]. Entries past kMaxDecals are
 /// dropped (warned once). Never throws for bad input.
 DecalOverride build_decal_override(const Model& model,
@@ -51,16 +53,17 @@ DecalOverride build_decal_override(const Model& model,
                                    const DecalMaskResolver& resolve_mask);
 
 /// Once-per-path hull-decal mask textures: decode_image, RGB premultiplied by
-/// alpha exactly as apply_decals does, uploaded mipmapped. Owns the GL
-/// textures -- clear() (or destruction) must run while the creating GL
-/// context is current. A load failure returns 0, warns once per path and is
-/// NOT cached, so a mask authored after the first attempt loads on the next.
+/// alpha exactly as apply_decals does, uploaded mipmapped (upload_image: with
+/// the host's hooks the upload is queued and the delete deferred, so neither
+/// get() nor clear() needs the GL context). Owns the GL textures. A load
+/// failure returns null, warns once per path and is NOT cached, so a mask
+/// authored after the first attempt loads on the next.
 ///
 /// A cached path whose file mtime has changed since it loaded is decoded and
 /// uploaded again (Ruling K: a mask re-exported from Gimp while the SPV is
 /// open shows on the next set_instance_decals). The superseded texture is
 /// RETIRED, not freed, until clear(): another instance's override may still
-/// hold its id, and freeing it would leave that override naming a dead GL
+/// name it, and freeing it would leave that override drawing a dead GL
 /// texture. At most kMaxRetired are kept (oldest freed first): a texture that
 /// many reloads stale is no longer named by any override the SPV -- the only
 /// caller, previewing one instance -- still has installed. Shared masks keep
@@ -74,9 +77,9 @@ public:
     /// Empty uploader => upload_image.
     explicit DecalMaskCache(Uploader upload = {});
 
-    /// The mask's GL texture id, loading it on first use (or when its file
-    /// mtime changed); 0 on failure.
-    std::uint32_t get(const std::filesystem::path& mask);
+    /// The mask's texture, loading it on first use (or when its file mtime
+    /// changed); null on failure.
+    TextureRef get(const std::filesystem::path& mask);
     /// Retired textures kept alive at most (see the class comment).
     static constexpr std::size_t kMaxRetired = 8;
     static_assert(kMaxRetired >= static_cast<std::size_t>(kMaxDecalMasks),

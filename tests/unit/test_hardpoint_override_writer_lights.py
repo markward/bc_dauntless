@@ -3,6 +3,7 @@ import re
 import types
 
 import engine.appc.hardpoint_override_writer as w
+from tests.helpers import override_source
 from engine.appc import attach_templates
 
 SPEC = {"position": (0.5, 1.0, -0.25), "color": (1.0, 0.25, 0.2),
@@ -35,7 +36,7 @@ def test_create_light_emits_exact_block():
 def test_create_light_round_trips():
     m = {}
     _create(m)
-    assert w.read_models_from_source(w.emit(m)) == m
+    assert override_source.read_models_from_source(w.emit(m)) == m
 
 
 def test_edit_light_emits_find_block_with_colour():
@@ -48,7 +49,7 @@ def test_edit_light_emits_find_block_with_colour():
     assert "c.SetRGBA(1.0, 0.25, 0.2, 1.0)" in text
     assert "p.SetColor(c)" in text
     assert "App.DAUNTLESS_ENV >= 2" in text
-    assert w.read_models_from_source(text) == m
+    assert override_source.read_models_from_source(text) == m
 
 
 def test_remove_of_created_light_drops_entry():
@@ -66,7 +67,7 @@ def test_remove_of_existing_light_emits_remove_template():
                                {"spec": None, "new": False}))
     text = w.emit(m)
     assert "RemoveTemplate(p)" in text
-    assert w.read_models_from_source(text) == m
+    assert override_source.read_models_from_source(text) == m
 
 
 def test_create_blocks_precede_find_blocks():
@@ -88,7 +89,7 @@ def test_light_name_is_quoted_and_identifier_safe():
     ast.parse(text)
     for kw in ("print", "exec"):
         assert not re.search(r"^\s+%s = " % kw, text, re.M)
-    assert w.read_models_from_source(text) == m
+    assert override_source.read_models_from_source(text) == m
     assert "a_b_2" in text
 
 
@@ -126,7 +127,7 @@ def test_executing_emit_attaches_light():
 
 def _stable(m):
     first = w.emit(m)
-    return w.emit(w.read_models_from_source(first)) == first
+    return w.emit(override_source.read_models_from_source(first)) == first
 
 
 def test_emit_is_stable_with_mixed_edit_and_remove():
@@ -181,8 +182,8 @@ def test_rename_of_created_light_rekeys_it_and_its_physical_parent():
     assert 'BlinkingLightProperty_Create("Renamed")' in text
     assert 'find("Renamed")' in text
     assert '"A"' not in text
-    assert w.read_models_from_source(text) == m
-    assert w.emit(w.read_models_from_source(text)) == text
+    assert override_source.read_models_from_source(text) == m
+    assert w.emit(override_source.read_models_from_source(text)) == text
 
 
 def test_rename_onto_an_emptied_setter_list_keeps_the_moved_parent():

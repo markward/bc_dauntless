@@ -1,11 +1,45 @@
-import os
 import re
+import sys
 from functools import lru_cache
 
+import _dauntless_host as _h
+
 import engine.dev_mode as dev_mode
+from engine.appc import c_getters as _c_getters
 from engine.appc import proximity_cache
+from engine.appc import proximity_table
 from engine.appc import native_combat
 from engine.appc.events import TGEventHandlerObject
+from engine.core.ids import TGObject, implements
+
+
+def _store_containing_set(obj, pset) -> None:
+    """THE SET DOORS' write of `obj`'s containing set. An ObjectClass's is a
+    member of its native record (objects_native.h; C runtime phase 2 Task
+    8: the Set row's handle, -2 for a set with no row, and the kept
+    referent; a torpedo's table row and scan group follow it in the same C
+    write, C runtime phase 2 Task 11c). A class with a `_containing_set` of
+    its own is assigned it too; a debris chunk's is its native record's
+    (the same C write, C runtime phase 2 Task 12); any other object only if
+    it has the attribute (a test double)."""
+    from engine.appc.objects import ObjectClass
+    is_object = isinstance(obj, ObjectClass)
+    if is_object or isinstance(obj, _h.DebrisChunkBase):
+        _h.object_set_containing_set(obj, pset)
+    elif hasattr(obj, "_containing_set"):
+        obj._containing_set = pset
+    if is_object and hasattr(type(obj), "_containing_set"):
+        obj._containing_set = pset
+
+
+def _containing_set_of(obj):
+    """`obj`'s containing set as the doors read it (an ObjectClass's
+    GetContainingSet; any other object's `_containing_set`), None without
+    one."""
+    try:
+        return _h.object_containing_set(obj)
+    except AttributeError:
+        return None
 
 
 @lru_cache(maxsize=1)
@@ -35,7 +69,8 @@ def SetClass_MakeDisplayName(set_name):
 
 
 class _RendererStub:
-    """Returned by SetClass for renderer-only methods not needed in Phase 1.
+    """Returned by SetClass's stubs for its BC renderer-only methods not
+    needed yet (CreateCamera, DeleteLightFromSet, GetBackdropRoot, ...).
 
     Chainable: pSet.GetLight("x").AddIlluminatedObject(y) succeeds silently.
     Truthy: SDK guards like `if pCamera:` don't short-circuit.
@@ -90,18 +125,54 @@ def _load_set_index():
     return set_index
 
 
+_RENDERER_STUBS: dict = {}
+
+
+def _renderer_stub_method(name: str):
+    """SetClass's stub for BC method `name` (installed by
+    engine/core/app_surface.py for every BC name the class does not
+    implement): a fresh truthy, chainable _RendererStub, as SetClass's old
+    catch-all __getattr__ answered (Stage 4d removed it; a name BC's
+    SetClass never had raises AttributeError, as in BC)."""
+    fn = _RENDERER_STUBS.get(name)
+    if fn is not None:
+        return fn
+    from engine.core import app_surface
+    from engine.core import stub_telemetry
+
+    def fn(self, *args, **kwargs):
+        if stub_telemetry.ENABLED:
+            stub_telemetry.record_attr(type(self).__name__, name)
+        return _RendererStub()
+    fn = _RENDERER_STUBS[name] = app_surface.mark(fn, name, "a _RendererStub")
+    return fn
+
+
 class SetClass(TGEventHandlerObject):
+    # Renderer stubs for every BC name the class does not implement.
+    _app_stub_factory = staticmethod(_renderer_stub_method)
+
     def __init__(self):
+        # THE MAIN THREAD FIRST, before the id registry's strong entry
+        # (TGObject's C __init__): a refused create leaves nothing behind
+        # (hygiene 5.1; register's refusal below came too late).
+        if not _h.is_main_thread():
+            raise RuntimeError(
+                "%s.__init__: off the main thread; nothing was written"
+                % type(self).__name__)
         super().__init__()
         self._name: str = ""
-        self._objects: dict[str, object] = {}
+        # The members, {identifier: object} in slot order: a read-only
+        # dict (`_h.SetMembers`), written with the native set index by the
+        # three membership doors below and nothing else (native App layer
+        # Stage 7d). Never rebound: a door refuses anything but a SetMembers.
+        self._objects: dict[str, object] = _h.SetMembers()
         # `_objects` minus torpedoes, in the same order: the proximity walk's
         # candidates (planet.ProximityManager._candidates). A fight keeps
         # ~1,500 torpedoes in its set, none occupying space, and walking them
         # per AvoidObstacles query was a quarter of all AI time at 64 ships.
-        # Kept by _index_member and the two removals; nothing else mutates
-        # `_objects`.
-        self._non_torpedo: dict[str, object] = {}
+        # Written by the same doors, in the same calls.
+        self._non_torpedo: dict[str, object] = _h.SetMembers()
         # Camera registry — driven by AddCameraToSet / SetActiveCamera.
         # CutsceneCameraBegin (sdk/.../Actions/CameraScriptActions.py) checks
         # `if not pSet.GetCamera(sCamera):` to decide whether to add a new
@@ -166,13 +237,6 @@ class SetClass(TGEventHandlerObject):
                 # shim we swallow and continue.
                 pass
 
-    def __getattr__(self, name: str):
-        """Return a chainable stub for renderer-specific methods not needed in Phase 1
-        (CreateAmbientLight, SetBackgroundModel, GetLight, etc.)."""
-        if name.startswith("_"):
-            raise AttributeError(name)
-        return lambda *args, **kwargs: _RendererStub()
-
     def GetName(self) -> str:
         return self._name
 
@@ -224,15 +288,34 @@ class SetClass(TGEventHandlerObject):
             raise TypeError(
                 f"AddObjectToSet: identifier must be a str, not "
                 f"{type(identifier).__name__}")
-        if hasattr(obj, "SetName"):
+        # The door writes the object's record (the containing set): THE
+        # MAIN-THREAD RULE refuses it off the main thread before any effect
+        # (objects_native.h; C runtime phase 2 Task 8 fix round 1).
+        _h.object_main_only(obj, "AddObjectToSet")
+        # A TGObject with no SetName of its own is not renamed (TGObject's
+        # catch-all used to answer a no-op stub: Stage 4d R1).
+        if (implements(obj, "SetName") if isinstance(obj, TGObject)
+                else hasattr(obj, "SetName")):
             obj.SetName(identifier)
-        if hasattr(obj, "_containing_set"):
-            obj._containing_set = self
-        previous = self._objects.get(identifier)
-        self._objects[identifier] = obj
-        from engine.appc import set_index
-        set_index.on_added(self, identifier, obj, previous)
-        self._index_member(identifier, obj, previous)
+        _store_containing_set(obj, self)
+        # One native call writes `_objects`, `_non_torpedo`, the set index
+        # and (when the contact view changed) the Set row (Stage 7d spec
+        # sections 2.2-2.3); then its follow-ups, in the order the Python
+        # doors ran them (the phase 2 door contract,
+        # p2_set_doors_behaviour, pins it): the contact view's (an off-main door's
+        # queued row push, the mark), then the proximity bump.
+        set_index = _set_index or _load_set_index()
+        # Held to the end, as before the door moved native: an overwritten
+        # member is released after this add's broadcasts (Task 2 review M2).
+        previous = self._objects.get(identifier)  # noqa: F841
+        flags = _h.set_door_add(self, identifier, obj,
+                                set_index.record_args(obj))
+        set_index._follow(self, flags)
+        if flags & set_index.NT_CHANGED:
+            # Only when `_non_torpedo` changed: torpedoes are not candidates,
+            # and a sized one is covered by the projectiles `_radius` setter
+            # bump.
+            proximity_cache.bump()
         from engine.appc.ships import ShipClass
         from engine.appc import ship_lifecycle
         if isinstance(obj, ShipClass):
@@ -280,32 +363,17 @@ class SetClass(TGEventHandlerObject):
         if pGame is not None and pGame.GetPlayer() is not obj:
             pGame.SetPlayer(obj)
 
-    def _index_member(self, identifier: str, obj, previous) -> None:
-        from engine.appc.projectiles import Torpedo
-        # Bump (engine.appc.proximity_cache) only when `_non_torpedo` changes:
-        # torpedoes are not candidates, and a sized one is covered by the
-        # projectiles `_radius` setter bump.
-        if isinstance(obj, Torpedo):
-            if self._non_torpedo.pop(identifier, None) is not None:
-                proximity_cache.bump()
-        elif previous is not None and isinstance(previous, Torpedo):
-            # The name kept its slot in `_objects` but is new to the index,
-            # which would append it: rebuild so the two orders agree.
-            self._non_torpedo = {k: v for k, v in self._objects.items()
-                                 if not isinstance(v, Torpedo)}
-            proximity_cache.bump()
-        else:
-            self._non_torpedo[identifier] = obj
-            proximity_cache.bump()
-
-    def GetObject(self, name: str):
-        return self._objects.get(name)
+    # GetObject(name) is a C fixed getter (`self._objects.get(name)`;
+    # engine/appc/c_getters.py, Stage 7d Task 4).
 
     def RemoveObjectFromSet(self, name: str):
-        from engine.appc import set_index
+        set_index = _set_index or _load_set_index()
         obj = self._objects.get(name)
         if obj is not None:
-            set_index.on_leaving(self, name, obj)
+            _h.object_main_only(obj, "RemoveObjectFromSet")  # before any effect
+            # The entry leaves the contact view before the handlers; it stays
+            # in `_objects` (and the class lists) until the pop below.
+            set_index._follow(self, _h.set_door_leaving(self, name))
             self._fire("removed", obj, name)
             self._broadcast_set_transition(obj, entered=False)
             from engine.appc import sensor_contacts
@@ -316,20 +384,30 @@ class SetClass(TGEventHandlerObject):
             from engine.appc.objects import ObjectGroup
             ObjectGroup.broadcast_membership(obj, entered=False)
             self._clear_containing_set(obj)
-        if self._non_torpedo.pop(name, None) is not None:
+        return self._pop_member(set_index, name)
+
+    def _pop_member(self, set_index, name):
+        """A removal door's pop, after its handlers: one native call pops
+        `_non_torpedo` and `_objects` and removes the index entry; then its
+        follow-ups, in the Python doors' order. The removed object, or None
+        for an absent (or non-str) name."""
+        removed, flags = _h.set_door_pop(self, name, _ABSENT)
+        if flags & set_index.NT_CHANGED:
             proximity_cache.bump()  # after the handlers, at the index pop
-        removed = self._objects.pop(name, _ABSENT)
         if removed is _ABSENT:
             return None
-        set_index.on_removed(self, name, removed)  # `removed` still holds it
+        from engine.audio import hum_allocator
+        hum_allocator.mark_dirty()  # flag write only: a removed ship stops humming
+        set_index._follow(self, flags)
         self._forget_in_proximity(removed)
         return removed
 
     def DeleteObjectFromSet(self, name: str) -> None:
-        from engine.appc import set_index
+        set_index = _set_index or _load_set_index()
         obj = self._objects.get(name)
         if obj is not None:
-            set_index.on_leaving(self, name, obj)
+            _h.object_main_only(obj, "DeleteObjectFromSet")  # before any effect
+            set_index._follow(self, _h.set_door_leaving(self, name))
             self._fire("removed", obj, name)
             self._broadcast_set_transition(obj, entered=False)
             from engine.appc import sensor_contacts
@@ -341,13 +419,7 @@ class SetClass(TGEventHandlerObject):
             ObjectGroup.broadcast_membership(obj, entered=False)
             broadcast_object_deleted(obj)
             self._clear_containing_set(obj)
-        if self._non_torpedo.pop(name, None) is not None:
-            proximity_cache.bump()  # after the handlers, at the index pop
-        removed = self._objects.pop(name, _ABSENT)
-        if removed is _ABSENT:
-            return
-        set_index.on_removed(self, name, removed)  # `removed` still holds it
-        self._forget_in_proximity(removed)
+        self._pop_member(set_index, name)
 
     def _forget_in_proximity(self, obj) -> None:
         """An object that left this set leaves its manager list too (ruling
@@ -359,7 +431,7 @@ class SetClass(TGEventHandlerObject):
         pm = self.__dict__.get("_proximity_manager")
         if obj is None or pm is None or not pm._holds(obj):
             return
-        if any(o is obj for o in self._objects.values()):
+        if _h.set_index_holds(self, obj):  # any entry, LEAVING included
             return
         pm._forget(obj)
 
@@ -373,8 +445,8 @@ class SetClass(TGEventHandlerObject):
         broadcast above (subscribe callback, ET_EXITED_SET handler, ...) may
         already have re-added `obj` to a DIFFERENT set before we get here --
         that new containing set must win, not be stomped back to None."""
-        if hasattr(obj, "_containing_set") and obj._containing_set is self:
-            obj._containing_set = None
+        if _containing_set_of(obj) is self:
+            _store_containing_set(obj, None)
 
     def _broadcast_set_transition(self, obj, *, entered: bool) -> None:
         """Post ET_ENTERED_SET / ET_EXITED_SET for a ship joining/leaving this
@@ -420,13 +492,14 @@ class SetClass(TGEventHandlerObject):
     #           pObject = App.CharacterClass_CreateNull()  # exit
     # Real iteration must terminate — empty sets return None, populated sets
     # walk and wrap so the wrap-detection branch fires.
+    #
+    # GetFirstObject and GetNextObject are C fixed getters (c_getters.py,
+    # native/src/host/set_iteration.h; Stage 7d Task 4). GetNextObject with
+    # an exact int asks the set index's `by_id`; any other argument runs
+    # this body, kept verbatim (argument-shape dispatch, not an override
+    # gate; spec 2026-11-18-native-app-stage7d-set-membership section 2.4).
 
-    def GetFirstObject(self):
-        if not self._objects:
-            return None
-        return next(iter(self._objects.values()))
-
-    def GetNextObject(self, obj_id):
+    def _get_next_object_py(self, obj_id):
         # Iterate _objects in insertion order, find the one whose GetObjID()
         # matches obj_id, and return the next one (wrapping to first).
         items = list(self._objects.values())
@@ -441,7 +514,7 @@ class SetClass(TGEventHandlerObject):
     # Lazy-create a single per-set instance so AddObject calls accumulate
     # rather than dropping into fresh stubs each call.
     def GetProximityManager(self):
-        if not hasattr(self, "_proximity_manager") or self._proximity_manager is None:
+        if self.__dict__.get("_proximity_manager") is None:
             # Lazy import can raise at interpreter shutdown: GC'd SDK
             # conditions (ConditionInRange.__del__) call RemoveAndDelete →
             # GetProximityManager after sys.meta_path is torn down
@@ -452,7 +525,26 @@ class SetClass(TGEventHandlerObject):
             except ImportError:
                 return None
             self._proximity_manager = ProximityManager(self)
-        return self._proximity_manager
+        return self.__dict__["_proximity_manager"]
+
+    # A set's manager is a proximity door (ii): the pass's table holds each
+    # set's check list, so any write of it -- GetProximityManager's lazy
+    # creation, or a direct assignment -- moves the proximity epoch
+    # (proximity_table.touch_sets; spec 2026-11-18-native-app-stage8-timers-
+    # timeslice-proximity section 3.3; our design). Stored in the instance
+    # dict under its own name, so `__dict__.get("_proximity_manager")`
+    # reads (no creation) are unchanged. Writing the manager a set already
+    # has changes nothing, so it does not touch (ProximityCheck._anchor's
+    # rule).
+    @property
+    def _proximity_manager(self):
+        return self.__dict__.get("_proximity_manager")
+
+    @_proximity_manager.setter
+    def _proximity_manager(self, value) -> None:
+        if value is not self.__dict__.get("_proximity_manager"):
+            proximity_table.touch_sets()
+        self.__dict__["_proximity_manager"] = value
 
     # ── Cameras ──────────────────────────────────────────────────────────────
     # Mirror sdk/.../App.py:3548-3555.  CutsceneCameraBegin/End rely on the
@@ -586,25 +678,9 @@ class SetClass(TGEventHandlerObject):
         if not isinstance(class_type, type):
             return []
         # Answered by the native set index (engine/appc/set_index.py), which
-        # the three membership doors keep in step with `_objects`.
+        # the three membership doors write together with `_objects`.
         set_index = _set_index or _load_set_index()
-        audit = os.environ.get("DAUNTLESS_SET_INDEX_AUDIT") == "1"
-        if audit:
-            # Before the index is read: its members are borrowed, so a pop
-            # that bypassed the doors may have left a freed key behind.
-            held = set_index.entry_count(self)
-            if held != len(self._objects):
-                raise AssertionError(
-                    f"set index drift: set {self.GetName()!r} holds "
-                    f"{len(self._objects)} objects, the index {held} entries")
-        found = set_index.class_objects(self, class_type)
-        if audit:
-            scan = [o for o in self._objects.values() if isinstance(o, class_type)]
-            if len(scan) != len(found) or any(a is not b for a, b in zip(scan, found)):
-                raise AssertionError(
-                    f"set index drift: set {self.GetName()!r}, class "
-                    f"{class_type.__name__}: index {found!r} != scan {scan!r}")
-        return found
+        return set_index.class_objects(self, class_type)
 
     def GetNebula(self):
         """First CT_NEBULA object in this set, or None (SDK SetClass_GetNebula)."""
@@ -646,14 +722,14 @@ class SetClass(TGEventHandlerObject):
 
         The flag is asked via ``engine.core.ids.implements`` rather than
         hasattr/getattr-with-default, which cannot answer it on a ``TGObject``
-        (``__getattr__`` hands back a truthy ``_Stub`` for every unknown name,
-        so every ship in the set would read as a nav point). Unlike
+        (an unimplemented BC method is an explicit stub handing back a truthy
+        ``_Stub``, so every ship in the set would read as a nav point). Unlike
         ``GetTargetableObjects`` below, an object that does not implement
         ``IsNavPoint`` is EXCLUDED, not kept: nav-pointness is opt-in state
         that only a ``PlacementObject`` carries, and BC's own default is
         ``SetNavPoint(0)`` — every generated ``*_P.py`` sets it explicitly.
 
-        Must not fall through ``__getattr__``: that vends a non-iterable
+        Must not be a stub: SetClass's stub vends a non-iterable
         ``_RendererStub``, which crashes the SDK's ``for pNavPoint in
         lNavPoints`` loop — the original reason this method exists.
         """
@@ -671,8 +747,8 @@ class SetClass(TGEventHandlerObject):
 
         Consumed by CinematicInterfaceHandlers.CameraTarget:356 — F3 in
         cinematic mode — which immediately does ``range(len(lSources))`` and
-        ``lSources[i]``. Must not fall through ``__getattr__``: that vends a
-        truthy, non-iterable ``_RendererStub``, which sails past the SDK's
+        ``lSources[i]``. Must not be a stub: SetClass's stub vends a truthy,
+        non-iterable ``_RendererStub``, which sails past the SDK's
         ``if lSources:`` guard and then raises
         ``TypeError: object of type '_RendererStub' has no len()``. Same bug
         class, and the same fix, as GetNavPoints just above.
@@ -684,8 +760,8 @@ class SetClass(TGEventHandlerObject):
 
         Both filters ask the MRO via engine.core.ids.implements rather than
         hasattr/getattr-with-default, which cannot answer the question on a
-        TGObject (its ``__getattr__`` hands back a truthy ``_Stub`` for every
-        unknown name, so hasattr is vacuously True and every object would look
+        TGObject (an unimplemented BC method is an explicit stub handing back
+        a truthy ``_Stub``, so hasattr is True and every object would look
         both targetable and dying). An object that does not implement the call
         at all is kept: IsTargetable's property default is permissive
         (properties.py:260), and an object with no IsDying plainly is alive —
@@ -710,10 +786,128 @@ class SetClass(TGEventHandlerObject):
         return results
 
 
+_c_getters.install(SetClass)
+
+
+# The manager whose dict feeds the native set order (our design): the
+# module's own g_kSetManager from import, and whatever `current_manager_sync`
+# last found App.g_kSetManager to be.
+_current_manager = None
+
+
+def register_current_manager(mgr) -> None:
+    """Make `mgr` the manager whose _sets pushes the native set order, and
+    push its order now."""
+    global _current_manager
+    _current_manager = mgr
+    if mgr is not None:
+        mgr._sets._push()
+
+
+def current_manager_sync() -> None:
+    """If App.g_kSetManager was REPLACED (a test's monkeypatch, a mission
+    harness), register the new one and push its order whole. A module
+    attribute's assignment cannot be hooked, so the native rosters check the
+    identity themselves at the start of every stage (motion, rock drift,
+    tractors, publish, the AI roster) and call this only on a mismatch."""
+    app = sys.modules.get("App")
+    mgr = getattr(app, "g_kSetManager", None)
+    if mgr is not None and mgr is not _current_manager \
+            and isinstance(mgr, SetManager):
+        register_current_manager(mgr)
+
+
+class _SetDict(dict):
+    """``SetManager._sets``: a dict whose every write pushes the set order
+    (its values in slot order, with multiplicity) to the native rosters
+    (set_index.push_set_order; native App layer Stage 3c, spec 2026-11-14
+    section 4.5), so the motion walk, the tractor step and the publish walk
+    the sets in iter_ships' order with no Python generator (our design).
+    Only the CURRENT manager's dict pushes (``App.g_kSetManager``; a test's
+    own SetManager does not), and the dict is never swapped unseen:
+    ``SetManager._sets`` assignments wrap a plain dict in one and push.
+    Writes are rare (a set added or removed), so the whole list is pushed.
+    Every write, on any owner, is also a proximity door (``_written``)."""
+
+    __slots__ = ("_owner",)
+
+    def __init__(self, owner, *args) -> None:
+        super().__init__(*args)
+        self._owner = owner
+
+    def _push(self) -> None:
+        # The REGISTERED manager (_current_manager), not a lookup of
+        # App.g_kSetManager: this also runs while App.py is being imported,
+        # and while sys.modules["App"] is swapped (hardpoint_override_writer
+        # records against a stand-in), when a lookup would answer wrongly.
+        mgr = _current_manager
+        if mgr is self._owner and mgr.__dict__.get("_set_dict") is self:
+            from engine.appc import set_index
+            set_index.push_set_order(list(dict.values(self)))
+
+    def _written(self) -> None:
+        """Every write: a proximity door (i), on ANY owner (the pass's table
+        holds the current dict's sets; touching on every owner needs no
+        "which manager is current" question; spec 2026-11-18-native-app-
+        stage8-timers-timeslice-proximity section 3.3, our design), then the
+        native set order."""
+        proximity_table.touch_sets()
+        self._push()
+
+    def __setitem__(self, key, value) -> None:
+        super().__setitem__(key, value)
+        self._written()
+
+    def __delitem__(self, key) -> None:
+        super().__delitem__(key)
+        self._written()
+
+    def pop(self, *args):
+        out = super().pop(*args)
+        self._written()
+        return out
+
+    def popitem(self):
+        out = super().popitem()
+        self._written()
+        return out
+
+    def clear(self) -> None:
+        super().clear()
+        self._written()
+
+    def update(self, *args, **kwargs) -> None:
+        super().update(*args, **kwargs)
+        self._written()
+
+    def setdefault(self, key, default=None):
+        out = super().setdefault(key, default)
+        self._written()
+        return out
+
+    def __ior__(self, other):
+        super().__ior__(other)
+        self._written()
+        return self
+
+
 class SetManager:
     def __init__(self):
         self._sets: dict[str, SetClass] = {}
         self._rendered_set_name: "str | None" = None
+
+    @property
+    def _sets(self) -> "_SetDict":
+        return self.__dict__["_set_dict"]
+
+    @_sets.setter
+    def _sets(self, value) -> None:
+        """Any dict assigned (a test's monkeypatch included) becomes this
+        manager's _SetDict, and the native set order follows it."""
+        if not (isinstance(value, _SetDict) and value._owner is self):
+            value = _SetDict(self, value)
+        self.__dict__["_set_dict"] = value
+        value._written()
 
     def AddSet(self, pSet: SetClass, name: str) -> None:
         pSet.SetName(name)
@@ -726,10 +920,40 @@ class SetManager:
         self._sets.pop(name, None)
 
     def DeleteSet(self, name: str) -> None:
-        self._sets.pop(name, None)
+        """Delete the set and every object in it, as BC does: each is
+        released as DeleteObjectFromSet releases it (objects.
+        forget_deleted_with_sets; no events), except a ship still in
+        transit on a playing warp (E8M2.py:1613 deletes sets mid-mission).
+        Before, only the set was dropped, and its ships stayed in the id
+        registry with their AI for the session -- a mission swap's among
+        them (Stage 4c fixes Task 4)."""
+        self.delete_sets((name,), spare_in_transit=True)
 
     def DeleteAllSets(self) -> None:
-        self._sets.clear()
+        """Every set and its objects (SDK Maelstrom.Terminate, the game's
+        end; the dev mission swap, engine.host_loop.reset_sdk_globals, which
+        has already stopped every warp): nothing is spared."""
+        self.delete_sets(tuple(self._sets), spare_in_transit=False)
+
+    def delete_sets(self, names, spare_in_transit) -> None:
+        """Engine-internal (not SWIG surface): delete the named sets in one
+        batch -- one id-registry scan for all their objects. A campaign
+        mission change passes spare_in_transit=False (mission_change: it
+        stops every warp but the player's, in the kept "warp" set). Off
+        the main thread it refuses first, before any set is dropped (the
+        release, objects.forget_deleted_with_sets, is the main thread's)."""
+        if not _h.is_main_thread():
+            raise RuntimeError(
+                "SetManager.delete_sets: off the main thread; nothing was "
+                "written")
+        gone = []
+        for name in names:
+            pSet = self._sets.pop(name, None)
+            if pSet is not None:
+                gone.append(pSet)
+        if gone:
+            from engine.appc.objects import forget_deleted_with_sets
+            forget_deleted_with_sets(gone, spare_in_transit)
 
     def GetNumSets(self) -> int:
         return len(self._sets)
@@ -743,7 +967,7 @@ class SetManager:
         """(name, SetClass) pairs for every registered set.
 
         Engine-internal accessor (not on the SWIG surface) used by the host's
-        realize_all_sets to enumerate every SDK-created set after mission load.
+        _realize_comm_sets to enumerate every SDK-created set.
         """
         return self._sets.items()
 

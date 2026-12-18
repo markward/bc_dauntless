@@ -140,7 +140,7 @@ protected:
             auto iid = world.create_instance(
                 reinterpret_cast<scenegraph::ModelHandle>(drawn));
             world.set_world_transform(iid, pl.world);
-            world.get(iid)->hull_damage = pl.ring;
+            world.get(iid)->hull_damage.mutate() = pl.ring;
             world.get(iid)->surface_is_rock = pl.rock;
             world.get(iid)->breach_events = pl.breach;
             if (pl.viewscreen_target) drawn_policy.viewscreen_target = iid;

@@ -18,7 +18,7 @@ from engine.appc.subsystems import (
 from engine.appc.object_emitter import ObjectEmitter
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def galaxy_ship():
     """Load Galaxy hardpoint into a fresh ShipClass and run SetupProperties.
 
@@ -26,8 +26,10 @@ def galaxy_ship():
     (re)loads the hardpoint module so its top-level RegisterLocalTemplate
     calls run, then invokes the module's LoadPropertySet(propertySet).
 
-    Scoped to the module so setup runs once per file; all tests are
-    read-only so sharing the instance is safe.
+    One per test (C runtime phase 2 Task 13): the per-test reset forgets
+    every row, and a ship with no native record refuses its App methods
+    (ruling T14-1), so a module-scoped ship could not outlive the first
+    test.
     """
     ship = ShipClass_Create("Galaxy")
 

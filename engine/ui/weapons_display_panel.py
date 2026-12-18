@@ -40,6 +40,7 @@ import json
 from typing import Optional
 
 from engine.appc import weapon_config
+from engine.core.ids import implements
 from engine.ui import ship_icons, weapon_icons
 from engine.ui.panel import Panel
 from engine.ui.species_icons import stem_for_ship
@@ -190,7 +191,7 @@ def _speed_label_for(ship, player_control) -> str:
     value the ship-motion step applies each frame). When a helm AI owns the
     ship (``ship.GetAI()`` non-None — Orbit Planet, All Stop, ...),
     ``_current_speed`` is parked at its handoff value and the AI drives the
-    ship through ``_step_ship_motion``, so the velocity reading comes from
+    ship through kernel M's motion row, so the velocity reading comes from
     the ship's real published velocity instead. Fall back to the ship's own
     velocity too if the panel is constructed without the control hook
     (e.g. unit tests).
@@ -208,8 +209,9 @@ def _speed_label_for(ship, player_control) -> str:
         impulse = int(getattr(player_control, "impulse_level", 0) or 0)
         under_ai = False
         if ship is not None:
-            get_ai = getattr(type(ship), "GetAI", None)
-            under_ai = callable(get_ai) and ship.GetAI() is not None
+            # Does the CLASS really have GetAI? implements(), which skips
+            # BC's GetAI stub on PhysicsObjectClass (engine/core/app_surface.py).
+            under_ai = implements(ship, "GetAI") and ship.GetAI() is not None
         if under_ai:
             velocity_gups = _ship_velocity_gups(ship)
         else:
@@ -241,9 +243,9 @@ def _species_key_for(ship) -> str:
 def _has_charge_model(mount) -> bool:
     """True when the mount carries an energy-weapon charge reservoir.
 
-    isinstance, NOT hasattr: TGObject.__getattr__ returns a truthy _Stub for any
-    missing attribute, so `hasattr(mount, "GetMaxCharge")` is True even for a
-    torpedo tube -- which is where rank 2 of docs/stub_heatmap.md (1.2M hits)
+    isinstance, NOT hasattr: before Stage 4d TGObject's catch-all __getattr__
+    returned a truthy _Stub for any missing attribute, so
+    `hasattr(mount, "GetMaxCharge")` was True even for a torpedo tube -- which is where rank 2 of docs/stub_heatmap.md (1.2M hits)
     came from.
 
     Charge is an EnergyWeapon concept (sdk/.../App.py:6426-6440): PhaserBank,
@@ -305,17 +307,17 @@ def _bank_targets_in_solution(bank, ship, target) -> bool:
     if not (hasattr(ship, "GetWorldLocation")
             and hasattr(target, "GetWorldLocation")):
         return False
+    import _dauntless_host
     from engine.appc.subsystems import (
         PHASER_MAX_RANGE_GU,
         _emitter_in_arc,
-        _resolve_bank_aim_world,
     )
     sp = ship.GetWorldLocation()
     tp = target.GetWorldLocation()
     dx, dy, dz = tp.x - sp.x, tp.y - sp.y, tp.z - sp.z
     if dx * dx + dy * dy + dz * dz > PHASER_MAX_RANGE_GU * PHASER_MAX_RANGE_GU:
         return False
-    aim = _resolve_bank_aim_world(bank, target)
+    aim = _dauntless_host.weapon_bank_aim_world(bank, target)
     return _emitter_in_arc(bank, ship, aim)
 
 

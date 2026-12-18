@@ -1,5 +1,7 @@
 import math
 import sys
+from engine.appc import c_getters as _c_getters
+from engine.core import app_surface as _app_surface
 from engine.core import stub_telemetry
 from engine.appc.constants_generated import CLASS_CONSTANTS, MODULE_CONSTANTS
 from engine.appc.constants_apply import DEVIATIONS, apply_constants
@@ -231,6 +233,7 @@ from engine.appc.lens_flare import LensFlare, LensFlare_Create
 from engine.appc.characters import (
     CharacterClass, CharacterClass_Create, CharacterClass_CreateNull,
     CharacterClass_Cast, CharacterClass_GetObject,
+    CharacterClass_GetCharacterFromMenu,
     CharacterClass_SetVolumeForLineType, CharacterClass_GetVolumeForLineType,
     STButton, STMenu, STTopLevelMenu,
     STButton_Create, STButton_CreateW, STMenu_Cast, STMenu_Create, STMenu_CreateW,
@@ -390,7 +393,7 @@ class GridClass(ObjectClass):
     # See docs/superpowers/deferred/2026-05-18-gridclass-debug-overlay.md.
     def __init__(self):
         ObjectClass.__init__(self)
-        self._hidden = True
+        ObjectClass.SetHidden(self, True)
         self._line_length = 0.0
         self._step = 0.0
 
@@ -877,7 +880,8 @@ class FuzzyLogic:
 #
 # Parameter MEANINGS and the closing-time metric are derived from the SDK
 # call sites; the derivation (and what is inference vs. grounded) lives with
-# the implementation in engine/appc/projectiles.py. `bMatchFiringObject` is
+# the C (native/src/host/torpedoes_native.cc torpedo_is_incoming;
+# native/src/transforms torpedo_scan.h). `bMatchFiringObject` is
 # the SDK's `(self.sFiringObject is not None)` -- whether the source filter is
 # armed -- so it is truthiness-tested, not int-coerced.
 
@@ -892,9 +896,10 @@ def AIScriptAssist_GetIncomingTorpIDsInSet(pShip, pSet, fDangerTimeThreshold,
 
 def AIScriptAssist_TorpIsIncoming(pShip, pTorp, fDangerTimeThreshold,
                                   iFiringObjectID, bMatchFiringObject):
-    from engine.appc.projectiles import is_incoming
-    return 1 if is_incoming(pShip, pTorp, float(fDangerTimeThreshold),
-                            int(iFiringObjectID), bool(bMatchFiringObject)) else 0
+    import _dauntless_host
+    return 1 if _dauntless_host.torpedo_is_incoming(
+        pShip, pTorp, float(fDangerTimeThreshold), int(iFiringObjectID),
+        bool(bMatchFiringObject)) else 0
 
 
 def Torpedo_Cast(obj):
@@ -966,6 +971,9 @@ def TacticalControlWindow_Create():
     # place regardless of which call site the SDK uses to reach the window.
     return TacticalControlWindow.GetInstance()
 g_kSetManager = SetManager()
+# The manager whose dict feeds the native set order (sets.py _SetDict).
+from engine.appc.sets import register_current_manager as _register_set_manager
+_register_set_manager(g_kSetManager)
 g_kModelManager = ModelManager()
 g_kAnimationManager = AnimationManager()
 g_kMusicManager = MusicManager()
@@ -987,28 +995,69 @@ g_kVarManager = TGVarManager(event_type_allocator=lambda: Game_GetNextEventType(
 # an int in [0, n-1].  Effects.py uses it heavily for particle-effect
 # randomisation; mission scripts use it for AI variation.
 #
-# Headless engine uses Python's random; SetRandomSeed lets tests pin determinism.
-import random as _random
+# ONE C stream answers it (native/src/host/game_rng.{h,cc}; C runtime phase 2
+# Task 4): CPython 3.11's random.Random, so a seed's sequence is
+# bit-identical to random.Random(seed).randrange(n), drawn by every engine
+# draw in code that moves to C as well. Entropy-seeded per process;
+# SetRandomSeed reseeds it.
+import hashlib as _hashlib
 
-from engine.appc import presentation_rng as _presentation_rng
+import _dauntless_host as _h
+
+
+def _random_seed_key(seed):
+    """random.Random.seed(seed)'s (Python 3.11, version 2) reduction of
+    `seed` to what its C seed takes: None, or an int (abs()'d in C); a
+    str / bytes / bytearray through sha512, a float by its hash (as
+    size_t), anything else TypeError."""
+    if seed is None or isinstance(seed, int):
+        return seed
+    if isinstance(seed, (str, bytes, bytearray)):
+        if isinstance(seed, str):
+            seed = seed.encode()
+        return int.from_bytes(seed + _hashlib.sha512(seed).digest(), "big")
+    if isinstance(seed, float):
+        return hash(seed) & 0xFFFFFFFFFFFFFFFF
+    raise TypeError("The only supported seed types are: None,\n"
+                    "int, float, str, bytes, and bytearray.")
+
+
+def _named_stub_method(name):
+    """_UtopiaModule's and _SystemWrapper's stub for BC method `name`
+    (installed by engine/core/app_surface.py for every BC name the class
+    does not implement): calling it answers what calling the _NamedStub
+    their old catch-all __getattr__ vended answered (Stage 4d removed it; a
+    name BC's class never had raises AttributeError, as in BC)."""
+    fn = _NAMED_STUB_METHODS.get(name)
+    if fn is None:
+        def fn(self, *args, **kwargs):
+            if stub_telemetry.ENABLED:
+                stub_telemetry.record_attr(type(self).__name__, name)
+            return _NamedStub(name)._call(args, 2)
+        fn = _NAMED_STUB_METHODS[name] = _app_surface.mark(
+            fn, name, "a _NamedStub")
+    return fn
+
+
+_NAMED_STUB_METHODS = {}
 
 
 class _SystemWrapper:
-    def __init__(self):
-        self._rng = _random.Random()
+    # BC's TGSystemWrapperClass surface we do not implement: _NamedStubs.
+    _app_stub_factory = staticmethod(_named_stub_method)
 
-    def GetRandomNumber(self, upper_exclusive: int) -> int:
-        # Inside a presentation scope (an SDK script the engine runs only to
-        # present) the draw comes from the presentation generator, so it
-        # never shifts a gameplay roll (engine/appc/presentation_rng.py).
-        if _presentation_rng.in_scope():
-            return _presentation_rng.rand(upper_exclusive)
-        if upper_exclusive <= 0:
-            return 0
-        return self._rng.randrange(int(upper_exclusive))
+    #: The C GetRandomNumber (game_rng.h): inside a presentation scope (an
+    #: SDK script the engine runs only to present) P's draw, so it never
+    #: shifts a gameplay roll (engine/appc/presentation_rng.py); 0 for
+    #: n <= 0 (no draw); else randrange(int(n)) from the game stream.
+    GetRandomNumber = _h.rng_get_random_number
 
     def SetRandomSeed(self, seed) -> None:
-        self._rng.seed(seed)
+        # The thread before the seed's conversion, which can run the seed's
+        # own Python (a str subclass's encode): rng_seed's own refusal.
+        if not _h.is_main_thread():
+            raise RuntimeError("rng_seed: off the main thread; nothing was written")
+        _h.rng_seed(_random_seed_key(seed))
 
     def GetTimeSinceFrameStart(self) -> float:
         """Seconds since the current frame started. Phase 1 doesn't
@@ -1017,10 +1066,8 @@ class _SystemWrapper:
         generous deadline the always-zero return keeps work in-budget."""
         return 0.0
 
-    def __getattr__(self, name):
-        return _NamedStub(name)
 
-
+_app_surface.install_root(_SystemWrapper)
 g_kSystemWrapper = _SystemWrapper()
 
 # ── Event-type constants ────────────────────────────────────────────────────
@@ -1050,11 +1097,46 @@ ET_PRELOAD_DONE = 108
 # in the q13 dump.
 ET_POWER_FRACTION_CHANGED = 1075
 
-_next_event_type_id = 1200
+_next_event_type_id = 1200  # _EVENT_TYPE_FLOOR
+
+# Dauntless's own fixed event ints inside the allocator's range (our design):
+# ET_KEYBOARD_EVENT, the Tactical weapon-command fallback, and the action
+# sequence plumbing (engine/appc/{events,weapon_tactical_commands,actions}.py).
+# The counter is never reset (modules stay imported, so a number an SDK module
+# took at import must never be issued again; not by a mission swap, not by the
+# per-test conftest reset), so it can climb to these, and over a long process
+# (a one-process pytest run) to BC's own fixed ET_* values (131075 = 0x20003
+# and up): the allocator skips those too, every int App ET_* constant at or
+# above the floor (_fixed_event_types).
+_RESERVED_EVENT_TYPES = frozenset((0x1000, 0x1400, 0x5E01, 0x5E02, 0x5E03))
+_EVENT_TYPE_FLOOR = 1200
+
+# (len(globals()) when built, the set): rebuilt when App's namespace grows or
+# shrinks, so a constant set after the first allocation is skipped as well.
+_fixed_event_types_cache = (-1, frozenset())
+
+
+def _fixed_event_types() -> frozenset:
+    """Every int App ET_* value at or above the allocator's floor, plus
+    _RESERVED_EVENT_TYPES. Built lazily (after constants_apply has run at
+    import end) and rebuilt when App's namespace changes size."""
+    global _fixed_event_types_cache
+    import builtins
+    g = builtins.globals()   # App binds its own `globals` (SWIG's cvar)
+    size, fixed = _fixed_event_types_cache
+    if size != len(g):
+        fixed = _RESERVED_EVENT_TYPES | frozenset(
+            v for k, v in list(g.items())
+            if k.startswith("ET_") and type(v) is int and v >= _EVENT_TYPE_FLOOR)
+        _fixed_event_types_cache = (len(g), fixed)
+    return fixed
 
 
 def Game_GetNextEventType() -> int:
     global _next_event_type_id
+    fixed = _fixed_event_types()
+    while _next_event_type_id in fixed:
+        _next_event_type_id += 1
     result = _next_event_type_id
     _next_event_type_id += 1
     return result
@@ -1116,6 +1198,9 @@ def Game_SetPlayerHardpointFileName(filename: str) -> None:
 # ── UtopiaModule ───────────────────────────────────────────────────────────────
 
 class _UtopiaModule:
+    # BC's UtopiaModule surface we do not implement: _NamedStubs.
+    _app_stub_factory = staticmethod(_named_stub_method)
+
     def __init__(self):
         # Friendly-fire damage accumulator: tracks recent unintended-friendly
         # damage dealt by the player (MissionLib.py:3722-3724).  Crew comments
@@ -1165,8 +1250,8 @@ class _UtopiaModule:
     def IsIgnoreClientIDForObjectCreation(self) -> int:
         return self._ignore_client_id_for_object_creation
 
-    def GetGameTime(self) -> float:
-        return g_kTimerManager.get_time()
+    # GetGameTime is a C method descriptor (g_kTimerManager.get_time(), the
+    # manager looked up at call time): engine/appc/c_getters.py.
 
     def SetCurrentFriendlyFire(self, value) -> None:
         self._friendly_fire = float(value)
@@ -1264,8 +1349,11 @@ class _UtopiaModule:
     def GetNextEventType(self) -> int:
         return Game_GetNextEventType()
 
-    def __getattr__(self, name):
-        return _NamedStub(name)
+# The table's GetGameTime for _UtopiaModule, from the moment the class exists
+# (Stage 4a): engine/appc/c_getters.py.
+_c_getters.install(_UtopiaModule)
+# Then BC's surface as stubs (Stage 4d), around the real methods and getters.
+_app_surface.install_root(_UtopiaModule)
 
 _save_load_manager = SaveLoadManager()
 g_kUtopiaModule = _UtopiaModule()
@@ -1273,20 +1361,45 @@ g_kUtopiaModule = _UtopiaModule()
 
 # ── Typed event objects ────────────────────────────────────────────────────────
 # SDK scripts create these, store a typed value via Set*, then pass the event
-# to a handler which reads it back via Get*.  The stub's __getattr__ would lose
-# the stored value, so we need real storage.
+# to a handler which reads it back via Get*, so they need real storage.
+
+def _app_stub_method(name):
+    """_TGTypedEvent's stub for BC method `name` (installed by
+    engine/core/app_surface.py for every BC name the class does not
+    implement): a truthy App._Stub, as its old catch-all __getattr__
+    answered (Stage 4d removed it; a name BC's event class never had,
+    underscore names included, raises AttributeError, as in BC)."""
+    fn = _APP_STUB_METHODS.get(name)
+    if fn is None:
+        def fn(self, *args, **kwargs):
+            if stub_telemetry.ENABLED:
+                stub_telemetry.record_attr(type(self).__name__, name)
+            return _Stub()
+        fn = _APP_STUB_METHODS[name] = _app_surface.mark(fn, name, "an App._Stub")
+    return fn
+
+
+_APP_STUB_METHODS = {}
+
 
 class _TGTypedEvent:
     """Base for Int/String/Float event objects."""
+    # BC's TGEvent surface (and each subclass's) we do not implement.
+    _app_stub_factory = staticmethod(_app_stub_method)
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        _app_surface.install(cls)
+
     def __init__(self):
         self._event_type = 0
         self._destination = None
         self._source = None
+    # GetEventType, GetDestination and GetSource are C method descriptors:
+    # engine/appc/c_getters.py.
     def SetEventType(self, t): self._event_type = t
-    def GetEventType(self): return self._event_type
     def SetDestination(self, d): self._destination = d
-    def GetDestination(self): return self._destination
-    # Undefined (falling through to __getattr__'s _Stub) until 2026-09-19:
+    # Undefined (falling through to a catch-all __getattr__'s _Stub) until 2026-09-19:
     # SetSource was a no-op stub call and GetSource always returned a fresh,
     # non-None _Stub — silent because these route through THIS module's own
     # _Stub, not engine.core.stub_telemetry, so it never surfaced on the
@@ -1298,8 +1411,9 @@ class _TGTypedEvent:
     # float_range_watcher.py already called SetSource on these events and
     # relied on it silently doing nothing.
     def SetSource(self, s): self._source = s
-    def GetSource(self): return self._source
-    def __getattr__(self, name): return _Stub()
+
+_c_getters.install(_TGTypedEvent)  # its table getters (Stage 4a)
+_app_surface.install_root(_TGTypedEvent)  # then BC's surface as stubs (4d)
 
 class _TGIntEvent(_TGTypedEvent):
     def __init__(self): super().__init__(); self._val = 0
@@ -1951,6 +2065,7 @@ _stub_tracker = _StubTracker()
 
 
 # ── Color consumer tracker ────────────────────────────────────────────────────
+import _dauntless_host as _dauntless_host_for_tracker
 # Records (setter_name, mission, caller_file:line, rgba) for every stub call
 # whose arg list contains a TGColorA.  Off by default — enable only when
 # running the gameloop harness with --color-consumers so frame inspection
@@ -1961,8 +2076,16 @@ class _ColorConsumerTracker:
         # key = (name, mission, caller, rgba) → count
         self._data: dict = {}
 
-    def enable(self): self._enabled = True
-    def disable(self): self._enabled = False
+    # The property templates' C setters test a C bool (properties_native.h):
+    # every change of the state is told to it.
+    def enable(self):
+        self._enabled = True
+        _dauntless_host_for_tracker.property_color_tracking(True)
+
+    def disable(self):
+        self._enabled = False
+        _dauntless_host_for_tracker.property_color_tracking(False)
+
     def is_enabled(self): return self._enabled
 
     def record(self, name, color, caller_file, caller_line):
@@ -2148,12 +2271,17 @@ class _NamedStub(_Stub):
         return f"<App._NamedStub {self._name!r}>"
 
     def __call__(self, *args, **kwargs):
+        return self._call(args, 2)
+
+    def _call(self, args, depth):
+        # `depth`: the caller's frame from here (2 = whoever called the
+        # callable that called this: __call__, or an explicit stub method).
         _stub_tracker.record(self._name)
         if _color_consumer_tracker.is_enabled():
             for a in args:
                 if isinstance(a, TGColorA):
                     import sys as _sys
-                    frame = _sys._getframe(1)
+                    frame = _sys._getframe(depth)
                     _color_consumer_tracker.record(
                         self._name, a, frame.f_code.co_filename, frame.f_lineno
                     )
@@ -2304,3 +2432,19 @@ apply_constants(
     sys.modules[__name__], MODULE_CONSTANTS, CLASS_CONSTANTS, DEVIATIONS,
     correct_existing=CORRECT_EXISTING, named_stub_factory=_NamedStub,
 )
+
+# DebrisChunk's getters are C method descriptors too (Stage 11+12 Task C2):
+# its module is imported here so install_all finds the class (nothing App
+# imports above reaches it).
+from engine.appc import debris_chunk as _debris_chunk  # noqa: E402,F401
+
+# The App getters that are C method descriptors (native App layer Stage 4a;
+# engine/appc/c_getters.py): each defining module installed its own right
+# after the class body; this checks every one is in place (raises if not).
+_c_getters.install_all()
+
+# BC's own surface as explicit stubs (Stage 4d; engine/core/app_surface.py):
+# each class got its stubs when it was defined; this checks every App class
+# names its BC class (or is engine-only) and that no stub shadows a real
+# method (raises if one does: boot fails loudly).
+_app_surface.verify()

@@ -11,6 +11,7 @@ import ast
 import importlib
 import importlib.abc
 import importlib.machinery
+import os
 import re
 import sys
 import types
@@ -22,6 +23,22 @@ from engine.core import case_paths as _case_paths
 import tools.timeout_guard as timeout_guard
 
 _MISSION_TIMEOUT = 15  # seconds per mission before declaring a hang
+
+
+def default_render_inline_for_tests(environ) -> None:
+    """Twin of tests/conftest.py's draw-mode default (render-thread spec
+    2026-12-03 §6.11): under pytest, draw inline unless the test already
+    chose (a `render_threaded` test's "0" is kept). Tools and headless game
+    runs also use this harness and stay threaded, so the test is conftest's
+    own session marker, DAUNTLESS_UNDER_PYTEST, never `pytest in
+    sys.modules`: a process a test spawns inherits the marker without
+    importing pytest, and a tool that happens to import pytest is not a
+    test session."""
+    if environ.get("DAUNTLESS_UNDER_PYTEST") == "1":
+        environ.setdefault("DAUNTLESS_RENDER_INLINE", "1")
+
+
+default_render_inline_for_tests(os.environ)
 
 # Ensure project root is on sys.path whether run as script or imported in tests
 _PROJECT_ROOT = Path(__file__).parent.parent
@@ -492,6 +509,10 @@ class _SDKLoader(importlib.abc.Loader):
                 tree = _FixPy2Sort().visit(tree)
                 tree = _FixPy2DictView().visit(tree)
                 tree = _FixPy2Compare().visit(tree)
+                # 1.5 string exceptions (FollowThroughWarp, #43). Keep in
+                # sync with the twin in tests/conftest.py.
+                from engine.py15.string_exceptions import fix_string_exceptions
+                tree = fix_string_exceptions(tree)
                 ast.fix_missing_locations(tree)
                 return compile(tree, self.path, "exec")
         # Parse + transform + compile once per file content (a reload() --
@@ -912,6 +933,28 @@ def setup_sdk() -> None:
         except Exception:
             pass
 
+    # The native combat mirror goes live here, before any caller loads a
+    # mission (Stage 7a, our design): the host boot (host_loop._setup_sdk,
+    # ahead of Foundation plugins, the prewarm and the boot mission), both
+    # harnesses and the bake tools then build every object with its row
+    # pushed. Needs App imported whole first (platform: the self-check
+    # imports engine.appc.nebula, which imports App); needs no game, set or
+    # ship. Idempotent: GameLoop.__init__ calls it again.
+    # Before the baseline ON PURPOSE: the ~13 engine modules configure and
+    # its self-check import (engine.appc.combat, tractor, sensor_detection,
+    # sensor_dials, sensor_occlusion, articulation, part_pose, pose_sink,
+    # contact_index, nebula_density, engine.dev_nebula_dials, host_io,
+    # input_map) join the harness baseline, so purge_run_modules() keeps
+    # them and their module-level state CARRIES between harness missions.
+    # That is correct: native_combat (already in the baseline) stays
+    # configured across missions and the harness never resets it, as the
+    # game's mission swap never does; purging them would leave the live
+    # native_combat re-importing second copies of modules it already holds.
+    # A harness-only cross-mission leak in one of them starts here.
+    import App  # noqa: F401
+    from engine.appc import native_combat
+    native_combat.configure()
+
     _BASELINE_MODULES = set(sys.modules.keys())
 
     # NO LaunchObject emission hook here: setup_sdk() is shared with the live
@@ -942,7 +985,10 @@ def run_mission(module_name: str) -> tuple[str, Exception | None]:
     starts from the same baseline state.
     """
     from engine.core.game import Game, Episode, Mission, _set_current_game
+    from engine.host_loop import release_previous_game
 
+    # The previous run's Game, Episode and Mission go, as the dev loader's.
+    release_previous_game()
     mission = Mission()
     episode = Episode()
     episode.SetCurrentMission(mission)
@@ -957,10 +1003,14 @@ def run_mission(module_name: str) -> tuple[str, Exception | None]:
     App.g_kTimerManager._timers.clear()
     App.g_kRealtimeTimerManager._time = 0.0
     App.g_kRealtimeTimerManager._timers.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
-    App.g_kSetManager._sets.clear()
+    # The func broadcast table only: the harness has never cleared the
+    # method broadcast handlers here (behaviour kept as it was).
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
+    # As the game's swap: every set and its objects (releases their ids).
+    App.g_kSetManager.DeleteAllSets()
     _waypoint_registry.clear()
-    App._next_event_type_id = 200  # reset dynamic event IDs
+    # App._next_event_type_id is never reset, as the game's swap never
+    # resets it: an imported SDK module keeps the numbers it took.
 
     with timeout_guard.raise_after(
             _MISSION_TIMEOUT, f"timed out after {_MISSION_TIMEOUT}s"):

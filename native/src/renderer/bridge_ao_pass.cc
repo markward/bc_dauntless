@@ -124,8 +124,23 @@ bool BridgeAoPass::render(const scenegraph::Camera& camera, int w, int h,
     shader_->set_float("u_detail_radius", tuning_.detail_radius);
     shader_->set_float("u_detail_strength", tuning_.detail_strength);
     shader_->set_float("u_detail_bias", tuning_.detail_bias);
+    // Overhead shadow inputs (unit 2).
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, sky.tex);
+    glActiveTexture(GL_TEXTURE0);
+    shader_->set_int("u_sky_depth", 2);
+    shader_->set_int("u_sky_on", sky.tex != 0 ? 1 : 0);
+    shader_->set_mat4("u_inv_view", glm::inverse(view));
+    shader_->set_mat4("u_sky_vp", sky.vp);
+    shader_->set_float("u_sky_range", sky.range);
+    shader_->set_vec2("u_sky_scale", sky.scale);
+    shader_->set_vec4("u_sky_params", sky.params);
+    shader_->set_float("u_sky_reach", sky.reach);
     glBindVertexArray(vao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(0);
     glBindSampler(0, 0);
     glEnable(GL_DEPTH_TEST);

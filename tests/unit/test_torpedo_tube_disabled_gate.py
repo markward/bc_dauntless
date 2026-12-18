@@ -3,6 +3,7 @@ disabled". A tube damaged below its DisabledPercentage threshold must not
 be able to fire, even though it is loaded, off-cooldown, and its parent
 TorpedoSystem is powered on.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 from engine.appc.math import TGPoint3
@@ -10,6 +11,7 @@ from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
 from engine.appc.properties import WeaponSystemProperty
 from engine.appc.projectiles import _active
+from tests.helpers import ship_members
 
 
 def _wire_loaded_tube(ship):
@@ -18,16 +20,16 @@ def _wire_loaded_tube(ship):
     parent_prop = WeaponSystemProperty("Torpedoes")
     parent_prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     parent.SetProperty(parent_prop)
-    ship._torpedo_system = parent
-    parent._parent_ship = ship
+    ship_members.put(ship, _torpedo_system=parent)
+    _sm.put(parent, _parent_ship=ship)
     from engine.appc.subsystems import TorpedoAmmoType
     parent.AddAmmoType(TorpedoAmmoType("Photon", launch_speed=19.0, power_cost=20.0, script="Tactical.Projectiles.PhotonTorpedo"))
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._max_ready = 1
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
-    tube._reload_delay = 40.0
+    _sm.put(tube, _num_ready=1)
+    _sm.put(tube, _reload_delay=40.0)
     tube.SetMaxCondition(100.0)
     tube.SetCondition(100.0)
     tube.SetDisabledPercentage(0.25)

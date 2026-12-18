@@ -19,6 +19,8 @@ in Phase 2.  Hailable + atmosphere damage are real gameplay logic.
 
 from array import array
 
+import _dauntless_host as _h
+
 from engine.appc.objects import ObjectClass, PhysicsObjectClass
 from engine.appc import proximity_cache
 from engine.appc import proximity_table
@@ -247,8 +249,8 @@ def _is_proximity_participant(obj) -> bool:
     if isinstance(obj, PhysicsObjectClass):
         return True
     # _radius_participates (below) mirrors this non-physics half for the
-    # cached queries; the oracle differential in
-    # tests/unit/test_proximity_cached_candidates.py guards the two.
+    # cached queries; tests/unit/test_proximity_cached_candidates.py holds
+    # those to the deleted oracle's recorded answers.
     try:
         return float(obj.GetRadius()) > 0.0
     except Exception:
@@ -313,9 +315,10 @@ class _Cand:
     Holds strong references, so no listed object's transform slot can be
     freed while the cache lists it (a stale handle would raise).
 
-    `stored` and `physics` are frozen at build: a class swap must go through
-    native_combat.reclassify, and a patched GetWorldLocation through a
-    proximity_cache.bump(), or the cache keeps the old answer."""
+    `stored` and `physics` are frozen at build: no class change exists in
+    the engine (T20 slice 20-Xb deleted native_combat.reclassify), and a
+    patched GetWorldLocation must go through a proximity_cache.bump(), or
+    the cache keeps the old answer."""
     __slots__ = ("gen", "objs", "is_set", "physics", "stored", "dup_of",
                  "packed", "packed_pos", "unstored_pos")
 
@@ -357,13 +360,6 @@ def _unstored_reaches(obj, px, py, pz, r) -> bool:
 #: The host's `prox_near`, looked up on the first native query.
 _PROX_NEAR = [None]
 
-#: The store reader `prox_near` stands in for, taken at import: a patched one
-#: (a test spy, a mod) is a reader the native query would not see, so the
-#: query takes the Python path (as ai_optimized._decide_store guards
-#: get_position).
-_NATIVE_NEAR_SIZED = NativeTransformStore.near_indices_sized
-
-
 def _prox_near_stale(cand, px, py, pz, r):
     raise AttributeError(
         "module '_dauntless_host' has no attribute 'prox_near'")
@@ -393,9 +389,8 @@ class ProximityManager:
         self._objects: list = []
         # The cached candidate list (_cached); None until the first query.
         self._cand = None
-        # Eager init — TGObject.__getattr__ returns a truthy _Stub for
-        # missing attrs, so the lazy `getattr(..., None)` idiom would
-        # mis-resolve.  See engine/appc/events.py TGPythonInstanceWrapper.
+        # Eager init (written when TGObject's catch-all, removed in Stage
+        # 4d, made the lazy `getattr(..., None)` idiom mis-resolve).
         self._proximity_checks: list = []
 
     def AddObject(self, obj) -> None:
@@ -583,7 +578,8 @@ class ProximityManager:
 
         Answered from the cached candidate list (_cached) with one native
         `near_indices_sized` call for every store-backed entry; same objects,
-        same order as the uncached walk (tests/helpers/proximity_oracle.py).
+        same order as the uncached walk (its answers recorded test vectors,
+        tests/fixtures/proximity_candidates_vectors.json.gz).
         On the native store that whole cached query is one `prox_near` call,
         which reads a stock candidate's radius in C++ instead of calling
         GetRadius (_near_objects_cached is the Python reference).
@@ -597,23 +593,22 @@ class ProximityManager:
             return self._near_objects_python(point, radius)
         r = float(radius)
         px, py, pz = point.x, point.y, point.z
-        if (type(get_store()) is NativeTransformStore
-                and NativeTransformStore.near_indices_sized
-                is _NATIVE_NEAR_SIZED):
-            # One native call: a stock candidate's radius and participation
-            # read in C++ (no GetRadius call), anything else asked in Python
-            # through _size / _radius_participates / _unstored_reaches, in
-            # the order _near_objects_cached asks. For a STOCK candidate the
+        if type(get_store()) is NativeTransformStore:
+            # One native call: a candidate's radius and participation read
+            # in C++ from its state (no GetRadius call), anything else asked
+            # in Python through _size / _radius_participates /
+            # _unstored_reaches, in the order _near_objects_cached asks. The
             # native path bypasses the private helpers planet._size,
-            # _radius_participates, _reports and _near_objects_cached
-            # altogether (a patch of one is not seen for it, by design);
-            # _unstored_reaches is looked up once per query.
+            # _radius_participates, _reports and _near_objects_cached and the
+            # store's near_indices_sized altogether: a patch of one is not
+            # seen (the Appc contract, Stage 4b spec 2026-11-15 §2.5, our
+            # design); _unstored_reaches is looked up once per query.
             return (_PROX_NEAR[0] or _prox_near())(cand, px, py, pz, r)
         return self._near_objects_cached(cand, px, py, pz, r)
 
     def _near_objects_cached(self, cand, px, py, pz, r):
         """The cached query in Python: the reference `prox_near` equals
-        (host_bindings.cc proxnear::), and the path on the Python store."""
+        (proximity_query_bindings.cc proxnear::), and the path on the Python store."""
         objs = cand.objs
         keep = []
         if cand.packed:
@@ -829,18 +824,18 @@ def forget_deleted(obj) -> None:
         proximity_table.touch()
 
 
-def evaluate_proximity_checks() -> None:
-    """Walk every live ProximityManager and dispatch each ProximityCheck's
-    per-tick evaluation.  Called from GameLoop.tick between tick_all_ai and
-    tick_all_ship_motion so the SDK conditions see fresh transitions before
-    the motion integrator advances ships further.
-
-    The (check, anchor) tuple stores an explicit anchor when the call
-    site used AddProximityCheck(check, anchor); SDK condition flow
-    instead leaves anchor=None and relies on ObjectClass.AttachObject
-    having stored the anchor on the check itself.
-
-    That is: for every set, for every (check, anchor) its manager holds,
-    check.Evaluate(anchor). proximity_table runs exactly that from a cached
-    pair table, so only the pairs that could fire reach Python."""
-    proximity_table.evaluate()
+# Walk every live ProximityManager and dispatch each ProximityCheck's
+# per-tick evaluation. Called from GameLoop.tick (engine/core/loop.py), after
+# the AI and the queues, so the SDK conditions see fresh transitions.
+#
+# The (check, anchor) tuple stores an explicit anchor when the call site used
+# AddProximityCheck(check, anchor); SDK condition flow instead leaves
+# anchor=None and relies on ObjectClass.AttachObject having stored the anchor
+# on the check itself.
+#
+# That is: for every set, for every (check, anchor) its manager holds,
+# check.Evaluate(anchor). The pass is ONE C entry (native App layer Stage 8c,
+# native/src/host/proximity_pass.h) over proximity_table's cached pair
+# table, so only the pairs that could fire reach Python; bound here so
+# loop.py's call line is unchanged.
+evaluate_proximity_checks = _h.proximity_pass

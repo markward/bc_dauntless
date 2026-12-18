@@ -23,6 +23,7 @@ from engine.rocks import minor_contact as mc
 from engine.rocks import minor_dials as md
 from engine.rocks import minors
 from tests.integration.test_sdk_bridge_load import _fresh_world
+from tests.helpers import event_posts
 
 # Empirically chosen (see module docstring): scale=1 (the real halo) produced
 # zero hits in every trial; scale=20 already clears the caps comfortably with
@@ -139,6 +140,6 @@ def test_flythrough_changes_no_game_state(monkeypatch):
     mc.reset()
     f, c = _multi1_field()
     posted = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", lambda e: posted.append(e))
+    event_posts.intercept(monkeypatch, lambda e: posted.append(e))
     _fly(f, 6.3, (c[0], c[1] - 31.5, c[2]), seconds=10.0, monkeypatch=monkeypatch)
     assert posted == []

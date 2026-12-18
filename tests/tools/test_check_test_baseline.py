@@ -394,6 +394,26 @@ def test_ctest_to_gtest_maps_a_ctest_name_to_its_binary_and_case():
         "combat_K.one": ("combat_tests", "K.one"), "A.one": ("nif_tests", "A.one")}
 
 
+def test_a_windows_exe_maps_to_the_tier_lists_binary_name():
+    """The tier lists say 'renderer_tests'; on Windows the binary is
+    renderer_tests.exe. Keyed by the raw basename, the merge gate there
+    matched no deep case and ran every one."""
+    doc = _CTEST_JSON_PREFIXED.replace("/b/combat_tests", "C:/b/combat_tests.exe")
+    assert gate.ctest_to_gtest(doc)["combat_K.one"] == ("combat_tests", "K.one")
+
+
+def test_a_long_gtest_filter_goes_through_a_flagfile(tmp_path):
+    short = "--gtest_filter=-A.one"
+    assert gate.gtest_filter_arg(short, "x_tests", str(tmp_path)) == short
+    long_filter = "--gtest_filter=-" + ":".join(
+        "Suite.Case%05d" % i for i in range(gate.FILTER_ARG_MAX // 10))
+    arg = gate.gtest_filter_arg(long_filter, "x_tests", str(tmp_path))
+    assert arg.startswith("--gtest_flagfile=")
+    flagfile = Path(arg[len("--gtest_flagfile="):])
+    assert flagfile.parent == tmp_path
+    assert flagfile.read_text(encoding="utf-8").strip() == long_filter
+
+
 def test_parse_gtest_skips_reads_only_the_per_case_lines():
     out = ("[ RUN      ] M.Skipped\n[  SKIPPED ] M.Skipped (0 ms)\n"
            "[  SKIPPED ] 1 test, listed below:\n[  SKIPPED ] M.Skipped\n")
@@ -462,3 +482,49 @@ def test_merge_tier_never_reports_a_baselined_deep_test_as_passing(monkeypatch, 
     monkeypatch.setattr("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a))))
     assert gate.main() == 0
     assert not any("NOW PASSING" in p for p in printed)
+
+
+def test_build_native_uses_bounded_jobs(monkeypatch):
+    calls = []
+
+    class _Proc:
+        returncode, stdout, stderr = 0, "", ""
+
+    monkeypatch.setattr(gate, "_run", lambda cmd, **kw: calls.append(cmd) or _Proc())
+    assert gate.build_native() is True
+    assert calls == [["cmake", "--build", "build", "-j", gate.BUILD_JOBS]]
+    assert gate.BUILD_JOBS.isdigit() and int(gate.BUILD_JOBS) > 0
+
+
+def test_content_and_mods_roots_resolve_after_the_build(monkeypatch, tmp_path):
+    """engine.paths imports _dauntless_host, so on a tree with no build yet
+    the lookup fails and reads as 'no content root': the asset-backed gtests
+    then skip and the skip check switches off, and the gate passes blind.
+    main() must ask only once its own build has run."""
+    order = []
+
+    def _content_root():
+        order.append("content_root")
+        return "/bc/game"
+
+    def _mods_root():
+        order.append("mods_root")
+        return "/bc/mods"
+
+    def _run_inproc(root, deep=None, artefacts=None):
+        order.append(("run_inproc", root))
+        return set(), set(), False
+
+    monkeypatch.setattr(gate, "_load_baseline", lambda: set())
+    monkeypatch.setattr(gate, "build_native", lambda: order.append("build") or True)
+    monkeypatch.setattr(gate, "run_pytest", lambda tier, art: (set(), False))
+    monkeypatch.setattr(gate, "run_inproc", _run_inproc)
+    monkeypatch.setattr(gate, "content_root", _content_root)
+    monkeypatch.setattr(gate, "mods_root", _mods_root)
+    monkeypatch.setenv("GATE_ARTEFACT_DIR", str(tmp_path))
+    monkeypatch.setattr(gate.sys, "argv", ["x", "--tier", "merge"])
+    monkeypatch.setattr("builtins.print", lambda *a, **k: None)
+    assert gate.main() == 0
+    assert order.index("build") < order.index("content_root")
+    assert order.index("build") < order.index("mods_root")
+    assert ("run_inproc", "/bc/game") in order

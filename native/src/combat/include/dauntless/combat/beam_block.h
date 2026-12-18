@@ -11,7 +11,8 @@
 #include "dauntless/combat/mirror.h"
 
 // The first object in a beam's path: the C++ port of
-// engine/appc/beam_blockers.first_blocker (spec docs/superpowers/specs/
+// the deleted Python beam_blockers.first_blocker (its runs:
+// tests/fixtures/beam_blocker_vectors.json.gz; spec docs/superpowers/specs/
 // 2026-11-11-beam-blocking-design.md section 4), statement by statement --
 // the same candidate order, the same broadphase expression order, double
 // arithmetic, `d < best` strict (a tie goes to the earlier candidate, and
@@ -31,12 +32,13 @@
 // no live row, a candidate without a real IsDead, an unnameable
 // `_containing_set`, a non-ShipClass candidate (bubble_bound_radius), a
 // non-ShipClass with a real GetShields, an unnameable shield or cloak ref, a
-// zero bubble semi-axis, an invalid transform, a candidate's set with no
-// view-offset entry while it has an instance, and a candidate listed in
-// `python_candidates` (its class overrides a method the walk reads from the
-// mirror instead: IsDead, IsHidden, GetWorldLocation, ... -- the caller's
-// class flags, native_combat._k2_python_candidates), thrown where the
-// Python first calls one of them (its IsDead). Every geometry refusal of
+// zero bubble semi-axis, an invalid transform, and a candidate's set with no
+// view-offset entry while it has an instance. A class overriding a method
+// the walk reads from the mirror instead (IsDead, IsHidden,
+// GetWorldLocation, ...) is not obeyed (the Appc contract, Stage 3b spec
+// §4.2): the mirror's answer stands. The callers never ask Python: K2
+// counts NeedPython as its refusal `blocker` (unblocked), the beam feed as
+// its skip "blocker" (the target's endpoint drawn). Every geometry refusal of
 // beam_geometry / projectile_geometry (std::invalid_argument) is rethrown as
 // NeedPython. Checks run in the Python's order, so a candidate the Python
 // skips early (shooter, target, dead, hidden, another set, out of reach) is
@@ -47,7 +49,7 @@ namespace dauntless::combat {
 // beam_blockers.PLANET_BOUND_SLACK
 constexpr double kPlanetBoundSlack = 1.02;
 
-// One Planet (a Sun included) of the step, as beam_blockers reads it.
+// One Planet (a Sun included) of the step, as the Python beam_blockers read it.
 //   set    -- the set whose `_objects` holds it (planet_rows), which is also
 //             its frames.containing_set: the feeder must hand only planets
 //             for which the two agree (the Python checks both);
@@ -87,8 +89,6 @@ struct BeamBlockInputs {
     // Every planet of the step; only those in the shooter's set are read,
     // in this order (which must be each set's object order).
     const std::vector<BeamPlanet>& planets;
-    // Candidates only Python may decide (see NeedPython above); null: none.
-    const std::unordered_set<int64_t>* python_candidates = nullptr;
 };
 
 // beam_blockers.Blocker. `handle` is the ship's Object handle, -1 for a
@@ -105,7 +105,8 @@ struct BeamBlocker {
     enum class Tier { Mesh, Sphere, Bubble } tier = Tier::Mesh;
 };
 
-// The candidate needs an answer only Python has (see above).
+// The candidate needs an answer the mirror does not hold (see above). The
+// name is historical: no caller hands it to Python (Stage 3b).
 struct NeedPython : std::runtime_error {
     using std::runtime_error::runtime_error;
 };

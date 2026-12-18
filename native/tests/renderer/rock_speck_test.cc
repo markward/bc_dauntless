@@ -624,3 +624,42 @@ TEST(SpeckBand, AnExcludedKeyDrawsNoSpeckButItsNeighboursDo) {
     ASSERT_TRUE(b.finish());
     EXPECT_TRUE(speck_set(b).count(speck_of(rocks[0])));
 }
+
+// Render thread (spec 6.3): the speck band and the puffs hand the
+// draw a DrawState whose instance list is shared, not copied, and stays as it
+// was when main rebuilds the band.
+TEST(SpeckBand, DrawStateSharesTheSetUntilTheNextVersion) {
+    rockfield::SpeckBand b;
+    setup(b);
+    b.stream(glm::dvec3(0.0), 25.0f);
+    b.finish();
+    const rockfield::SpeckBand::DrawState ds = b.draw_state();
+    ASSERT_TRUE(ds.instances);
+    EXPECT_EQ(ds.instances.get(), &b.instances()) << "shared, not copied";
+    EXPECT_EQ(ds.version, b.version());
+    EXPECT_EQ(ds.hidden, b.hidden());
+    EXPECT_EQ(ds.origin_sys, b.origin_sys());
+    const std::size_t n = ds.instances->size();
+    ASSERT_GT(n, 0u);
+    b.clear();
+    EXPECT_NE(b.version(), ds.version);
+    EXPECT_TRUE(b.instances().empty());
+    EXPECT_EQ(ds.instances->size(), n) << "the packet's set outlives the band's";
+}
+
+TEST(Puffs, DrawStateCarriesAVersionThatMovesOnEveryRebuild) {
+    far::DiscSource s = full_sphere(); s.sphere_radius_gu = 1000.0f;
+    rockfield::PuffField pf;
+    const std::uint64_t v0 = pf.draw_state().version;
+    pf.set_sources({s});
+    const rockfield::PuffField::DrawState ds = pf.draw_state();
+    EXPECT_NE(ds.version, v0);
+    ASSERT_TRUE(ds.instances);
+    EXPECT_EQ(ds.instances.get(), &pf.instances());
+    EXPECT_EQ(ds.origin_sys, pf.origin_sys());
+    pf.set_sources({s});                      // the same sources: no rebuild
+    EXPECT_EQ(pf.draw_state().version, ds.version);
+    pf.clear();
+    EXPECT_NE(pf.draw_state().version, ds.version);
+    EXPECT_FALSE(ds.instances->empty()) << "the packet's set outlives the field's";
+}

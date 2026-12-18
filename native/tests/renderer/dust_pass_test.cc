@@ -416,4 +416,29 @@ TEST_F(DustPassGLTest, SetDensityZeroIsSafe) {
     EXPECT_EQ(glGetError(), GL_NO_ERROR);
 }
 
+// Render-thread spec §4: dust_set_density is called from main, which will
+// hold no GL context. It stores the count; the reseed (glBufferData) runs at
+// the pass's next draw.
+TEST_F(DustPassGLTest, SetDensityReseedsAtTheNextDrawNotAtTheCall) {
+    renderer::DustPass pass;
+    scenegraph::Camera cam;
+    cam.eye = {0, 0, 100};
+    cam.target = {0, 0, 0};
+    cam.aspect = 1.0f;
+    pass.set_density(300);
+    EXPECT_EQ(pass.instance_buffer_count(), -1) << "no buffer before the first draw";
+    pass.render(cam, 1.0f / 60.0f, *pipeline, {}, {});
+    EXPECT_EQ(pass.instance_buffer_count(), 300);
+    pass.set_density(100);
+    EXPECT_EQ(pass.instance_buffer_count(), 300) << "set_density made a GL call";
+    pass.render(cam, 1.0f / 60.0f, *pipeline, {}, {});
+    EXPECT_EQ(pass.instance_buffer_count(), 100) << "the draw applies the stored count";
+    pass.set_density(0);
+    pass.render(cam, 1.0f / 60.0f, *pipeline, {}, {});
+    pass.set_density(200);
+    pass.render(cam, 1.0f / 60.0f, *pipeline, {}, {});
+    EXPECT_EQ(pass.instance_buffer_count(), 200) << "back from zero reseeds";
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+}
+
 }  // namespace

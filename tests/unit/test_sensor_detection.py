@@ -3,6 +3,7 @@ predicate, including where the player's target list reads them.
 
 The AI candidate-selection gate that used to be tested here moved with its
 module to tests/unit/test_ai_sensor_gate.py; nothing was dropped."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -13,13 +14,11 @@ from engine.appc import sensor_dials
 from engine.appc.sensor_detection import (
     effective_sensor_range, can_detect,
 )
+from tests.helpers.native_push import setitem_pushed
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: F401
 
-# A test marked native_switch_zero checks the Python sensor rules with a
-# double only the Python sees (a monkeypatched flag or dial entry, a fake
-# nebula or cache spy): DAUNTLESS_NATIVE_COMBAT=0, now the switch defaults on
-# (fire control native only, R1; tests/helpers/native_off.py). Every other
-# test here runs on the default.
-from tests.helpers.native_off import native_switch_zero  # noqa: E402,F401
+# Every sensor query here is answered by the native kernel.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def _ship_with_sensor(base_range, condition=100.0, max_condition=100.0,
@@ -27,8 +26,8 @@ def _ship_with_sensor(base_range, condition=100.0, max_condition=100.0,
     ship = ShipClass_Create("Galaxy")
     ship.SetTranslateXYZ(*at)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = max_condition
-    sensors._condition = condition
+    _sm.put(sensors, _max_condition=max_condition)
+    _sm.put(sensors, _condition=condition)
     sensors.SetBaseSensorRange(base_range)
     ship.SetSensorSubsystem(sensors)
     return ship, sensors
@@ -56,18 +55,24 @@ def test_destroyed_sensor_returns_zero():
     assert effective_sensor_range(ship) == 0.0
 
 
+def _no_sensor_ship():
+    """A real ship that models no sensor subsystem (a bare ShipClass:
+    ShipClass_Create hands every ship a default one)."""
+    ship = ShipClass()
+    assert ship.GetSensorSubsystem() is None
+    return ship
+
+
 def test_no_sensor_subsystem_returns_fallback():
-    class _NoSensorShip:
-        def GetSensorSubsystem(self):
-            return None
-    assert effective_sensor_range(_NoSensorShip()) == sensor_dials.get("sensorless_range_gu")
+    assert effective_sensor_range(_no_sensor_ship()) == sensor_dials.get("sensorless_range_gu")
 
 
 def test_a_tgobject_that_models_no_sensor_subsystem_reaches_the_fallback():
     """The capability probe must be `ids.implements`, not `hasattr`.
 
-    `TGObject.__getattr__` vends a truthy `_Stub` for any undefined method, so
-    `hasattr(obj, "GetSensorSubsystem")` is True for EVERY engine object.
+    An unimplemented BC method is an explicit stub vending a truthy `_Stub`
+    (before Stage 4d TGObject's catch-all did for any name), so
+    `hasattr(obj, "GetSensorSubsystem")` is no answer.
     An ObjectClass therefore used to get a `_Stub` back, `_is_offline(_Stub)`
     answered truthy, and the function returned 0.0 — "blind" — for an object
     that simply does not model sensors. The documented answer for that is
@@ -90,18 +95,15 @@ def test_zero_base_range_returns_fallback():
     assert effective_sensor_range(ship) == sensor_dials.get("sensorless_range_gu")
 
 
-@pytest.mark.usefixtures("native_switch_zero")
 def test_sensorless_range_is_the_dial_read_at_use(monkeypatch):
     """Rule 2 (spec 2026-10-08-sensor-debts-design.md): a ship with no sensor
     subsystem, and one with BaseSensorRange 0, both see the live dial."""
-    class _NoSensorShip:
-        def GetSensorSubsystem(self):
-            return None
+    bare = _no_sensor_ship()
     zero_ship, _ = _ship_with_sensor(0.0)
-    assert effective_sensor_range(_NoSensorShip()) == 2000.0
+    assert effective_sensor_range(bare) == 2000.0
     assert effective_sensor_range(zero_ship) == 2000.0
-    monkeypatch.setitem(sensor_dials._dials, "sensorless_range_gu", 750.0)
-    assert effective_sensor_range(_NoSensorShip()) == 750.0
+    setitem_pushed(monkeypatch, sensor_dials._dials, "sensorless_range_gu", 750.0)
+    assert effective_sensor_range(bare) == 750.0
     assert effective_sensor_range(zero_ship) == 750.0
 
 

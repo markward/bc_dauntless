@@ -1,4 +1,5 @@
 import App
+import _dauntless_host as _h
 from engine.appc import warp
 from engine.appc.sets import SetClass_Create
 
@@ -41,8 +42,8 @@ def test_flythrough_on_holds_swap_and_starts_vfx(monkeypatch):
     sys.modules["FakeSys.D"] = mod
     warp.WarpSequence_Create(player, "FakeSys.D", placement="Player Start").Play()
     # Align duration is derived from the turn angle / max angular velocity,
-    # clamped to [_T_ALIGN_MIN, _T_ALIGN_MAX].
-    assert warp._T_ALIGN_MIN <= started.get("align") <= warp._T_ALIGN_MAX
+    # clamped to [WARP_T_ALIGN_MIN, WARP_T_ALIGN_MAX].
+    assert _h.WARP_T_ALIGN_MIN <= started.get("align") <= _h.WARP_T_ALIGN_MAX
     assert started.get("transit") > 0.0
     # Both the source and destination vantages are handed to the VFX so the sky
     # can travel src->dst and arrive (destination nebula envelops on exit).
@@ -53,25 +54,20 @@ def test_flythrough_on_holds_swap_and_starts_vfx(monkeypatch):
 
 def test_align_duration_scales_with_turn_angle():
     # A bigger turn (180 deg) takes longer than a small one, both at the ship's
-    # max angular velocity, clamped to the band.
-    class _IES:
-        def GetMaxAngularVelocity(self): return 0.5
-    class _Ship:
-        def __init__(self, fwd):
-            self._fwd = fwd
-        def GetWorldRotation(self):
-            class _R:
-                def __init__(s, f): s._f = f
-                def GetCol(s, i):
-                    class _P: pass
-                    p = _P(); p.x, p.y, p.z = s._f; return p
-            return _R(self._fwd)
-        def GetImpulseEngineSubsystem(self): return _IES()
-    facing = warp._align_duration(_Ship((0.0, 1.0, 0.0)), (0.0, 1.0, 0.0))   # ~0 angle
-    opposite = warp._align_duration(_Ship((0.0, 1.0, 0.0)), (0.0, -1.0, 0.0))  # 180 deg
-    assert facing == warp._T_ALIGN_MIN          # tiny turn -> floor
+    # max angular velocity, clamped to the band. A real ship: the align is C
+    # since C runtime phase 2 Task 15 fix round 1 (it reads the ship's own
+    # pose and impulse engine, never a duck-typed stand-in).
+    from engine.appc.ships import ShipClass
+    from engine.appc.subsystems import ImpulseEngineSubsystem
+    ship = ShipClass()                           # identity: nose on +Y
+    ies = ImpulseEngineSubsystem("IES")
+    ies.SetMaxAngularVelocity(0.5)
+    ship.SetImpulseEngineSubsystem(ies)
+    facing = warp._align_duration(ship, (0.0, 1.0, 0.0))    # ~0 angle
+    opposite = warp._align_duration(ship, (0.0, -1.0, 0.0))  # 180 deg
+    assert facing == _h.WARP_T_ALIGN_MIN          # tiny turn -> floor
     assert opposite > facing                    # 180 deg takes longer
-    assert opposite <= warp._T_ALIGN_MAX
+    assert opposite <= _h.WARP_T_ALIGN_MAX
 
 
 def test_flythrough_off_is_instant():
@@ -99,17 +95,16 @@ def test_flythrough_off_is_instant():
 def test_burst_waits_for_the_parts_to_reach_their_warp_pose(monkeypatch):
     """The ship turns at its own rate (t_align unchanged), then HOLDS aligned
     until its articulated parts have reached the warp pose, then bursts. A rig
-    slower than any turn (9 s > _T_ALIGN_MAX) always needs a hold.
+    slower than any turn (9 s > WARP_T_ALIGN_MAX) always needs a hold.
 
     The pre-burst BOOST (the last _T_ENTER_BOOST s, cruise -> in-system warp
     speed) is what the eye reads as the jump -- the camera is locked to the
     ship, so it never visibly vanishes -- so the parts must be settled before
     the boost STARTS, not merely before the burst (live: jumped ~0.5 s early)."""
     import pytest
-    from engine.appc import articulation
+    from tests.helpers import parts_time
     from engine.core.loop import TICK_DELTA
-    monkeypatch.setattr(articulation, "time_to_reach",
-                        lambda ship, state: 9.0 if state == "warp" else 0.0)
+    parts_time.knob(monkeypatch, lambda ship, state: 9.0 if state == "warp" else 0.0)
     started = {}
     warp.configure_warp_vfx(
         enabled=lambda: True,
@@ -140,9 +135,9 @@ def test_burst_waits_for_the_parts_to_reach_their_warp_pose(monkeypatch):
     assert departs == [pytest.approx(burst)]
 
 
-def test_no_rig_means_no_hold(monkeypatch):
-    from engine.appc import articulation
-    monkeypatch.setattr(articulation, "time_to_reach", lambda ship, state: 0.0)
+def test_no_rig_means_no_hold():
+    # No parts-time observer: the hold is the C time_to_reach's own answer
+    # for a ship with no rig.
     started = {}
     warp.configure_warp_vfx(
         enabled=lambda: True,

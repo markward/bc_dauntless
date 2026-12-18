@@ -5,6 +5,7 @@ import sys
 import types
 
 import App
+import _dauntless_host as _h
 import pytest
 from engine.appc import warp, warp_state
 from engine.appc.sets import SetClass_Create
@@ -49,7 +50,7 @@ def test_flythrough_begin_marks_the_ship_warp_initiated():
     # Only the align-start action has fired (the rest are time-delayed).
     assert warp_state.get_state(player) == WES.WES_WARP_INITIATED
     assert warp_state.is_ship_warping(player) is True
-    assert warp_state.flythrough_ship() is player
+    assert _h.warp_flythrough_ship() is player
 
 
 def test_depart_action_marks_the_ship_warping():
@@ -66,7 +67,7 @@ def test_arrive_action_marks_the_ship_dewarp_ending():
     # registered (by _WarpVfxBeginAction, at align-start) by the time arrival
     # fires — the gate that keeps the hard-cut path at WES_NOT_WARPING
     # (test_hard_cut_path_never_marks_the_ship_warping) is
-    # `flythrough_ship() is self._ship`.
+    # `warp_flythrough_ship() is self._ship`.
     player = _player_in_set()
     warp_state.begin_flythrough(player)
     warp._ArriveFinalizeAction(None, player)._do_play()
@@ -80,7 +81,7 @@ def test_vfx_end_action_clears_the_warp_state():
     warp_state.set_state(player, WES.WES_DEWARP_ENDING)
     warp._WarpVfxEndAction(player)._do_play()
     assert warp_state.get_state(player) == WES.WES_NOT_WARPING
-    assert warp_state.flythrough_ship() is None
+    assert _h.warp_flythrough_ship() is None
 
 
 def test_hard_cut_path_never_marks_the_ship_warping():
@@ -90,7 +91,7 @@ def test_hard_cut_path_never_marks_the_ship_warping():
     player = _player_in_set()
     warp.WarpSequence_Create(player, "FakeSys.D", placement="Player Start").Play()
     assert warp_state.get_state(player) == WES.WES_NOT_WARPING
-    assert warp_state.flythrough_ship() is None
+    assert _h.warp_flythrough_ship() is None
 
 
 def test_vfx_end_action_for_one_ship_does_not_release_a_second_in_flight_ship():
@@ -147,9 +148,9 @@ def test_npc_arriving_in_player_set_flashes_and_slides(monkeypatch):
     dest.AddObjectToSet(player, "player")
     src = App.g_kSetManager.GetSet("Src")
     src.AddObjectToSet(npc, "npc")
-    before = wif.spawned_count()
+    before = _h.warp_in_flash_spawned_count()
     warp._PlacePlayerAction(npc, "D", "Arrive")._do_play()
-    assert wif.spawned_count() == before + 1
+    assert _h.warp_in_flash_spawned_count() == before + 1
     sub = npc.GetWarpEngineSubsystem()
     assert sub.is_dewarp_driving() is True
     assert sub.GetPlacement() is pl
@@ -165,7 +166,7 @@ def test_npc_arriving_elsewhere_is_instant(monkeypatch):
     player, dest, pl, npc, wif = _world(monkeypatch)
     App.g_kSetManager.GetSet("Src").AddObjectToSet(npc, "npc")
     warp._PlacePlayerAction(npc, "D", "Arrive")._do_play()
-    assert wif.spawned_count() == 0
+    assert _h.warp_in_flash_spawned_count() == 0
     assert npc.GetWarpEngineSubsystem().is_dewarp_driving() is False
     loc = npc.GetWorldLocation()
     assert (loc.x, loc.y, loc.z) == pytest.approx((100.0, 0.0, 0.0), abs=1e-5)
@@ -177,7 +178,7 @@ def test_npc_departing_player_set_flashes(monkeypatch):
     src.AddObjectToSet(npc, "npc")
     npc.SetTranslateXYZ(5.0, 6.0, 7.0)
     warp._WarpDepartAction(src, npc)._do_play()
-    assert wif.spawned_count() == 1
+    assert _h.warp_in_flash_spawned_count() == 1
     f = wif.active()[0]
     assert f.set_name == "Src"
     assert f.center == pytest.approx((5.0, 6.0, 7.0))
@@ -189,12 +190,12 @@ def test_npc_departing_elsewhere_does_not_flash(monkeypatch):
     player, dest, pl, npc, wif = _world(monkeypatch)
     dest.AddObjectToSet(npc, "npc")
     warp._WarpDepartAction(dest, npc)._do_play()
-    assert wif.spawned_count() == 0
+    assert _h.warp_in_flash_spawned_count() == 0
 
 
 def test_player_warp_unchanged(monkeypatch):
     player, dest, pl, npc, wif = _world(monkeypatch)
     warp._WarpDepartAction(App.g_kSetManager.GetSet("Src"), player)._do_play()
     warp._PlacePlayerAction(player, "D", "Arrive")._do_play()
-    assert wif.spawned_count() == 0
+    assert _h.warp_in_flash_spawned_count() == 0
     assert player.GetWarpEngineSubsystem().is_dewarp_driving() is False

@@ -95,10 +95,26 @@ void DamageDecalRing::add(const glm::vec3& point_body, const glm::vec3& normal_b
     target->dent = clamped_dent;
 }
 
+namespace {
+bool cold_glow(const DamageDecal& d, float now) {
+    return d.active && d.weapon_class == WeaponClass::HeatGlow
+        && (now - d.birth_time) > DamageDecalRing::kHeatGlowLifetime;
+}
+}  // namespace
+
+bool DamageDecalRing::tick_reclaims(float now) const {
+    for (const auto& d : slots_)
+        if (cold_glow(d, now)) return true;
+    return false;
+}
+
+void tick_decals(Cow<DamageDecalRing>& ring, float now) {
+    if (ring.get().tick_reclaims(now)) ring.mutate().tick(now);
+}
+
 void DamageDecalRing::tick(float now) {
     for (auto& d : slots_) {
-        if (d.active && d.weapon_class == WeaponClass::HeatGlow
-            && (now - d.birth_time) > kHeatGlowLifetime) {
+        if (cold_glow(d, now)) {
             // Deactivate only; the slot's stale point/normal/seq remain until
             // add() fully overwrites it. Readers of slots() (e.g. the Phase 2
             // shader upload) must filter on `active`, not on zeroed fields.

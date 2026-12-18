@@ -1,9 +1,10 @@
 """The native shield piece (phase 6 A1, Task 3; subsystem_step.h THE SHIELD
 PIECE): the shield generator's per-tick regen, native only since Task 8
-(there is no Python copy), its watcher crossings handed back to Python as
-EVENT records. The goldens pin it bit for bit; these pin the pieces of the
-contract one at a time.
+(there is no Python copy), its watcher crossings committed natively and
+queued, delivered after the stage's walks (Stage 3a, spec §2). The goldens
+pin it bit for bit; these pin the pieces of the contract one at a time.
 """
+from tests.helpers import sub_members as _sm
 import random
 
 import App
@@ -11,9 +12,10 @@ import pytest
 
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems, subsystems
-from engine.appc.ship_iter import iter_non_rock_ships
+from tests.helpers.rosters import iter_non_rock_ships
 from engine.core import loop as game_loop
 from tests.helpers import bc_assets, headless_mission
+from tests.helpers import event_posts
 
 CHARGE_TICK = 31        # `a = a + 1/60` first reaches 0.5 on tick 31
 
@@ -32,7 +34,7 @@ def _world(mp):
     random.seed(0)
     headless_mission.clear_in_flight()
     headless_mission.load("engine.dev_missions.combat_stress")
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    nc.configure({})
     ships = list(iter_non_rock_ships())
     assert len(ships) == 3
     return ships
@@ -45,7 +47,7 @@ def _tick(n=1):
 
 
 def _faces(ship):
-    return [float(x).hex() for x in ship.GetShields()._current_shields]
+    return [float(x).hex() for x in _sm.get(ship.GetShields(), '_current_shields')]
 
 
 def _no_skips():
@@ -82,11 +84,12 @@ def test_sdk_set_charge_per_second_reaches_the_native_step():
     _no_skips()
 
 
-def test_a_crossing_fires_mid_stage_through_the_watchers_own_update():
-    """A range check the regen crosses: the native piece stops at that
-    watcher, Python's `_update` fires the SDK event with the value the
-    piece computed, and the walk resumes after it: when watcher 1 fires,
-    watcher 0 already holds its new value and 2..6 their old ones."""
+def test_crossings_are_delivered_after_the_walk_with_values_committed():
+    """Range checks the regen crosses: the walk commits every watcher's new
+    value and queues the crossings, which are delivered after it, in walk
+    order (spec §2.3) -- so when watcher 1's check fires, every watcher
+    already holds its new value, and the event carries the value it
+    crossed to (a handler reading GetWatchedVariable() sees the new one)."""
     def run():
         fired = []
         with pytest.MonkeyPatch.context() as mp:
@@ -101,35 +104,32 @@ def test_a_crossing_fires_mid_stage_through_the_watchers_own_update():
             def add_event(evt, _orig=orig):
                 if evt.GetEventType() == et:
                     fired.append((evt.GetFloat().hex(),
-                                  [w._value.hex()
+                                  [w.GetWatchedVariable().hex()
                                    for w in shields._shield_watchers]))
                 return _orig(evt)
 
             et = App.Game_GetNextEventType()
-            mp.setattr(mgr, "AddEvent", add_event)
+            event_posts.observe(mp, add_event, mgr)
             for face in (1, 6):
                 evt = App.TGFloatEvent_Create()
                 evt.SetEventType(et)
                 evt.SetSource(shields)
                 shields.GetShieldWatcher(face).AddRangeCheck(
                     0.5, App.FloatRangeWatcher.FRW_ABOVE, evt)
-            before = [w._value.hex() for w in shields._shield_watchers]
             _tick(CHARGE_TICK)
-            values = [w._value.hex() for w in shields._shield_watchers]
-            return fired, before, values, native_subsystems.counts()
+            values = [w.GetWatchedVariable().hex()
+                      for w in shields._shield_watchers]
+            return fired, values, native_subsystems.counts()
 
-    fired, before, values, counts = run()
+    fired, values, counts = run()
     assert len(fired) == 2, fired
-    # Watcher 1 fires with the value it then commits; watcher 0 holds its
-    # new value, 2..6 their old ones (the walk stopped at 1).
-    value, snapshot = fired[0]
-    assert value == values[1]
-    assert snapshot[0] == values[0]
-    assert snapshot[2:] == before[2:]
-    # Watcher 6 (the combined one) fires after all six faces committed.
-    value6, snapshot6 = fired[1]
-    assert value6 == values[6] and snapshot6[:6] == values[:6]
-    assert counts["events"] == 2, counts
+    # Watcher 1's crossing, then the combined watcher's (walk order); each
+    # carries its committed value, and every watcher already holds its new
+    # one when the first is delivered.
+    (value1, snapshot1), (value6, snapshot6) = fired
+    assert value1 == values[1] and value6 == values[6]
+    assert snapshot1 == values and snapshot6 == values
+    assert counts["entries"] == 2, counts
     _no_skips()
 
 
@@ -148,10 +148,10 @@ def test_a_patched_method_is_not_honoured():
     _no_skips()
 
 
-def test_the_mirror_agrees_after_native_charges():
-    """The mirror audit (native_combat.audit_mirror) after native charges,
-    a crossing and SDK writes: every shield field and the watcher state
-    match their Python objects."""
+def test_the_records_hold_native_charges_and_sdk_writes():
+    """Native charges, a crossing and SDK writes land in the shield records
+    (their oracle was the deleted mirror audit, T20 slice 20-A; ruling
+    T20-1 D6: the record read instead)."""
     with pytest.MonkeyPatch.context() as mp:
         ships = _world(mp)
         shields = ships[0].GetShields()
@@ -164,8 +164,10 @@ def test_the_mirror_agrees_after_native_charges():
         _tick(CHARGE_TICK + 5)
         ships[1].GetShields().SetShieldChargePerSecond(3, 1.5)
         _tick(40)
-        nc._failures.clear()
-        nc.audit_mirror()
-        bad = [f for f in nc.audit_failures()
-               if f[0] == "ShieldSubsystem"]
-    assert bad == []
+        charged = shields.GetCurShields(0)
+        rate = ships[1].GetShields().GetShieldChargePerSecond(3)
+        watched = shields.GetShieldWatcher(0).GetWatchedVariable()
+        want = charged / shields.GetMaxShields(0)
+    assert charged > shields.GetMaxShields(0) * 0.49
+    assert rate == 1.5
+    assert watched == want

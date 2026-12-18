@@ -31,7 +31,7 @@ assets::Mesh* SunPass::ensure_sphere(int target_tris) {
     auto it = sphere_cache_.find(target_tris);
     if (it != sphere_cache_.end()) return it->second.get();
     assets::MeshCpu cpu = build_uv_sphere(target_tris);
-    assets::Mesh m = assets::upload_mesh(cpu);
+    assets::Mesh m = assets::upload_mesh_now(cpu);
     auto owned = std::make_unique<assets::Mesh>(std::move(m));
     auto* raw = owned.get();
     sphere_cache_.emplace(target_tris, std::move(owned));
@@ -57,7 +57,7 @@ assets::Texture* SunPass::ensure_texture(const std::string& path) {
             static_cast<std::streamsize>(size));
     try {
         assets::Image img = assets::decode_tga(bytes);
-        assets::Texture tex = assets::upload_image(img, /*generate_mipmaps=*/true);
+        assets::Texture tex = assets::upload_image_now(img, /*generate_mipmaps=*/true);
         auto owned = std::make_unique<assets::Texture>(std::move(tex));
         auto* raw = owned.get();
         texture_cache_.emplace(path, std::move(owned));

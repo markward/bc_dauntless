@@ -4,14 +4,17 @@
 The SDK's AvoidObstacles.TestCourseOverride walks GetNearObjects and calls
 NeedToAvoid on every object but the ship (AI/Preprocessors.py:1747-1762).
 The host's ``combat_ai_avoid_scan`` replaces that loop for a stock instance:
-the same objects, in the same order, by identity, as the SDK loop, with an
-object whose class overrides an App method the scan reads evaluated by the
-SDK's NeedToAvoid in Python (Review Focus 1).
+the same objects, in the same order, by identity, as the SDK loop. It reads
+the engine's state the App getters return; since Stage 4b no App method is
+checked for a Python override or patch (spec 2026-11-15 §2.5).
 
-Pinned here: the native list against the real SDK loop on random scenes, the
-per-object Python fallback, a patched NeedToAvoid sending the whole call back
-to the SDK, and lDontAvoidTypes read from the instance on every call."""
+Pinned here: the native list against the real SDK loop on random scenes, a
+patched NeedToAvoid (SDK code) sending the whole call back to the SDK, and
+lDontAvoidTypes read from the instance on every call."""
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
+import sys
 
 import pytest
 
@@ -25,7 +28,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.planet import Planet_Create, Sun_Create, _ProximityIteration
 from engine.appc.projectiles import Torpedo
 from engine.appc.ships import ShipClass
-from engine.rocks.rock import RockClass
+from tests.helpers import beam_vectors as bv
 
 try:
     import _dauntless_host as _h
@@ -86,7 +89,7 @@ def _pool():
     """One of every kind of object a near query can hand AvoidObstacles."""
     out = [_ship() for _ in range(18)]
     rock = _ship()
-    rock.__class__ = RockClass
+    _h._test_set_rock(rock, True)
     out.append(rock)
     out.append(Planet_Create(6.0, ""))
     out.append(Sun_Create(9.0, 1.0, 0.0, "", ""))
@@ -159,36 +162,6 @@ def test_native_scan_equals_the_sdk_loop_on_random_scenes(memos):
     # of the avoids: the scenes exercise the formula, not one branch.
     assert walked * 0.1 < avoided < walked * 0.9, (avoided, walked)
     assert predicted > avoided * 0.2, (predicted, avoided)
-    # Every kind in the pool is stock: nothing fell back to Python, so the
-    # comparison above was native against the SDK, not the SDK twice.
-    assert ai_native.stats()["avoid"]["object_fallbacks"] == {}
-
-
-def test_an_object_overriding_getradius_takes_the_python_path():
-    """Review Focus 1: a class overriding an App method the scan reads is
-    evaluated by the SDK NeedToAvoid, per object, and counted."""
-    class BigShip(ShipClass):
-        def GetRadius(self):
-            return 10.0
-
-    ship = _ship(1.0)
-    inst = _inst(ship)
-    big = BigShip()
-    big.SetRadius(0.5)                 # the native read would see 0.5
-    big.SetTranslateXYZ(8.0, 0.0, 0.0)
-    plain = _ship(0.5)
-    plain.SetTranslateXYZ(8.0, 0.0, 0.0)
-    psr = ship.GetRadius() * inst.fPersonalSpace     # 2.5
-
-    ai_native.reset_stats()
-    got = _h.combat_ai_avoid_scan(inst, ship, psr,
-                                  _ProximityIteration([big, plain]))
-    # 8 < 2.5 + 10 (the override) but not < 2.5 + 0.5; both at rest.
-    assert got == [big]
-    assert got == _sdk_loop(inst, ship, psr, _ProximityIteration([big, plain]))
-    s = ai_native.stats()["avoid"]
-    assert s["object_fallbacks"] == {"surface": 1}
-    assert s["python"] == 0                 # an object, not a call
 
 
 def _scene_in_a_set():
@@ -319,34 +292,10 @@ def _scan_both(inst, ship, objs):
     return got
 
 
-def test_an_engine_class_with_its_own_getradius_takes_the_python_path(
-        monkeypatch):
-    """Review Focus 1 with ENGINE classes: ProximityCheck.GetRadius (the
-    trigger radius) and a RockClass.GetRadius added later (as an
-    effective_radius override might be) are not the body the native reader
-    mirrors, so each object runs the SDK NeedToAvoid."""
-    from engine.rocks.rock import RockClass as _Rock
-    ship = _ship(1.0)
-    inst = _inst(ship)
-    inst.lDontAvoidTypes = ()                 # let the check reach the reads
-    check = ProximityCheck_Create()
-    check.SetRadius(10.0)                     # the override GetRadius returns
-    check.SetTranslateXYZ(8.0, 0.0, 0.0)
-    rock = _ship(0.5)
-    rock.__class__ = _Rock
-    rock.SetTranslateXYZ(0.0, 8.0, 0.0)
-    monkeypatch.setattr(_Rock, "GetRadius", lambda self: 10.0, raising=False)
-
-    ai_native.reset_stats()
-    assert _scan_both(inst, ship, [check, rock]) == [check, rock]
-    s = ai_native.stats()["avoid"]
-    assert s["object_fallbacks"] == {"surface": 2}
-
-
-def test_a_type_with_no_dict_attribute_does_not_raise_on_a_memo_hit():
-    """The stock test checks each object's own __dict__ (the class half is
-    remembered by type version, so the second object is the memo hit); one
-    whose `__dict__` is missing shadows nothing."""
+def test_a_type_with_no_dict_attribute_is_read_natively():
+    """The scan reads each object's instance dict from its slot, never
+    through its `__dict__` attribute: one whose `__dict__` attribute is
+    missing is read as any other."""
     from tests.unit.test_ai_native_gate import _NoDictShip
     ship = _ship(1.0)
     inst = _inst(ship)
@@ -354,18 +303,27 @@ def test_a_type_with_no_dict_attribute_does_not_raise_on_a_memo_hit():
     for o, x in ((a, 3.0), (b, 30.0)):
         o.SetRadius(1.0)
         o.SetTranslateXYZ(x, 0.0, 0.0)
+    psr = ship.GetRadius() * inst.fPersonalSpace
+    # The SDK answer is taken with `__dict__` visible: since Stage 3c the
+    # SDK's GetVelocityTG reads an owned descriptor, which goes through
+    # `obj.__dict__`, so with it hidden the SDK loop itself raises. Only the
+    # native scan is under test with it hidden.
+    want = _sdk_loop(inst, ship, psr, _ProximityIteration([a, b]))
+    assert want == [a]
     ai_native.reset_stats()
     _NoDictShip.hidden = True
     try:
-        assert _scan_both(inst, ship, [a, b]) == [a]
+        got = _h.combat_ai_avoid_scan(inst, ship, psr,
+                                      _ProximityIteration([a, b]))
     finally:
         _NoDictShip.hidden = False
-    assert ai_native.stats()["avoid"]["object_fallbacks"] == {}
+    assert [id(o) for o in got] == [id(o) for o in want]
 
 
 def test_native_counts_only_calls_that_ran_the_native_scan(monkeypatch):
-    """An early return counts nothing; a manager that is not the engine's runs
-    the SDK loop and counts python/no_mirror."""
+    """An early return counts nothing. A patched GetNextObject (an App
+    method) is not seen: the scan walks the engine's handle natively (the
+    new rule, spec 2026-11-15 §2.5)."""
     ship, others = _scene_in_a_set()
     inst = _inst(_ship(1.0))                  # this ship is in no set
     ai_native.reset_stats()
@@ -386,9 +344,8 @@ def test_native_counts_only_calls_that_ran_the_native_scan(monkeypatch):
     ai_native.reset_stats()
     inst.TestCourseOverride()
     s = ai_native.stats()["avoid"]
-    assert (s["native"], s["python"], s["reasons"]) == \
-        (0, 1, {"no_mirror": 1}), s
-    assert walked[-1] is None and len(walked) == len(others) + 2
+    assert (s["native"], s["python"], s["reasons"]) == (1, 0, {}), s
+    assert walked == []
 
 
 def test_physics_class_is_read_at_use(monkeypatch):
@@ -409,9 +366,10 @@ def test_physics_class_is_read_at_use(monkeypatch):
     assert _scan_both(inst, ship, [other]) == []
 
 
-def test_a_replaced_get_store_in_objects_sends_the_call_to_the_sdk(monkeypatch):
-    """ObjectClass.GetWorldLocation calls engine.appc.objects.get_store: a
-    replacement there is not the store the scan reads."""
+def test_a_replaced_get_store_in_objects_is_not_followed(monkeypatch):
+    """The scan reads the native transform store, as GetWorldLocation does
+    since Stage 4b (spec 2026-11-15 §2.3): a replaced objects.get_store
+    steers neither, and the scan runs native."""
     from engine.appc import objects
     ship, _others = _scene_in_a_set()
     inst = _inst(ship)
@@ -420,18 +378,18 @@ def test_a_replaced_get_store_in_objects_sends_the_call_to_the_sdk(monkeypatch):
     ai_native.reset_stats()
     inst.TestCourseOverride()
     s = ai_native.stats()["avoid"]
-    assert (s["native"], s["reasons"]) == (0, {"no_mirror": 1}), s
+    assert (s["native"], s["python"]) == (1, 0), s
 
 
-def test_a_ship_the_scan_cannot_read_runs_the_sdk_loop_counted_no_mirror():
-    """The ship itself is not a native read (here an instance GetVelocityTG):
-    the binding hands the whole loop back before walking anything, and the
-    caller runs the SDK loop, counted python / no_mirror -- not each object
-    through Python with every read taken again after it."""
+def test_a_node_the_scan_cannot_read_runs_the_sdk_loop_counted_no_mirror():
+    """The node's parameters are not native reads (an fPredictionTime int
+    beyond 2**53, which no double holds exactly): the binding hands the
+    whole loop back before walking anything, and the caller runs the SDK
+    loop, counted python / no_mirror -- not each object through Python with
+    every read taken again after it."""
     ship, others = _scene_in_a_set()
     inst = _inst(ship)
-    real = type(ship).GetVelocityTG
-    ship.__dict__["GetVelocityTG"] = lambda: real(ship)
+    inst.fPredictionTime = 2 ** 60 + 1
     psr = ship.GetRadius() * inst.fPersonalSpace
     it = _ProximityIteration([ship] + others)
     assert _h.combat_ai_avoid_scan(inst, ship, psr, it) is None
@@ -440,22 +398,173 @@ def test_a_ship_the_scan_cannot_read_runs_the_sdk_loop_counted_no_mirror():
     ai_native.reset_stats()
     inst.TestCourseOverride()
     s = ai_native.stats()["avoid"]
-    assert (s["native"], s["python"], s["reasons"], s["object_fallbacks"]) \
-        == (0, 1, {"no_mirror": 1}, {}), s
+    assert (s["native"], s["python"], s["reasons"]) \
+        == (0, 1, {"no_mirror": 1}), s
 
 
-def test_an_object_with_a_non_dict___dict___takes_the_python_path():
-    """The one shadow rule (ai_native.object_reads_are_stock, the host's
-    dict_shadows): a `__dict__` that is not a dict shadows, so the object
-    is the SDK NeedToAvoid's; one with none shadows nothing."""
-    from tests.unit.test_ai_native_gate import mapping_dict
+def test_the_scan_reads_velocity_from_the_row_not_through_python():
+    """Stage 3c final review I-1: the scan reads each ship's velocity from
+    its mirror row, as read_acceleration does, and decides as the SDK loop
+    does with the values Python reads. (`_velocity` is the object's native
+    record's member since C runtime phase 2 Task 8, with no descriptor: the
+    profile spy this test had on the deleted descriptor's `__get__` could
+    record nothing and left with the descriptor classes, T20 slice
+    20-G1.)"""
+    rng = random.Random(20261114)
+    ship = _ship(1.0)
+    others = []
+    for _ in range(24):
+        o = _ship(rng.uniform(0.5, 2.0))
+        _place(o, rng, 12)
+        o.SetVelocity(TGPoint3(*(rng.uniform(-6.0, 6.0) for _ in range(3))))
+        others.append(o)
+    ship.SetVelocity(TGPoint3(1.5, -2.0, 0.25))
+    for o in [ship] + others:
+        assert handle_of(o) is not None           # every ship has its row
+    inst = _inst(ship)
+    psr = ship.GetRadius() * inst.fPersonalSpace
+    want = _sdk_loop(inst, ship, psr, _ProximityIteration([ship] + others))
+    assert 0 < len(want) < len(others)
+
+    it = _ProximityIteration([ship] + others)
+    got = _h.combat_ai_avoid_scan(inst, ship, psr, it)
+    assert [id(o) for o in got] == [id(o) for o in want]
+
+
+# ── Stage 4b Task 7: no reader contracts ────────────────────────────────────
+#
+# The scan no longer asks whether an object's class resolves the App methods
+# it reads to the engine's bodies (spec 2026-11-15 §2.5; programme §3.2, our
+# design): it reads the engine's state. The one engine override of a value it
+# reads, ProximityCheck.GetRadius, never reaches it: GetNearObjects never
+# yields a check (test_native_near_objects.py).
+
+def _python_calls(fn, *codes):
+    """Run `fn()` with a profiler counting calls of the given code objects."""
+    seen = []
+    wanted = set(codes)
+
+    def prof(frame, event, _arg):
+        if event == "call" and frame.f_code in wanted:
+            seen.append(frame.f_code.co_name)
+    sys.setprofile(prof)
+    try:
+        out = fn()
+    finally:
+        sys.setprofile(None)
+    return out, seen
+
+
+def test_a_rock_is_read_natively_and_a_patched_getradius_is_not_seen(
+        monkeypatch):
+    """A rock (the flag; a ShipClass) has no GetRadius of its own: the scan
+    reads its radius as for any ship. A patch of ShipClass.GetRadius (an
+    App method) is not seen by the native scan (the Appc contract), though
+    the SDK loop sees it."""
     ship = _ship(1.0)
     inst = _inst(ship)
-    odd = _ship(1.0)
-    odd.SetTranslateXYZ(3.0, 0.0, 0.0)
-    plain = _ship(1.0)
-    plain.SetTranslateXYZ(30.0, 0.0, 0.0)
-    ai_native.reset_stats()
-    with mapping_dict(odd):
-        assert _scan_both(inst, ship, [odd, plain]) == [odd]
-    assert ai_native.stats()["avoid"]["object_fallbacks"] == {"surface": 1}
+    rock = _ship(0.5)
+    _h._test_set_rock(rock, True)
+    rock.SetTranslateXYZ(0.0, 8.0, 0.0)
+    psr = ship.GetRadius() * inst.fPersonalSpace
+    assert _scan_both(inst, ship, [rock]) == []
+    monkeypatch.setattr(ShipClass, "GetRadius",
+                        lambda self: 10.0 if self is rock else 1.0)
+    assert _sdk_loop(inst, ship, psr, _ProximityIteration([rock])) == [rock]
+    got, calls = _python_calls(
+        lambda: _h.combat_ai_avoid_scan(inst, ship, psr,
+                                        _ProximityIteration([rock])),
+        pp.AvoidObstacles.NeedToAvoid.__code__)
+    assert got == [] and calls == []
+
+
+@pytest.mark.parametrize("name", ["GetRadius", "GetWorldLocation"])
+def test_a_patched_shipclass_reader_is_not_seen(name, monkeypatch):
+    """The new rule (programme §3.2): patching an App getter no longer
+    steers the native stand-in for the SDK loop."""
+    ship = _ship(1.0)
+    inst = _inst(ship)
+    other = _ship(0.5)
+    other.SetTranslateXYZ(30.0, 0.0, 0.0)
+    psr = ship.GetRadius() * inst.fPersonalSpace
+    before = _h.combat_ai_avoid_scan(inst, ship, psr,
+                                     _ProximityIteration([other]))
+    assert before == []
+    patch = {"GetRadius": lambda self: 50.0,
+             "GetWorldLocation": lambda self: TGPoint3(1.0, 0.0, 0.0)}[name]
+    monkeypatch.setattr(ShipClass, name, patch)
+    assert _sdk_loop(inst, ship, psr, _ProximityIteration([other])) != []
+    assert _h.combat_ai_avoid_scan(inst, ship, psr,
+                                   _ProximityIteration([other])) == []
+
+
+# ── The scan's radius read: the Object row (Stage 7b Task 3; Task 4 pins it,
+# the Task 3 review's L3) ─────────────────────────────────────────────────
+
+def test_the_scan_reads_a_rowed_ships_radius_from_the_row():
+    """combat_ai_avoid_scan sizes a rowed ship from its Object row (avoid::
+    row_radius_dict, counted by the test hook), not through Python."""
+    ship = _ship(1.0)
+    inst = _inst(ship)
+    others = [_ship(0.5) for _ in range(3)]
+    for i, o in enumerate(others):
+        o.SetTranslateXYZ(4.0 * (i + 1), 0.0, 0.0)
+        assert handle_of(o) is not None
+    psr = ship.GetRadius() * inst.fPersonalSpace
+    before = _h._test_radius_row_reads()
+    got = _h.combat_ai_avoid_scan(inst, ship, psr,
+                                  _ProximityIteration(others))
+    assert _h._test_radius_row_reads() - before == len(others)
+    assert got == _sdk_loop(inst, ship, psr, _ProximityIteration(others))
+
+
+@pytest.mark.parametrize("radius, scale", [
+    (0.1, 3.0), (0.7, 1.1), (1.0 / 3.0, 0.3), (0.1, 0.0), (0.1, -2.0),
+    (0.1, float("nan")), (0.1, float("inf")), (2.0, 1.0)])
+def test_the_scan_radius_is_get_radius_bit_for_bit(radius, scale):
+    """The scan's radius read (avoid::read_radius: its type memo, then the
+    row) equals GetRadius to the bit, for values no float sum represents
+    exactly and every scale its guard tells apart: no tolerance. The
+    independent reference is GetRadius' PYTHON arithmetic (the frozen
+    oracle_app_getters body over the fields as read, deleted by hygiene
+    slice 2.11; its answer recorded in tests/fixtures/getter_vectors.json.gz),
+    since GetRadius itself is a C getter (Stage 7b Task 4 review N1)."""
+    a = _ship(radius)
+    a.SetScale(scale)
+    (want,) = bv.unhex(bv.reference("getter", bv.case_name()))
+    assert want.hex() == a.GetRadius().hex()
+    before = _h._test_radius_row_reads()
+    got = _h._test_read_radius(a)
+    assert _h._test_radius_row_reads() == before + 1     # the row path
+    assert type(got) is float and got.hex() == want.hex(), (got, want)
+
+
+def test_the_scan_radius_memo_re_decides_when_the_type_changes():
+    """The memo is per type and version tag: a ship of another class, and
+    a class attribute patched in and out, are each re-decided -- and every
+    answer is the native record's (C runtime phase 2 Task 8: a class
+    attribute named `_radius` is not read), GetRadius' to the bit."""
+
+    class _Shadowing(ShipClass):
+        pass
+
+    plain, odd = _ship(0.1), _Shadowing()
+    odd.SetRadius(0.7)
+    odd.SetScale(3.0)
+    for obj in (plain, odd, plain, odd):        # alternate: re-decide
+        before = _h._test_radius_row_reads()
+        assert _h._test_read_radius(obj).hex() == obj.GetRadius().hex()
+        assert _h._test_radius_row_reads() == before + 1
+    _sm.put(_Shadowing, _radius=property(lambda self: 0.3))     # the tag moves
+    try:
+        # C runtime phase 2 Task 8: the radius is the native record's, so a
+        # class attribute of that name is read by neither (the record again).
+        before = _h._test_radius_row_reads()
+        got = _h._test_read_radius(odd)
+        assert _h._test_radius_row_reads() == before + 1
+        assert got.hex() == (0.7 * 3.0).hex() == odd.GetRadius().hex()
+    finally:
+        del _Shadowing._radius
+    before = _h._test_radius_row_reads()
+    assert _h._test_read_radius(odd).hex() == odd.GetRadius().hex()
+    assert _h._test_radius_row_reads() == before + 1     # the row again

@@ -276,7 +276,7 @@ def _child_widgets(node) -> list:
     changes, check the other."""
     if node is None:
         return []
-    kids = node.__dict__.get("_children")
+    kids = node.__dict__.get("_children")  # owned-guard: UI widget, not a subsystem
     if not kids:
         return []
     return [k[0] if isinstance(k, tuple) else k for k in kids]

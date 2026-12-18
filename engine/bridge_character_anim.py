@@ -454,6 +454,15 @@ class BridgeCharacterAnimController:
         glance re-resolve the clip from character+name internally; gesture/move
         categories carry resolved clips on rec.play ([(nif, dur), ...])."""
         cat = rec.category
+        if cat in (self._CAT_TURN, self._CAT_TURN_BACK,
+                   self._CAT_GLANCE, self._CAT_GLANCE_BACK) \
+                and rec.play is not None and hasattr(rec.play, "Play"):
+            # Special4/Special6 resolve the turn-back / glance-away builder
+            # only to learn that it exists; turns and glances re-resolve
+            # their clips from character + name below, so that sequence is
+            # never played. Release it from the id registry.
+            from engine.appc.actions import release_unplayed
+            release_unplayed(rec.play)
         if cat in (self._CAT_TURN, self._CAT_TURN_BACK):
             self.request_turn_to(character, rec.name or "Captain",
                                  back=(cat == self._CAT_TURN_BACK),

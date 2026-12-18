@@ -1,16 +1,16 @@
 """E1M2's Haven/Vesuvi6 Facility station has no AI -- AsteroidHitStation
 sends it toward the planet with a bare `pStation.SetVelocity`
-(E1M2.py ~3248). Without engine.appc.drift it reports a nonzero velocity
+(E1M2.py ~3248). Without the drift step (kernel M's) it reports a nonzero velocity
 but never actually moves (the same bug as the probe launch). NOT the same
 fix as E8M2's Matan: Matan already has an AI installed when its script
 fires SetVelocity, so it takes the ramp path instead of this drift path
-and its scripted velocity is still ignored -- see the "known gap"
-paragraph in engine/appc/ship_motion.py's module docstring.
+and its scripted velocity is still ignored -- see the last of the
+"Known gaps" in docs/reference/engine/motion-law.md.
 """
 from tests.integration.test_e1m2_asteroid_crash import _init_e1m2
 
 import App
-from engine.appc.ship_motion import tick_all_ship_motion
+from engine.appc.native_motion import tick_all_ship_motion
 
 
 def test_station_drifts_toward_planet_after_asteroid_hit():

@@ -25,6 +25,55 @@ uniform float     u_detail_radius;
 uniform float     u_detail_strength;
 uniform float     u_detail_bias;
 
+// ── Overhead shadow for the ambient downlight (spec 2026-12-16 §5.3) ────
+// Computed here so bridge.frag's depth-aware 4x4 filter smooths it with the
+// AO: the kernel turns by the same 4x4 tile, which that filter cancels.
+uniform sampler2D u_sky_depth;    // the set's furniture height from above
+uniform int       u_sky_on;
+uniform mat4      u_inv_view;
+uniform mat4      u_sky_vp;
+uniform float     u_sky_range;    // world height the map's depth spans
+uniform vec2      u_sky_scale;    // map UV per world unit
+uniform vec4      u_sky_params;   // strength, spread (tan), post share, bias
+uniform float     u_sky_reach;    // head clearance: the tallest thing in the map
+
+vec2 sky_disc(int i, int n, float rot) {
+    float r = sqrt((float(i) + 0.5) / float(n));
+    float a = float(i) * 2.39996323 + rot;
+    return r * vec2(cos(a), sin(a));
+}
+
+// 0 = open to the ceiling light, 1 = fully under something. `p`, `n` world.
+float sky_occlusion(vec3 p, vec3 n, float rot) {
+    if (u_sky_on == 0) return 0.0;
+    float up = n.z;                           // interior up is +Z
+    float facing = smoothstep(0.1, 0.6, up);
+    if (facing <= 0.0) return 0.0;
+    vec3 s = (u_sky_vp * vec4(p + n * 0.5, 1.0)).xyz * 0.5 + 0.5;
+    // The receiver's own plane: a neighbour sample is a blocker only where
+    // the map is above it (so a ramp never shadows itself).
+    vec2 slope = -n.xy / max(up, 0.3);
+    float bias = u_sky_params.w;
+    float search = max(u_sky_params.y * u_sky_reach, 1.0);
+    float sum = 0.0, cnt = 0.0;
+    for (int i = 0; i < 12; ++i) {
+        vec2 o = sky_disc(i, 12, rot) * search;
+        float d = texture(u_sky_depth, s.xy + o * u_sky_scale).r;
+        float dh = (s.z - d) * u_sky_range - dot(slope, o);
+        if (dh > bias) { sum += dh; cnt += 1.0; }
+    }
+    if (cnt < 0.5) return 0.0;
+    float pen = max(u_sky_params.y * (sum / cnt), 0.75);
+    float occ = 0.0;
+    for (int i = 0; i < 24; ++i) {
+        vec2 o = sky_disc(i, 24, rot + 1.7) * pen;
+        float d = texture(u_sky_depth, s.xy + o * u_sky_scale).r;
+        float dh = (s.z - d) * u_sky_range - dot(slope, o);
+        occ += smoothstep(bias, bias * 2.5, dh);
+    }
+    return facing * occ / 24.0;
+}
+
 vec3 view_pos(vec2 uv) {
     float win = texture(u_depth, uv).r;
     vec4 clip = vec4(uv * 2.0 - 1.0, (win - 0.5) * 2.0, 1.0);
@@ -57,7 +106,8 @@ void main() {
     // derivative normal here is flat per triangle and shades every facet of a
     // low-poly face differently, which reads as polygons however smooth the
     // lighting normal is.
-    vec3 N = mat3(u_view) * texture(u_normal, v_uv).xyz;
+    vec3 Nw = texture(u_normal, v_uv).xyz;
+    vec3 N = mat3(u_view) * Nw;
     if (dot(N, N) < 1e-6) N = cross(dFdx(P), dFdy(P));   // fallback: nothing written
     N = normalize(N);
     if (dot(N, -P) < 0.0) N = -N;
@@ -126,5 +176,9 @@ void main() {
     // .r = the whole AO (received light); .g = the detail factor alone and
     // .b = the main kernel alone, so bridge.frag can move the detail factor
     // onto direct light (u_ao_direct) or past the diffuse ceiling (u_ao_final).
-    FragColor = vec4(ao, dao, ao_main, 1.0);
+    // .a = light left by the overhead shadow (1 = open).
+    float sky = 0.0;
+    if (dot(Nw, Nw) > 1e-6)
+        sky = sky_occlusion((u_inv_view * vec4(P, 1.0)).xyz, normalize(Nw), ang);
+    FragColor = vec4(ao, dao, ao_main, 1.0 - sky);
 }

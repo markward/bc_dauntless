@@ -82,15 +82,6 @@ def test_another_frame_is_none_whatever_the_origin(world):
     assert frames.to_render(None, ona1, *P) is None
 
 
-def test_render_to_view_adds_the_origin_back(world):
-    ona1, *_ = world
-    frames.set_render_origin(O)
-    r = frames.to_render(ona1, ona1, *P)
-    assert frames.render_to_view(r) == pytest.approx(P, abs=1e-9)
-    frames.reset_render_origin()
-    assert frames.render_to_view(P) == P
-
-
 # ── view_offset: a target's set-local points into the renderer's frame ─────
 
 def test_view_offset_moves_a_sibling_sets_point_into_view_coordinates(world):

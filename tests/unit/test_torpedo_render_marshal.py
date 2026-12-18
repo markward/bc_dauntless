@@ -17,10 +17,26 @@ from engine.appc import projectiles
 from tests.helpers import native_render_feeds
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
 from tests.helpers.viewed_set import place_in_viewed_set, release_viewed_set
-from engine.appc.native_combat import _color_tuple
+# The colour rule, frozen (the record is C: T20 slice 20-I2a).
+from tests.helpers import answer_stream as ans
 from engine.host_loop import TORPEDO_BRIGHTNESS
+from tests.helpers import obj_members  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("native_combat_on")
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen colour rule's recorded answers, one stream per test."""
+    yield from ans.stream(request, "torpedo_visual", "visual")
+
+
+def _color_tuple(c):
+    """The frozen colour rule's (r, g, b, a) for `c`, recorded in
+    tests/fixtures/torpedo_visual_vectors.json.gz (the rule was
+    tests/helpers/oracle_torpedo_visual.py, deleted by hygiene slice 2.11).
+    The colour `c` is the test's own; its answer is asked in order."""
+    return ans.plain(ans.want("colour"))
 
 
 def _color(r, g, b, a=1.0):
@@ -47,7 +63,7 @@ def _make_photon():
         "data/Textures/Tactical/TorpedoGlow.tga",   glow_color, 3.0, 0.3, 0.6,
         "data/Textures/Tactical/TorpedoFlares.tga", glow_color, 8, 0.7, 0.4,
     )
-    t._velocity = App.TGPoint3(3.0, 4.0, 0.0)
+    obj_members.put(t, _velocity=App.TGPoint3(3.0, 4.0, 0.0))
     place_in_viewed_set(t)   # the render feed carries only the viewed frame
     register(t)
     return t, core_color, glow_color

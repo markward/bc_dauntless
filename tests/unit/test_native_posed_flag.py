@@ -3,7 +3,7 @@ Task 6b; engine/appc/native_combat.py `_posed_flag`).
 
 Mark's convention: a hull's natural mesh pose IS its red-alert pose. The
 Bird of Prey authors "red" as the NIF pose (identity), and an NPC with a
-target is in "red" (`articulation.state_for`), so a Bird of Prey in a fight
+target is in "red" (the native step's state_for), so a Bird of Prey in a fight
 has every part at identity and its mounts are exactly the unrigged mounts.
 
 The mirror flag K1 and the native geometry read, `has_posed_parts`, is
@@ -12,14 +12,17 @@ test `articulation.part_transform_point` uses to skip the transform
 (`part_pose.is_identity`). These tests pin:
 
 * the exactness the narrower flag relies on: for a rigged ship at identity
-  the Python mount and target-offset transforms are the unrigged ones, bit
-  for bit (float.hex(), signed zeros included), so the native identity path
+  the deleted Python mount and target-offset transforms (their answers
+  recorded: tests/helpers/mount_answers.py) are the unrigged ones, bit for
+  bit (float.hex(), signed zeros included), so the native identity path
   answers them;
 * the flag at identity (0), through a transition (1 from the first tick a
   part leaves identity, 0 only when every part is back), and through every
   pose writer: tick_ship's in-place writes, force_pose, force_part_pose,
   force_state_poses; the mirror audit clean after each.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import random
 import sys
@@ -39,12 +42,19 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import articulated_part, articulation, part_pose  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
-from engine.appc import subsystems as ss  # noqa: E402
+from tests.helpers import mount_answers as ma  # noqa: E402
 from engine.appc.math import TGMatrix3, TGPoint3  # noqa: E402
+from tests.helpers.articulation_stage import step_articulation  # noqa: E402
+from tests.helpers import art_members
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
 SEED = 20261031
+
+# The deleted Python mount's answers, recorded (hygiene slice 2.9): each
+# `ma.*` question is the next answer of this test's case of
+# tests/fixtures/subsystem_mount_vectors.json.gz
+# (tests/helpers/mount_answers.py).
+_mount_answers = pytest.fixture(autouse=True)(ma.answers)
 
 
 @pytest.fixture(autouse=True)
@@ -75,8 +85,8 @@ def scene():
     """A Bird of Prey (rigged: both wings) and a Galaxy (no rig), one set,
     native combat on. The Bird of Prey has the Galaxy as its target: an NPC
     with a target is in "red"."""
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._h.combat_live()
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_posed_flag")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")
@@ -88,9 +98,18 @@ def scene():
     parts = articulation.parts_for_ship(bop)
     assert [p.GetName() for p in parts] == ["left wing", "left wing01"]
     for p in parts:
-        assert articulation.target_pose(p, "red") == part_pose.IDENTITY
-        assert not part_pose.is_identity(articulation.target_pose(p, "cruise"))
-    assert articulation.state_for(bop) == "red"
+        assert _h.art_target_pose(p, "red") == part_pose.IDENTITY
+        assert not part_pose.is_identity(_h.art_target_pose(p, "cruise"))
+    # ...and the native state rule (articulation_step.cc state_for) gives
+    # red. Red is the NIF pose, so there is no transition record to read
+    # yet; every input the rule reads is checked instead, in its order: no
+    # dev override, not warping, not the player, an NPC with a target.
+    h = handle_of(bop)
+    g = _h.combat_dump_globals()
+    assert g["art_dev_override"] == -1
+    assert _h.combat_test_coll_is_warping(h) is False
+    assert g["player_handle"] != h
+    assert _h.combat_dump(h)["has_target"] == 1
     try:
         yield bop, galaxy
     finally:
@@ -98,18 +117,14 @@ def scene():
 
 
 def _flag(ship):
-    return _h.combat_dump(ship.__dict__["_nslot"])["has_posed_parts"]
+    return _h.combat_dump(handle_of(ship))["has_posed_parts"]
 
 
 def _off_identity(ship):
     """Whether any of `ship`'s current poses is off the NIF pose."""
-    poses = ship.__dict__.get("_articulation_poses") or {}
+    poses = art_members.poses(ship) or {}
     return int(any(not part_pose.is_identity(p) for p in poses.values()))
 
-
-def _audit_clean():
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def _hx(p):
@@ -119,7 +134,7 @@ def _hx(p):
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"] if obj is not None else -1
+    return handle_of(obj) if obj is not None else -1
 
 
 def _rand_rot(rng):
@@ -144,12 +159,11 @@ def test_rigged_ship_at_identity_reads_unposed(scene):
     assert articulation.posed_part_names(bop)        # it IS rigged
     assert _flag(bop) == 0
     for _ in range(30):                               # red: nothing moves
-        articulation.tick_ship(bop, DT)
+        step_articulation(bop, DT)
         assert _flag(bop) == 0
     assert all(part_pose.is_identity(p)
-               for p in bop._articulation_poses.values())
+               for p in art_members.poses(bop).values())
     assert _flag(galaxy) == 0
-    _audit_clean()
 
 
 # ── Exactness: identity is the unrigged path, bit for bit ────────────────────
@@ -162,7 +176,7 @@ def test_identity_mounts_are_exact(scene):
     bop, galaxy = scene
     rng = random.Random(SEED)
     leaves = _weapons(bop)
-    assert {articulation._live_part(bop, None, _hx_point(w), True, None)
+    assert {art_members.live_part(bop, None, _hx_point(w), True, None)
             for w in leaves} >= {"left wing", "left wing01"}
     zero = leaves[0]
     for i in range(600):
@@ -171,12 +185,12 @@ def test_identity_mounts_are_exact(scene):
         sub = rng.choice(leaves)
         if sub is zero and i % 2:
             p = sub.GetPosition()
-            sub._position = TGPoint3(-0.0, p.y, -0.0)
+            _sm.put(sub, _position=TGPoint3(-0.0, p.y, -0.0))
         point = _hx_point(sub)
         assert articulation.part_transform_point(
             bop, point, prop=None) is point
         arg = rng.choice((None, bop))
-        want = ss.subsystem_world_position(sub, arg)
+        want = ma.world(sub, arg)
         got = _h.combat_test_subsystem_world_position(
             _slot(sub), _slot(arg), False)
         assert _hx(got) == _hx(want)
@@ -206,7 +220,7 @@ def test_identity_target_offset_is_exact(scene):
             offset = TGPoint3(*(rng.uniform(-2.0, 2.0) for _ in range(3)))
         else:
             offset = TGPoint3(-0.0, rng.uniform(-1.0, 1.0), -0.0)
-        want = ss.target_offset_world(bop, offset)
+        want = ma.offset(bop)
         got = _h.combat_test_target_offset_world(
             _slot(bop), (offset.x, offset.y, offset.z))
         assert _hx(got) == _hx(want)
@@ -215,37 +229,34 @@ def test_identity_target_offset_is_exact(scene):
 # ── The flag follows every pose writer ───────────────────────────────────────
 
 def test_flag_follows_transition(scene):
-    """red (identity) -> cruise (wings swung) -> red, through tick_ship's
-    in-place writes: 1 from the first tick a part leaves identity, 0 only
+    """red (identity) -> cruise (wings swung) -> red, through the native
+    articulation step's writes: 1 from the first tick a part leaves identity, 0 only
     once every part is back."""
     bop, galaxy = scene
-    articulation.tick_ship(bop, DT)
+    step_articulation(bop, DT)
     assert _flag(bop) == 0
 
     bop.SetTarget(None)                          # cruise: the wings swing up
-    assert articulation.state_for(bop) == "cruise"
-    articulation.tick_ship(bop, DT)
+    step_articulation(bop, DT)
+    assert articulation.transitions_of(bop)["left wing"][1] == "cruise"
     assert _off_identity(bop) == 1
     assert _flag(bop) == 1
-    _audit_clean()
     for _ in range(200):                         # settles at cruise
-        articulation.tick_ship(bop, DT)
+        step_articulation(bop, DT)
         assert _flag(bop) == 1
-    assert not bop._articulation_transitions
-    _audit_clean()
+    assert not art_members.transitions(bop)
 
     bop.SetTarget(galaxy)                        # red: back to the NIF pose
     flags = []
     for _ in range(200):
-        articulation.tick_ship(bop, DT)
+        step_articulation(bop, DT)
         flags.append(_flag(bop))
         assert flags[-1] == _off_identity(bop)
     first0 = flags.index(0)
     assert first0 > 0
     assert flags == [1] * first0 + [0] * (len(flags) - first0)
     assert all(p == part_pose.IDENTITY
-               for p in bop._articulation_poses.values())
-    _audit_clean()
+               for p in art_members.poses(bop).values())
 
 
 def test_one_part_off_identity_is_enough(scene):
@@ -255,9 +266,8 @@ def test_one_part_off_identity_is_enough(scene):
     articulation.force_state_poses(
         bop, {"left wing01": right.pose_for("cruise")})
     assert _flag(bop) == 1
-    _audit_clean()
-    articulation.tick_ship(bop, DT)              # red: left stays home
-    assert bop._articulation_poses["left wing"] == part_pose.IDENTITY
+    step_articulation(bop, DT)              # red: left stays home
+    assert art_members.poses(bop)["left wing"] == part_pose.IDENTITY
     assert _flag(bop) == 1
 
 
@@ -290,7 +300,6 @@ def test_flag_follows_the_force_writers(scene):
         for ship in (bop, galaxy):
             assert _flag(ship) == _off_identity(ship)
         assert max(_flag(bop), _flag(galaxy)) == want
-        _audit_clean()
 
 
 def test_a_hull_that_authors_a_non_identity_red_stays_posed(scene):
@@ -298,22 +307,21 @@ def test_a_hull_that_authors_a_non_identity_red_stays_posed(scene):
     once its parts reach red, and keeps reading 1 there: it runs through
     Python, just not sped up."""
     bop, galaxy = scene
-    saved = dict(articulated_part._BY_LEAF)
+    saved = articulated_part.snapshot()
     try:
         part = articulated_part.ArticulatedPartProperty("fin")
         part.SetAnchor(0.0, 0.0, 0.0)
         part.SetTransitionSeconds(0.5)
         part.SetStatePose("red", 0.0, 0.0, 0.1, 0.0, 0.0, 10.0)
-        galaxy._articulation_leaf = "posed_red_leaf"
+        art_members.set_leaf(galaxy, "posed_red_leaf")
         articulated_part.restore({"posed_red_leaf": (part,)})
         galaxy.SetTarget(bop)
-        assert articulation.state_for(galaxy) == "red"
-        articulation.tick_ship(galaxy, DT)
+        step_articulation(galaxy, DT)
+        assert articulation.transitions_of(galaxy)["fin"][1] == "red"
         assert _flag(galaxy) == 1
         for _ in range(60):
-            articulation.tick_ship(galaxy, DT)
-        assert not galaxy._articulation_transitions
+            step_articulation(galaxy, DT)
+        assert not art_members.transitions(galaxy)
         assert _flag(galaxy) == 1
-        _audit_clean()
     finally:
         articulated_part.restore(saved)

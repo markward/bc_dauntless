@@ -13,9 +13,11 @@ import pytest
 import App
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
-from engine.appc.warp_flight import WarpFlight
+import _dauntless_host as _h
+from engine.appc.math import TGPoint3
 from engine.systems import frames, handoff, resolve
 from tests.helpers.mapped_regions import load_region
+from tests.helpers import event_posts
 
 _MARGIN = handoff.HANDOFF_MARGIN_GU
 
@@ -41,7 +43,7 @@ def _make_ship(xyz, pSet, name="player"):
 def posted(monkeypatch):
     """Every event the engine posts during the test, in order."""
     events = []
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", events.append)
+    event_posts.intercept(monkeypatch, events.append)
     return events
 
 
@@ -155,8 +157,8 @@ def test_tick_defers_while_the_player_is_dashing():
     local = tuple(a2[i] - a1[i] for i in range(3))
     ship = _make_ship(local, ona1)
     App.Game_SetCurrentPlayer(ship)
-    ship.begin_warp_flight(WarpFlight(heading=(1.0, 0.0, 0.0),
-                                      speed_policy="heading"))
+    _h.warp_start_flight(ship, _h.warp_make_heading_flight((1.0, 0.0, 0.0),
+                                                           0.0, {}))
 
     assert handoff.tick(ship) is None
     assert ona1.GetObject("player") is ship
@@ -171,7 +173,12 @@ def test_tick_does_not_defer_an_ai_policy_flight_on_the_player():
     ship = _make_ship(local, ona1)
     App.Game_SetCurrentPlayer(ship)
     target = _make_ship((0.0, 0.0, 0.0), ona1, "target")
-    ship._insystem_warp_transit = WarpFlight(target=target, speed_policy="ai")
+    # A real AI warp (InSystemWarp): face the target first.
+    here, there = ship.GetWorldLocation(), target.GetWorldLocation()
+    ship.AlignToVectors(TGPoint3(there.x - here.x, there.y - here.y,
+                                 there.z - here.z), TGPoint3(0.0, 0.0, 1.0))
+    assert ship.InSystemWarp(target, 10.0) == 1
+    assert _h.warp_flight_of(ship).speed_policy == "ai"
 
     assert handoff.tick(ship) is ona2
 

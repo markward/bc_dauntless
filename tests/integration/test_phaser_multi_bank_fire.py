@@ -2,6 +2,7 @@
 SetSingleFire on the property.  Galaxy's hardpoint sets SingleFire(1)
 so only one bank fires at a time; flipping it to 0 unlocks the
 all-eligible-fire-at-once path."""
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import App
@@ -23,7 +24,7 @@ def test_galaxy_single_fire_engages_one_bank_at_a_time(galaxy_red):
     target = _make_target_ahead(ship)
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         sys_.StartFiring(target)
@@ -41,7 +42,7 @@ def test_multi_fire_engages_every_eligible_bank(galaxy_red):
     target = _make_target_ahead(ship)
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         sys_.StartFiring(target)
@@ -65,7 +66,7 @@ def test_target_directly_behind_fires_no_forward_banks(galaxy_red):
         def GetContainingSet(self): return ship.GetContainingSet()
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         sys_.StartFiring(_Behind())
@@ -82,7 +83,7 @@ def test_uncharged_banks_skipped(galaxy_red):
     target = _make_target_ahead(ship)
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = 0.0
+        _sm.put(bank, _charge_level=0.0)
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         sys_.StartFiring(target)

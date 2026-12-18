@@ -63,7 +63,7 @@ def test_realize_set_objects_caches_hull_pieces(monkeypatch):
     hl.realize_set_objects(sess, s, _FakeRenderer())
 
     assert ship in sess.ship_instances
-    assert hull_bounds.hull_piece_count(ship) == 2
+    assert len(ship.__dict__[hull_bounds._ATTR]) == 2
 
 
 def test_realize_session_caches_hull_pieces(monkeypatch):
@@ -80,5 +80,5 @@ def test_realize_session_caches_hull_pieces(monkeypatch):
     from engine.core.game import Game_GetCurrentGame
     player = Game_GetCurrentGame().GetPlayer()
     assert player is not None and player in session.ship_instances
-    assert hull_bounds.hull_piece_count(player) == 2, \
+    assert len(player.__dict__.get(hull_bounds._ATTR) or ()) == 2, \
         "the controller's realize path left the player with no hull pieces"

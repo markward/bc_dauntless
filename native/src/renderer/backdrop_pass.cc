@@ -15,7 +15,15 @@
 #include <cstdio>
 #include <fstream>
 
+namespace dauntless_procedural_sky { float star_scale(); }  // frame.cc
+
 namespace renderer {
+
+bool sky_uses_cubemap(bool bakeable, float star_scale) {
+    // A long lens (< 0.999) magnifies the 1024 px cubemap texels into blocks,
+    // so the sky draws per frame instead, with stars shrunk to stay pinpoints.
+    return bakeable && star_scale >= 0.999f;
+}
 
 BackdropPass::~BackdropPass() {
     // assets::Mesh / assets::Texture destructors release GL handles.
@@ -29,7 +37,7 @@ assets::Mesh* BackdropPass::ensure_sphere(int target_poly_count) {
     auto it = sphere_cache_.find(target_poly_count);
     if (it != sphere_cache_.end()) return it->second.get();
     assets::MeshCpu cpu = build_uv_sphere(target_poly_count);
-    assets::Mesh m = assets::upload_mesh(cpu);
+    assets::Mesh m = assets::upload_mesh_now(cpu);
     auto owned = std::make_unique<assets::Mesh>(std::move(m));
     auto* raw = owned.get();
     sphere_cache_.emplace(target_poly_count, std::move(owned));
@@ -60,7 +68,7 @@ assets::Texture* BackdropPass::ensure_texture(const std::string& path) {
             static_cast<std::streamsize>(size));
     try {
         assets::Image img = assets::decode_tga(bytes);
-        assets::Texture tex = assets::upload_image(img, /*generate_mipmaps=*/true);
+        assets::Texture tex = assets::upload_image_now(img, /*generate_mipmaps=*/true);
         auto owned = std::make_unique<assets::Texture>(std::move(tex));
         auto* raw = owned.get();
         texture_cache_.emplace(path, std::move(owned));
@@ -81,7 +89,8 @@ void BackdropPass::render(const std::vector<Backdrop>& backdrops,
     if (backdrops.empty()) return;
     const glm::mat4 view_no_t = glm::mat4(glm::mat3(camera.view_matrix()));
     draw_backdrops(backdrops, view_no_t, camera.proj_matrix(),
-                   pipeline, procedural, now_seconds);
+                   pipeline, procedural, now_seconds,
+                   ::dauntless_procedural_sky::star_scale());
 }
 
 void BackdropPass::draw_backdrops(const std::vector<Backdrop>& backdrops,
@@ -89,7 +98,8 @@ void BackdropPass::draw_backdrops(const std::vector<Backdrop>& backdrops,
                                   const glm::mat4& proj,
                                   Pipeline& pipeline,
                                   bool procedural,
-                                  float now_seconds) {
+                                  float now_seconds,
+                                  float star_scale) {
     auto& shader = pipeline.backdrop_shader();
     shader.use();
     shader.set_mat4("u_view_no_translation", view_no_translation);
@@ -136,6 +146,7 @@ void BackdropPass::draw_backdrops(const std::vector<Backdrop>& backdrops,
         shader.set_float("u_coverage", b.coverage);
         shader.set_float("u_seed", b.seed);
         shader.set_float("u_time", now_seconds);
+        shader.set_float("u_star_scale", star_scale);
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, tex ? tex->id() : 0);
@@ -187,8 +198,9 @@ bool BackdropPass::bake(const std::vector<Backdrop>& backdrops,
         const glm::mat4 view =
             glm::lookAt(glm::vec3(0.0f), kFaces[i].dir, kFaces[i].up);
         const glm::mat4 view_no_t = glm::mat4(glm::mat3(view));
+        // The cubemap is reused at every lens: never bake a long-lens scale.
         draw_backdrops(backdrops, view_no_t, proj, pipeline,
-                       /*procedural=*/true, now_seconds);
+                       /*procedural=*/true, now_seconds, /*star_scale=*/1.0f);
     }
     cubemap_.generate_mips();
 

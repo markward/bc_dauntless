@@ -91,7 +91,7 @@ def _children(menu):
     # The base STMenu has no GetFirstChild/GetNextChild (a while-loop over
     # them spins on a truthy _Stub); read the AddChild list the way
     # engine.appc.warp's own Set Course walk does.
-    return list(menu.__dict__.get("_children", []))
+    return list(menu.__dict__.get("_children", []))  # owned-guard: UI widget, not a subsystem
 
 
 def test_the_set_course_menu_offers_the_ona_system():

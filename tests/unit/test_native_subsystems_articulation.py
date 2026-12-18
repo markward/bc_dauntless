@@ -1,9 +1,15 @@
-"""The native articulation piece (phase 6 A1, Task 6; subsystem_step.h THE
-ARTICULATION PIECE): ``articulation.tick_ship``'s ``_rigless_key`` early-out
-decided by the native stage, so a rigless ship costs no Python call. A rigged
-ship, a ship never ticked, and a ship whose articulated-part generation moved
-since it was found rigless still run ``tick_ship``, unchanged.
+"""The articulation piece of the native subsystem stage (native App layer
+Stage 3c, Task 12; subsystem_step.h THE ARTICULATION PIECE,
+articulation_step.h): the Python ``articulation.tick_ship`` ported to C++
+(the Python one deleted in Stage 3e Task 11), run as each ship's last
+piece: a rigged ship's parts swing natively (its pose state owned by its
+C++ row since Task 13, read through the getters), a rigless one costs
+nothing, and a rig that
+appears or goes at runtime (a generation bump, as every ship spawn makes)
+is picked up or dropped with no Python step. Bit-exactness against the
+frozen oracle: tests/integration/test_native_articulation_differential.py.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import random
 
 import App
@@ -12,9 +18,10 @@ import pytest
 from engine.appc import articulated_part, articulation, effect_queue
 from engine.appc import native_combat as nc
 from engine.appc import native_subsystems
-from engine.appc.ship_iter import iter_non_rock_ships
+from tests.helpers.rosters import iter_non_rock_ships
 from engine.core import loop as game_loop
 from tests.helpers import bc_assets, headless_mission
+from tests.helpers import art_members
 
 SHIPS = 3
 
@@ -33,21 +40,10 @@ def _world(mp):
     random.seed(0)
     headless_mission.clear_in_flight()
     headless_mission.load("engine.dev_missions.combat_stress")
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    nc.configure({})
     ships = list(iter_non_rock_ships())
     assert len(ships) == SHIPS
     return ships
-
-
-def _spy(mp):
-    calls = []
-    real = articulation.tick_ship
-
-    def tick_ship(ship, dt, _real=real):
-        calls.append(ship.GetName())
-        return _real(ship, dt)
-    mp.setattr(articulation, "tick_ship", tick_ship)
-    return calls
 
 
 def _tick(n=1):
@@ -61,57 +57,68 @@ def _add_rig(leaf):
     part = articulated_part.ArticulatedPartProperty_Create("test wing")
     part.SetStateAngle("cruise", 10.0)
     part.SetStateAngle("red", 40.0)
-    App.g_kModelPropertyManager.RegisterLocalTemplate(part)
-    articulated_part.snapshot_for_leaf(leaf)
+    articulated_part.restore({**articulated_part.snapshot(), leaf: (part,)})
 
 
 def _rigged(ship):
     return bool(articulation.rig_for(articulation.leaf_for(ship)))
 
 
-def test_rigged_ship_still_runs_tick_ship(monkeypatch):
+def test_rigged_ships_swing_natively_and_rigless_ones_cost_nothing(
+        monkeypatch):
     ships = _world(monkeypatch)
-    calls = _spy(monkeypatch)
-    snap = dict(articulated_part._BY_LEAF)
+    snap = articulated_part.snapshot()
     leaves = [articulation.leaf_for(s) for s in ships]
     assert len(set(leaves)) >= 2, leaves
     _add_rig(leaves[0])
     try:
-        _check_rigged_vs_rigless(ships, calls)
+        rigged = [s for s in ships if _rigged(s)]
+        rigless = [s for s in ships if not _rigged(s)]
+        assert rigged and rigless, "the scene needs both kinds of ship"
+        native_subsystems.reset_counts()
+        _tick(4)
+        counts = native_subsystems.counts()
+        assert counts["articulation"] == 4 * len(rigged), counts
+        for ship in rigged:
+            # Its part is on its way (the getters read the owned native
+            # state), and the mirror's table says so.
+            assert "test wing" in art_members.poses(ship)
+            assert "test wing" in art_members.transitions(ship)
+            assert _h_row(ship)["has_posed_parts"] == 1
+        for ship in rigless:
+            # Never stepped (tick_ship's "no parts" return): the row's
+            # state has neither dict, and no pose table.
+            import _dauntless_host as _h
+            poses_set, trs_set, bad, poses, trs = _h.combat_art_state(
+                handle_of(ship))
+            assert (poses_set, trs_set, bad, poses, trs) == (
+                False, False, False, [], []), ship.GetName()
+            assert _h_row(ship)["has_posed_parts"] == 0
     finally:
         articulated_part.restore(snap)
 
 
-def _check_rigged_vs_rigless(ships, calls):
-    rigged = [s.GetName() for s in ships if _rigged(s)]
-    rigless = [s.GetName() for s in ships if not _rigged(s)]
-    assert rigged and rigless, "the scene needs both kinds of ship"
-    _tick(4)
-    for name in rigged:
-        assert calls.count(name) == 4, name
-    # A rigless ship runs once (tick_ship finds it rigless), then never.
-    for name in rigless:
-        assert calls.count(name) == 1, name
+def _h_row(ship):
+    import _dauntless_host as _h
+    return _h.combat_dump(handle_of(ship))
 
 
-def test_rig_added_at_runtime_starts_articulating(monkeypatch):
+def test_a_rig_added_or_removed_at_runtime_needs_no_python_step(
+        monkeypatch):
     ships = _world(monkeypatch)
-    calls = _spy(monkeypatch)
     ship = next(s for s in ships if not _rigged(s))
-    name = ship.GetName()
     _tick(3)
-    assert calls.count(name) == 1
     leaf = articulation.leaf_for(ship)
-    snap = dict(articulated_part._BY_LEAF)
+    snap = articulated_part.snapshot()
     try:
-        _add_rig(leaf)
+        _add_rig(leaf)          # a generation bump, as a ship spawn makes
         assert _rigged(ship)
         _tick(2)
-        assert calls.count(name) == 3
-        assert "test wing" in ship._articulation_poses or \
-            ship._articulation_transitions is not None
+        assert "test wing" in art_members.poses(ship)
+        moving = dict(art_members.poses(ship))
     finally:
         articulated_part.restore(snap)
-    # The rig is gone again: found rigless once more, then skipped.
+    # The rig is gone again: the part holds where it was, as tick_ship's
+    # "no parts" return left it.
     _tick(3)
-    assert calls.count(name) == 4
+    assert art_members.poses(ship) == moving

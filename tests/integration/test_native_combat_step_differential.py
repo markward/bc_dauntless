@@ -1,19 +1,23 @@
-"""The combat step with native can_detect is bit-identical to the Python
-(native combat phase 1a, Task 7; spec
-docs/superpowers/specs/2026-10-30-native-combat-step-design.md §3.2, §5).
+"""The native combat step is bit-identical to the kernels' frozen Python
+oracles (native combat phase 1a, Task 7; spec
+docs/superpowers/specs/2026-10-30-native-combat-step-design.md §3.2, §5;
+native App layer Stage 3b, Task 5: the reference arm is the oracles';
+hygiene slice 2.3: its fights are recorded vectors,
+tests/fixtures/fight_combat_step_vectors.json.gz, recorded at 2f384da93).
 
-Three fresh loads of combat_stress -- the Python reference
-(``DAUNTLESS_NATIVE_COMBAT=0``), native (``=1``) and native under the audit
-(``DAUNTLESS_NATIVE_AUDIT=1``) -- get the same seeded stream of operations,
-all through public SDK calls: sensors TurnOff / TurnOn / SetCondition /
-SetPowerPercentageWanted (fractional, so a sensor range is a product of
-inexact factors and its operand order shows), StartCloaking / StopCloaking,
-StartFiring / StopFiring. Every tick each
+A fresh load of combat_stress, native, is held to the recorded fight of
+the reference (K0, K2, K3 and K4 run by their frozen oracles where the
+engine runs the kernels, and the frozen Python damage path), which had the
+same seeded stream of operations, all through public SDK calls: sensors
+TurnOff / TurnOn / SetCondition / SetPowerPercentageWanted (fractional, so
+a sensor range is a product of inexact factors; the ring of ships stays
+inside every range, so the range's operand order is NOT shown here),
+StartCloaking / StopCloaking, StartFiring / StopFiring. Every tick each
 weapon's and weapon system's (IsFiring, target is None), every ship pair's
-lock-break latch, and the fired / torpedo-fired / hit events in order are
-compared with ``==``. Under the audit nothing may be recorded, per call or in
-the whole mirror (audited every tick, as GameLoop.tick does). Both native arms
-answer every dispatched query natively (no fallback), and their held-weapon
+lock-break latch, every ship's hull condition and shield faces (by
+``.hex()``), and the fired / torpedo-fired / hit events in order are held
+to the recording. The run answers every dispatched query natively
+(no fallback), and its held-weapon
 pumps and StartFiring taps run through K1 (phase 1b).
 
 Driven the host's way, without GameLoop.tick (AI draws on the unseeded
@@ -21,9 +25,10 @@ module ``random``): per frame, ops, N subsystem ticks, ops, then N combat
 ticks of host_loop._advance_weapons + host_loop._advance_combat (each one
 step_memo block), with a few ops between them, then the player's contact
 pass. With 6 ticks a frame, several combat steps run at the same final game
-time, so native answers must stay frozen exactly as long as the Python's
+time, so native answers must stay frozen exactly as long as the oracles'
 (review focus 4).
 """
+from tests.helpers import sub_members as _sm
 import random
 
 import pytest
@@ -40,25 +45,23 @@ from engine.appc import effect_queue
 from engine.appc import native_combat as nc
 from engine.appc import projectiles
 from engine.appc import sensor_contacts
-from engine.appc import sensor_detection as sd
 from engine.appc.ship_iter import iter_ships
 from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, effect_split, headless_mission
+from tests.helpers import event_posts
+from tests.helpers import fight_vectors as fv
 
 pytestmark = pytest.mark.skipif(
-    _h is None or not hasattr(_h, "combat_can_detect"),
+    _h is None or not hasattr(_h, "sensor_kernel_can_detect"),
     reason="native combat bindings not built")
 
 SHIPS = "6"
 TICKS = 600
 SEED = 20261031
 
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
-AUDIT = {"DAUNTLESS_NATIVE_AUDIT": "1"}
-ARMS = (("off", OFF), ("on", ON), ("audit", AUDIT))
+ON = {}
 
 
 @pytest.fixture(autouse=True)
@@ -78,8 +81,6 @@ def _groups(ship):
 
 class _Scene:
     def __init__(self, mp, env):
-        mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         mp.setenv("DAUNTLESS_COMBAT_SHIPS", SHIPS)
         nc.reset()
         App.g_kTimerManager._time = 0.0
@@ -90,7 +91,6 @@ class _Scene:
         step_memo.forget()
         # After the load: constructing a GameLoop re-reads the environment.
         nc.configure(env)
-        assert nc.enabled() is (env is not OFF)
         self.player = App.Game_GetCurrentPlayer()
         self.ships = list(iter_ships())
         assert len(self.ships) == int(SHIPS) + 1
@@ -128,7 +128,7 @@ class _Scene:
                     self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def _enemy_of(self, rng, ship):
         side = ship.GetName().startswith("Enemy")
@@ -166,20 +166,29 @@ class _Scene:
             self.op(rng)
 
     def record(self):
-        row = [(g.IsFiring(), g._target is None, g._held_target is None)
+        row = [(g.IsFiring(), _sm.get(g, '_target') is None, _sm.get(g, '_held_target') is None)
                for g in self.systems]
-        row += [(w.IsFiring(), getattr(w, "_target", None) is None)
+        row += [(w.IsFiring(), _sm.get(w, '_target', None) is None)
                 for w in self.weapons]
-        row += [sd._latched(a, b) for a in self.ships for b in self.ships
+        row += [_h.sensor_latched(a, b) for a in self.ships for b in self.ships
                 if a is not b]
+        # Every ship's hull condition and six shield faces, exact: what K2's
+        # sensor gate and arc check change (a bank that should have
+        # stopped deals one more pulse).
+        for s in self.ships:
+            hull, shields = s.GetHull(), s.GetShields()
+            row.append((_name(s), _t(s.IsDead()),
+                        None if hull is None
+                        else _t(float(hull.GetCondition())),
+                        None if shields is None else tuple(
+                            _t(float(shields.GetCurShields(f)))
+                            for f in range(6))))
         # Every torpedo and bolt in flight, in `_active` order, field by
         # field (the K1 differential's torp_row): the spawn's values -- made
         # at the boundary with native on (launch deferral) -- and its
         # flight since.
         row += [self.torp_row(t) for t in projectiles._active]
         self.log.append(row)
-        if nc.audit_enabled():
-            nc.audit_mirror()           # what GameLoop.tick does under audit
 
     def label(self, obj):
         """A ship's or weapon's name; a torpedo numbered by first sight, so
@@ -193,15 +202,18 @@ class _Scene:
         return _name(obj)
 
     def torp_row(self, t):
-        g = lambda name: getattr(t, name, None)  # noqa: E731
-        return (self.label(t), _vec(t.GetTranslate()), _vec(t._velocity),
+        g = lambda name: _sm.get(t, name, None)  # noqa: E731
+        return (self.label(t), _vec(t.GetTranslate()), _vec(_sm.get(t, '_velocity')),
                 self.label(g("_target_ship")), _vec(g("_target_offset")),
                 _t(g("_damage")), _t(g("_damage_radius_factor")),
                 _t(g("_ttl")), _t(g("_age")), _t(g("_guidance_lifetime")),
-                _t(g("_max_angular_accel")), self.label(t._source_ship),
+                _t(g("_max_angular_accel")), self.label(_sm.get(t, '_source_ship')),
                 t.GetContainingSet() is not None, _t(g("_is_disruptor")))
 
     def run(self, ticks_per_frame):
+        # The fight's damage only (Stage 7a: reset() keeps the mirror live,
+        # so the load's and realize's own condition writes count natively).
+        self.dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
         while self.tick < TICKS:
             self.ops(rng, rng.randint(0, 2))
@@ -256,87 +268,101 @@ def _vec(p):
     return repr(p)
 
 
+def _queued_tick(row):
+    """A queued row's tick: an event row's (kind, name, tick), a sound
+    row's ("sound", kind, bank, tick)."""
+    return row[3] if row[0] == "sound" else row[2]
+
+
+def _trace(run):
+    log, events, queued = run
+    # The scene fires no owned watcher (effect_split.Queued.assert_observed).
+    queued.assert_observed(owned=False)
+    tr = fv.Trace()
+    tr.per_tick("row", log)
+    tr.stream("events", events, 2)
+    tr.stream("queued", queued.rows, _queued_tick)
+    return tr
+
+
+def _arm(monkeypatch, env, ticks_per_frame):
+    """One fight: (log, events, queued), its counts, damage, effects and
+    scopes."""
+    with monkeypatch.context() as mp:
+        scopes = effect_split.Scopes(mp)
+        scene = _Scene(mp, env)
+        run = scene.run(ticks_per_frame)
+        counts = nc.counts()
+        end = nc.damage_counts()
+        base = scene.dmg_base
+        damage = {k: end[k] - base.get(k, 0) for k in end}
+        effects = effect_queue.counts()
+    return run, counts, damage, effects, scopes
+
+
+def _check_delivered(effects, scopes):
+    """The arm delivered its weapon events at the tick boundary."""
+    assert scopes.opened > 0, scopes.opened
+    assert effects["delivered"] > effects["damage"], effects
+    assert effects["skipped_gone"] == effects["failed"] == 0
+
+
 @pytest.mark.parametrize("ticks_per_frame", (1, 6))
-def test_combat_step_matches_python(monkeypatch, ticks_per_frame):
-    runs, counts, effects, scopes = {}, {}, {}, {}
-    failures = None
-    for name, env in ARMS:
-        with monkeypatch.context() as mp:
-            scopes[name] = effect_split.Scopes(mp)
-            runs[name] = _Scene(mp, env).run(ticks_per_frame)
-            if env is AUDIT:
-                failures = list(nc.audit_failures())
-            counts[name] = nc.counts()
-            effects[name] = effect_queue.counts()
-    ref_log, ref_events, ref_queued = runs["off"]
+def test_combat_step_holds_its_recorded_fight(monkeypatch, ticks_per_frame):
+    got = {}
+
+    def live():
+        got["on"] = _arm(monkeypatch, ON, ticks_per_frame)
+        return _trace(got["on"][0])
+
+    # tests/fixtures/fight_combat_step_vectors.json.gz: the reference arm's
+    # fight (the kernels' oracles) recorded at 2f384da93 while the two
+    # agreed (tests/helpers/fight_vectors.py; replay only).
+    fv.hold("combat_step", "tpf%d" % ticks_per_frame, live)
+    (log, events, queued), c, _damage, effects, scopes = got["on"]
+    assert len(log) == TICKS
     # Torpedoes flew, so the per-tick torpedo rows compared something.
-    assert any(isinstance(c, tuple) and str(c[0]).startswith("Torpedo@")
-               for row in ref_log for c in row), "no torpedo in flight"
-    kinds = {e[0] for e in ref_events + ref_queued.rows}
+    assert any(isinstance(r, tuple) and str(r[0]).startswith("Torpedo@")
+               for row in log for r in row), "no torpedo in flight"
+    kinds = {e[0] for e in events + queued.rows}
     assert {"fired", "hit"} <= kinds, kinds
-    assert any(r[0] == "fired" for r in ref_queued.rows)
-    for name in ("on", "audit"):
-        log, events, queued = runs[name]
-        assert len(log) == len(ref_log) == TICKS
-        for tick, (row, ref_row) in enumerate(zip(log, ref_log), start=1):
-            assert row == ref_row, "%s: state differs at tick %d" % (name, tick)
-        assert events == ref_events, name
-        effect_split.compare(ref_queued, queued, name)
+    assert any(r[0] == "fired" for r in queued.rows)
     # Firing banks were stopped, and their loop stops compared.
-    assert effect_split.stops(ref_queued) > 0, ref_queued.rows[:20]
-    assert failures == [], failures
-    # Both native arms delivered their weapon events at the tick boundary;
-    # the reference never opened the scope, so it queued only the damage
-    # kinds (native damage M2: both arms) and what K1's own sessions
-    # deferred (fire control is native in every arm: fire control native
-    # only, M9).
-    assert scopes["off"].opened == 0, scopes["off"].opened
-    assert effects["off"]["skipped_gone"] == effects["off"]["failed"] == 0
-    for name in ("on", "audit"):
-        assert scopes[name].opened > 0, (name, scopes[name].opened)
-        assert effects[name]["delivered"] > effects[name]["damage"], effects
-        assert effects[name]["skipped_gone"] == effects[name]["failed"] == 0
-    assert counts["off"]["native_calls"] == 0, counts
-    assert counts["off"]["k1_records"] > 0, counts      # M9: native K1
-    for name in ("on", "audit"):
-        assert counts[name]["native_calls"] > 0, counts
-        assert counts[name]["fallbacks"] == 0, counts
-        assert counts[name]["k1_records"] > 0, counts
-        # K1's round trips (plan 2026-11-01-native-combat-round-trips,
-        # Tasks 1-2) ran in both native arms: K1 walks under the audit too.
-        for key in ("walk_start", "beam_sustain", "idle_bank_stop"):
-            assert counts[name]["k1_logged"][key] > 0, (name, key, counts)
-        # Combat fire events Task 3: beam edges are K1's queue entries
-        # (FIRE_SOUND, WEAPON_FIRED), never FIRE records, and the
-        # boundary delivered them.
-        logged, entries = counts[name]["k1_logged"], counts[name]["k1_entries"]
-        assert logged["beam_edge"] > 0, (name, counts)
-        # ... and a tube's launch (launch deferral) is writes plus SPAWN,
-        # WEAPON_FIRED and AMMO_CONSUMED entries, never a FIRE record; a
-        # cannon's (Task 3) writes plus a SPAWN, whose delivery posts its
-        # ET_WEAPON_FIRED once the bolt exists.
-        launches = logged["tube_launch"] + logged["dumb_launch"]
-        # The equalities below would hold at 0 == 0: tubes really launched.
-        assert logged["tube_launch"] > 0, (name, counts)
-        assert entries["FIRE_SOUND"] == logged["beam_edge"], (name, counts)
-        assert entries["WEAPON_FIRED"] == logged["beam_edge"] + launches, (
-            name, counts)
-        assert entries["AMMO_CONSUMED"] == launches, (name, counts)
-        assert entries["SPAWN"] == launches + logged["pulse_launch"], (
-            name, counts)
-    # K2 stands down under the audit; with native on its resting contacts
-    # were queued for the drain and every one presented by the Python batch
-    # (spec 2026-11-02 §4.3-4.4): headless, no ship has an instance, so the
-    # drain presents none itself. No phaser system is switched off here
-    # (k2_logged_system_stop measured 0).
-    assert counts["on"]["k2_batched_contacts"] > 0, counts
+    assert effect_split.stops(queued) > 0, queued.rows[:20]
+    _check_delivered(effects, scopes)
+    assert c["native_calls"] > 0, c
+    assert c["fallbacks"] == 0, c
+    assert c["k1_records"] > 0, c
+    # K1's round trips (plan 2026-11-01-native-combat-round-trips,
+    # Tasks 1-2) ran.
+    for key in ("walk_start", "beam_sustain", "idle_bank_stop"):
+        assert c["k1_logged"][key] > 0, (key, c)
+    # Combat fire events Task 3: beam edges are K1's queue entries
+    # (FIRE_SOUND, WEAPON_FIRED), never FIRE records, and the boundary
+    # delivered them.
+    logged, entries = c["k1_logged"], c["k1_entries"]
+    assert logged["beam_edge"] > 0, c
+    # ... and a tube's launch (launch deferral) is writes plus SPAWN,
+    # WEAPON_FIRED and AMMO_CONSUMED entries, never a FIRE record; a
+    # cannon's (Task 3) writes plus a SPAWN, whose delivery posts its
+    # ET_WEAPON_FIRED once the bolt exists.
+    launches = logged["tube_launch"] + logged["dumb_launch"]
+    # The equalities below would hold at 0 == 0: tubes really launched.
+    assert logged["tube_launch"] > 0, c
+    assert entries["FIRE_SOUND"] == logged["beam_edge"], c
+    assert entries["WEAPON_FIRED"] == logged["beam_edge"] + launches, c
+    assert entries["AMMO_CONSUMED"] == launches, c
+    assert entries["SPAWN"] == launches + logged["pulse_launch"], c
+    # K2's resting contacts were queued for the drain and every one
+    # presented by the drain itself (Stage 9+10 Task E1; headless no ship
+    # has an instance, so each is the hull flash with no anchor). No phaser
+    # system is switched off here (k2_logged_system_stop measured 0).
+    assert c["k2_batched_contacts"] > 0, c
     # Native damage Task 4: every damage pulse applied in the walk, none
-    # handed back as a CONTACT record.
-    assert counts["on"]["k2_native_pulses"] > 0, counts
-    assert counts["on"]["k2_pulse_python"] == 0, counts
-    assert counts["on"]["k2_present_native"] == 0, counts
-    assert counts["on"]["k2_present_python"] == \
-        counts["on"]["k2_batched_contacts"], counts
-    assert counts["audit"]["k2_batched_contacts"] == 0, counts
-    print("native-combat-step counts (tpf=%d):" % ticks_per_frame, counts,
-          "events:", len(ref_events), "queued:", len(ref_queued.rows))
+    # refused (Stage 3b: the pulse_* refusals).
+    assert c["k2_native_pulses"] > 0, c
+    assert not any(c["k2_refusals"].values()), c
+    assert c["k2_present_python"] == 0, c
+    assert c["k2_present_native"] == c["k2_batched_contacts"], c
+    print("native-combat-step counts (tpf=%d):" % ticks_per_frame, c,
+          "events:", len(events), "queued:", len(queued.rows))

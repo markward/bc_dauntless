@@ -63,12 +63,13 @@ void TransformStore::near_indices_sized(const std::uint32_t* handles,
     }
 }
 
-void TransformStore::proximity_report(const std::uint32_t* anchors,
-                                      const std::uint32_t* objects,
-                                      const double* r2,
-                                      const std::uint8_t* want, std::size_t n,
-                                      std::size_t start,
-                                      std::vector<std::uint32_t>& out) const {
+std::size_t TransformStore::proximity_report(const std::uint32_t* anchors,
+                                             const std::uint32_t* objects,
+                                             const double* r2,
+                                             const std::uint8_t* want,
+                                             std::size_t n, std::size_t start,
+                                             std::vector<std::uint32_t>& out) const {
+    const std::size_t before = out.size();
     for (std::size_t k = start; k < n; ++k) {
         const std::uint8_t w = want[k];
         if (w == 2) {
@@ -89,6 +90,7 @@ void TransformStore::proximity_report(const std::uint32_t* anchors,
         const bool inside = dx * dx + dy * dy + dz * dz <= r2[k];
         if (inside == (w == 0)) out.push_back(static_cast<std::uint32_t>(k));
     }
+    return out.size() - before;
 }
 
 void sweep_candidates(const double* starts, const double* seg_lens,

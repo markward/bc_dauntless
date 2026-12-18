@@ -13,8 +13,9 @@ raw. Every test places one item in each of three sets:
 import pytest
 
 import App
+import _dauntless_host as _h
 import engine.host_loop as host_loop
-from engine.appc import explosion_lights, hit_vfx, projectiles
+from engine.appc import explosion_lights, hit_vfx, native_combat, projectiles
 from engine.appc.lens_flare import LensFlare_Create, aggregate_lens_flares_for_renderer
 from engine.appc.math import TGPoint3
 from engine.appc.planet import Planet, Sun
@@ -34,7 +35,7 @@ def _isolate():
         App.g_kSetManager.ClearRenderedSet()
         projectiles._active.clear()
         explosion_lights.reset()
-        hit_vfx._active.clear()
+        hit_vfx.reset()
         host_loop._note_camera_eye(None)
     _clear()
     yield
@@ -58,6 +59,12 @@ def world():
 
 def _shifted(p, off):
     return (p[0] + off[0], p[1] + off[1], p[2] + off[2])
+
+
+def _vfx_feeds():
+    """The native VFX feeds in doubles (_h.vfx_feeds_debug:
+    shockwaves, warp-in flashes, params, hit VFX, explosion lights)."""
+    return _h.vfx_feeds_debug()
 
 
 A, B, C = (1.0, 2.0, 3.0), (4.0, 5.0, 6.0), (7.0, 8.0, 9.0)
@@ -252,7 +259,7 @@ def test_explosion_lights_by_frame(world):
     _dying_ship(ona2, "b", B)
     _dying_ship(other, "c", C)
     explosion_lights.advance(1.0 / 60.0)
-    out = host_loop._build_explosion_light_render_data()
+    out = _vfx_feeds()[4]
     got = [e["position"] for e in out]
     assert len(got) == 2
     assert A in got
@@ -266,11 +273,14 @@ def test_explosion_lights_by_frame(world):
 # ── hit VFX ─────────────────────────────────────────────────────────────────
 
 def test_hit_vfx_by_frame(world):
+    import _dauntless_host as _h
     ona1, ona2, other, off = world
-    hit_vfx.spawn(TGPoint3(*A), pSet=ona1, instance_id=3)
+    iid = _h.create_instance(0)
+    hit_vfx.spawn(TGPoint3(*A), pSet=ona1, instance_id=iid)
     hit_vfx.spawn(TGPoint3(*B), pSet=ona2)
     hit_vfx.spawn(TGPoint3(*C), pSet=other)
-    out = host_loop._build_hit_vfx_render_data()
+    out = _vfx_feeds()[3]
+    _h.destroy_instance(iid)
     got = [e["position"] for e in out]
     assert len(got) == 2
     assert A in got
@@ -284,11 +294,12 @@ def test_a_hull_hit_records_the_ships_set(world, monkeypatch):
     ship = App.ShipClass_Create()
     ship.SetName("S")
     ona2.AddObjectToSet(ship, "S")
-    hit_feedback._hull_impact_visual(
-        ship=ship, point=TGPoint3(*B), normal=None,
-        severity=hit_feedback.Severity.HULL, weapon_type="phaser",
-        absorbed_hull=1.0, ship_instances=None)
-    (entry,) = hit_vfx._active
+    from tests.helpers.hit_present_spy import present
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    present(ship=ship, source=None, point=TGPoint3(*B), normal=None,
+            damage=1.0, absorbed_hull=1.0, weapon_type="phaser",
+            ship_instances=None)
+    (entry,) = hit_vfx.snapshot()
     assert entry["set"] is ona2
 
 
@@ -420,7 +431,7 @@ def test_shockwaves_by_frame(world):
         shockwaves.spawn(TGPoint3(*A), 1.0, 5.0, pSet=ona1)
         shockwaves.spawn(TGPoint3(*B), 2.0, 5.0, pSet=ona2)
         shockwaves.spawn(TGPoint3(*C), 3.0, 5.0, pSet=other)
-        out = host_loop._build_shockwave_render_data()
+        out = _vfx_feeds()[0]
     finally:
         shockwaves.reset()
     by_r = {e["max_radius"]: e["world_center"] for e in out}
@@ -431,21 +442,22 @@ def test_shockwaves_by_frame(world):
         assert set(e) == {"world_center", "max_radius", "age", "lifetime", "tint"}
 
 
-def test_a_breach_shockwave_records_the_ships_set(world, monkeypatch):
-    from engine.appc import shockwaves, warp_core_breach
+def test_a_breach_shockwave_records_the_ships_set(world):
+    """The native detonation (Stage 9+10 Task C3) spawns into the native
+    shockwave table with the ship's containing set (its owned reference)."""
+    from engine.appc import shockwaves
+    from engine.appc.subsystems import PowerSubsystem
     ona1, ona2, *_ = world
     ship = App.ShipClass_Create()
     ship.SetName("Doomed")
+    ship.SetPowerSubsystem(PowerSubsystem("Core"))
     ona2.AddObjectToSet(ship, "Doomed")
-    seen = []
-    monkeypatch.setattr(shockwaves, "spawn",
-                        lambda c, r, l, pSet=None: seen.append(pSet))
-    monkeypatch.setattr(ship, "GetPowerSubsystem", lambda: object())
-    import engine.appc.subsystems as subs
-    monkeypatch.setattr(subs, "subsystem_world_position",
-                        lambda core, s: TGPoint3(*B))
-    warp_core_breach.detonate(ship)
-    assert seen == [ona2]
+    shockwaves.reset()
+    try:
+        _h.dq_breach_detonate(ship)
+        assert [e["set"] for e in shockwaves.render_data()] == [ona2]
+    finally:
+        shockwaves.reset()
 
 
 # ── (3) world-anchored particles ────────────────────────────────────────────
@@ -469,7 +481,7 @@ def test_world_anchored_particles_by_frame(world):
         _world_smoke(ona1, A)
         _world_smoke(ona2, B)
         _world_smoke(other, C)
-        got = [d["emit_pos"] for d in host_loop._build_particle_render_data({})]
+        got = [d["emit_pos"] for d in _h.particles_feed_debug()]
     finally:
         P.reset()
     assert len(got) == 2
@@ -479,7 +491,8 @@ def test_world_anchored_particles_by_frame(world):
 
 def test_a_particle_on_an_unrealized_ship_is_placed_by_the_ships_set(world):
     """The wreck-site branch: an emit-from ship with no render instance --
-    every ship in a left-behind set -- is drawn at its GetWorldLocation."""
+    every ship in a left-behind set -- is drawn at its store position (its
+    GetWorldLocation)."""
     from engine.appc import particles as P
     ona1, ona2, other, off = world
     P.reset()
@@ -491,7 +504,7 @@ def test_a_particle_on_an_unrealized_ship_is_placed_by_the_ships_set(world):
             s.SetTranslateXYZ(*xyz)
             c = _world_smoke(pSet, (0.0, 0.0, 0.0))
             c.SetEmitFromObject(s)
-        got = [d["emit_pos"] for d in host_loop._build_particle_render_data({})]
+        got = [d["emit_pos"] for d in _h.particles_feed_debug()]
     finally:
         P.reset()
     assert len(got) == 2
@@ -501,20 +514,28 @@ def test_a_particle_on_an_unrealized_ship_is_placed_by_the_ships_set(world):
 
 def test_instance_attached_particles_pass_through_untouched(world):
     """Resolved in C++ through inst->world (particle_pass.cc:185-189): the
-    body-frame emit_pos must not be shifted."""
+    body-frame emit_pos must not be shifted. The instance is the ship row's
+    (Stage 9+10 D3), which the session map owns."""
+    import _dauntless_host as _h
     from engine.appc import particles as P
+    from tests.helpers import fake_instances
     ona1, *_ = world
     P.reset()
+    iid = _h.create_instance(0)
     try:
         s = App.ShipClass_Create()
         s.SetName("a")
         ona1.AddObjectToSet(s, "a")
+        fake_instances.make({s: iid})
         c = _world_smoke(ona1, (0.0, 1.0, 0.0))
         c.SetEmitFromObject(s)
-        (d,) = host_loop._build_particle_render_data({s: 7})
+        (d,) = _h.particles_feed_debug()
     finally:
         P.reset()
-    assert d["instance_id"] == 7
+        fake_instances.make({})
+        _h.destroy_instance(iid)
+    assert (d["instance_id"].index, d["instance_id"].generation) == \
+        (iid.index, iid.generation)
     assert d["emit_pos"] == (0.0, 1.0, 0.0)
 
 
@@ -534,33 +555,61 @@ class _ChunkRenderer:
         pass
 
 
+def _chunk_mesh_origin(c):
+    """loc - R . centroid from the chunk's native record (the mesh origin
+    the native chunk tick pushes; Stage 11+12 Task C2)."""
+    import _dauntless_host as _h
+    from engine.appc.math import TGMatrix3
+    row = _h.chunk_row(c)
+    rot = TGMatrix3()
+    rot.set_from_tuple(row[1])
+    off = TGPoint3(*row[10])
+    off.MultMatrixLeft(rot)
+    loc = row[0]
+    return TGPoint3(loc[0] - off.x, loc[1] - off.y, loc[2] - off.z)
+
+
 def test_debris_chunks_by_frame(world, monkeypatch):
+    """The native chunk tick (Stage 11+12 Task C2) pushes each chunk in the
+    VIEWED set's coordinates: its pushes read back through its render
+    observer (the matrix's translation column)."""
+    import _dauntless_host as _h
     from engine.appc import debris_chunk as dc
+    from engine.systems import frames
     ona1, ona2, other, off = world
-    monkeypatch.setattr(host_loop, "_world_matrix_from",
-                        lambda o, rot, scale: (o.x, o.y, o.z))
-    r = _ChunkRenderer()
-    dc.clear(r)
+    seen = _ChunkRenderer()
+    dc.clear(True)
     try:
         chunks = []
-        for iid, (pSet, name, xyz) in enumerate(
-                ((ona1, "a", A), (ona2, "b", B), (other, "c", C)), start=1):
+        for pSet, name, xyz in ((ona1, "a", A), (ona2, "b", B),
+                                (other, "c", C)):
             s = App.ShipClass_Create()
             s.SetName(name)
             pSet.AddObjectToSet(s, name)
             s.SetTranslateXYZ(*xyz)
-            chunks.append(dc.spawn(iid, s, 100, (0.0, 0.0, 0.0), 0.5,
-                                   parent_mass=100.0, parent_occupied_cells=1000))
-        origins = {c.iid: c._mesh_origin() for c in chunks}
-        dc.tick(0.0, r)
+            chunks.append(dc.spawn(_h.create_instance(0), s, 100,
+                                   (0.0, 0.0, 0.0), 0.5, parent_mass=100.0,
+                                   parent_occupied_cells=1000))
+        origins = [_chunk_mesh_origin(c) for c in chunks]
+
+        def observed(name, iid, value):
+            if name == "set_world_transform":
+                seen.set_world_transform(iid, (value[3], value[7], value[11]))
+            elif name == "set_visible":
+                seen.set_visible(iid, value)
+        _h.chunks_set_render_observer(observed)
+        _h.frame_view_set(frames.viewing_set())
+        _h.chunks_tick(0.0)
     finally:
-        dc.clear(r)
-    oa, ob = origins[1], origins[2]
-    assert r.transforms[1] == (oa.x, oa.y, oa.z)
-    assert 1 not in r.visible, "a same-set chunk makes no visibility call"
-    assert r.transforms[2] == pytest.approx(_shifted((ob.x, ob.y, ob.z), off))
-    assert 3 not in r.transforms
-    assert r.visible[3] is False
+        _h.chunks_set_render_observer(None)
+        dc.clear(True)
+    a, b, c = (ch.iid for ch in chunks)
+    oa, ob = origins[0], origins[1]
+    assert seen.transforms[a] == (oa.x, oa.y, oa.z)
+    assert a not in seen.visible, "a same-set chunk makes no visibility call"
+    assert seen.transforms[b] == pytest.approx(_shifted((ob.x, ob.y, ob.z), off))
+    assert c not in seen.transforms
+    assert seen.visible[c] is False
 
 
 def _severing_ship(pSet, name, xyz):

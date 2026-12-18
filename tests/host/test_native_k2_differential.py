@@ -1,7 +1,9 @@
-"""K2 beams are bit-identical to the Python `cb.phasers` step in a fight with
-REAL render instances (native combat phase 2, Task 6; plan
+"""K2 beams are bit-identical to the frozen Python `cb.phasers` step in a
+fight with REAL render instances (native combat phase 2, Task 6; plan
 docs/superpowers/plans/2026-10-31-native-combat-k2-beams.md; spec §7; map
-§8.3.1).
+§8.3.1; native App layer Stage 3b, Task 5: the reference arm is the
+oracles'; hygiene slice 2.3: its fights are recorded vectors,
+tests/fixtures/fight_k2_vectors.json.gz, recorded at 2f384da93).
 
 The 1a/1b differentials are headless: `ship_instances` is None, so every
 beam lands on its aim point (no hull trace, no sphere tier), and no hull box
@@ -15,8 +17,10 @@ instance, seeds its radius from the model and caches its shield hull box
 TrackedInstances, so K2 traces natively through the renderer's own compiled
 trace.
 
-Two fresh loads -- Python (``DAUNTLESS_NATIVE_COMBAT=0``) and native
-(``=1``) -- get the same seeded stream of public operations: fire, re-target,
+A fresh load, native, is held to the recorded fight of the reference (K0,
+K2, K3 and K4 run by their frozen oracles where the engine runs the
+kernels), which had the same seeded stream of public operations: fire,
+re-target,
 stop, single fire, systems off and on, damaged banks, ships moved and
 turned, shields off and on, cloaks started and stopped, a subsystem locked on
 a ship OTHER than the one fired at, Manual Aim on, moved and off, banks lit
@@ -31,26 +35,28 @@ beat (a lock astern, mid-beam: the partial pulse); a phaser system off for a
 stretch.
 
 RENDER SYNC. The trace reads `g_world` as last synced, not the sim pose
-(map §1.4, §8.3.9). Both arms sync at the same point of the same frame
+(map §1.4, §8.3.9). Every arm synced at the same point of the same frame
 sequence: at the top of each frame every realized ship's instance is set to
 host_loop's own `_ship_world_matrix` (what the realize path pushes); the
 ops that follow in that frame (moves, turns) are seen by the sim at once but
 by the trace only at the next frame's sync, so the trace runs on a stale
 pose for the rest of the frame, as it does live in a catch-up frame.
 
-After every tick the two arms compare (floats by .hex(), every other value
-with its type): every phaser bank's `_dwell`, `_firing`, `_target` and
+After every tick the native arm is held to the recorded reference (floats
+by .hex(), every other value with its type; the trace is _trace's): every phaser bank's `_dwell`, `_firing`, `_target` and
 `_beam_on_countdown`; every phaser system's held-fire state; every ship's
 death flag, hull condition and six shield faces; the ordered call log of
 every bank and phaser-system StopFiring that runs with a bank firing (an
-idle one is logged writes, round trips Tasks 2-3), every
-hit_feedback.beam_contact (all arguments, and the shields_block it acted on;
-a shielded one stands out of the compare for the shield hit it makes),
-every hit VFX spawn and shield hit those make -- and every shield splash the
-K2 drain presents natively, from its capture (all arguments: the
-presentation, round trips Task 5; per tick as a multiset, since K2 presents
-resting contacts after the step's last record -- spec 2026-11-02 §4.4, §5,
-Q1)
+idle one is logged writes, round trips Tasks 2-3), every resting
+contact's inputs (the deleted hit_feedback.beam_contact's arguments, and
+the shields_block it acted on, from the native drain's "k2_rest" report
+(the recording's from the oracle's rest_contact hook):
+k3_fight.spy_rest_contacts; a shielded one
+stands out of the compare), every hit VFX spawn and shield hit the hits
+make (the presentation, round trips Task 5; per tick as a multiset, since
+K2 presents resting contacts after the step's last record -- spec
+2026-11-02 §4.4, §5, Q1; what a REST presents is held by R11's vectors
+since Stage 9+10 Task E1 cut the oracle's rest presentation)
 and every hit as its HIT_PRESENT delivers it (all inputs: K2 applies its
 damage pulses in the walk, native damage Task 4); and the full ordered event
 log,
@@ -66,6 +72,8 @@ Task 4: no BANK_STOP / SYSTEM_STOP record), a lock on another ship, Manual Aim o
 target and a posed ship (walked natively, and a lock on it aimed natively:
 posed parts, Task 4) -- and end with a clean mirror audit.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 import os
 import random
@@ -90,10 +98,8 @@ from engine import host_loop  # noqa: E402
 from engine.appc import articulation  # noqa: E402
 from engine.appc import combat  # noqa: E402
 from engine.appc import effect_queue  # noqa: E402
-from engine.appc import hit_feedback  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import part_pose  # noqa: E402
-from engine.appc import passive_state  # noqa: E402
 from engine.appc import sensor_contacts  # noqa: E402
 from engine.appc import weapon_subsystems as ws  # noqa: E402
 from engine.appc.events import WeaponHitEvent  # noqa: E402
@@ -105,17 +111,21 @@ from engine.core.loop import TICK_DELTA  # noqa: E402
 from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from tests.helpers import effect_split, headless_mission  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
+from tests.helpers.attr_view import AttrView  # noqa: E402
 from tests.helpers.k3_fight import (  # noqa: E402
-    capture_native_shield_hits, compare_calls, contact_row, presented,
-    spy_hits, spy_presentation)
+    capture_native_shield_hits, contact_row, presented,
+    spy_hits, spy_presentation, spy_rest_contacts)
+from tests.helpers import event_posts  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
+from tests.helpers import ship_members
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 GALAXY_NIF = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy"
               / "Galaxy.nif")
 
 TICKS = 600
 SEED = 20261031
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+ON = {}
 # A ship's sensors have no range (it detects nothing, so StartFiring holds
 # nothing) until its sensors' power comes up at 1.0 s of game time: the
 # opening volley is after that.
@@ -192,12 +202,10 @@ def _t(v):
 
 def _seed_every_rng(seed):
     """Every RNG a fight draws on (the K1 differential's list)."""
-    from engine.appc import collision_avoidance
     from engine.appc import presentation_rng
     from engine.appc.math import reset_random_unit_vector_rng
     random.seed(seed)
     App.g_kSystemWrapper.SetRandomSeed(seed)
-    collision_avoidance._rng.seed(collision_avoidance._AVOID_RNG_SEED)
     reset_random_unit_vector_rng()
     presentation_rng.reset()
 
@@ -224,14 +232,13 @@ def _k1_stop() -> bool:
     Task 4 too. They log those, a firing bank's included, and queue its
     LOOP_STOP (no Python call natively), so the compared call log leaves
     them to the per-tick record and the queued list (a stop Python makes
-    there in the native arm -- a ship or weapon a kernel hands back -- is
-    left out in both arms alike)."""
+    there -- a ship or weapon a kernel hands back -- is left out of the
+    log, as it was when the recorded reference ran)."""
     f = sys._getframe(2)
     while f is not None:
         if f.f_code.co_name in ("_pump_held_weapons", "update_weapons",
                                 "run_k1", "_phaser_step_ship",
-                                "_phaser_step_bank", "run_k2",
-                                "_advance_weapons"):
+                                "_phaser_step_bank", "_advance_weapons"):
             return True
         f = f.f_back
     return False
@@ -246,42 +253,32 @@ class _Tally:
         self.scene = scene
         self.n = {}
         self.kinds = None
-        self.last_stop = None
         self.firing = set()
 
     def bump(self, key, by=1):
         self.n[key] = self.n.get(key, 0) + by
 
     def __call__(self):
-        # Which banks fire before the call: a pulse CONTACT whose bank no
-        # longer fires was stopped in this call -- the arc fail's stop,
-        # logged since combat fire events Task 4 (no BANK_STOP before it).
-        self.firing = {b.__dict__.get("_nslot") for b in self.scene.banks
-                       if b.__dict__.get("_firing")}
+        # Which banks fire before the call: a pulse whose bank no longer
+        # fires was stopped in this call (the arc fail's stop, a logged
+        # write).
+        self.firing = {handle_of(b) for b in self.scene.banks
+                       if _sm.get(b, '_firing', None)}
         rec = self.orig()
         if self.kinds is None:
             k = _h.combat_k2_kinds()
             self.kinds = {v: name for name, v in k.items()}
         kind = self.kinds[rec[0]]
         self.bump(kind)
-        if kind == "BANK_STOP":
-            self.last_stop = rec[1]
-            return rec
-        if kind == "ASK":
-            return rec
-        if kind == "CONTACT":
-            self.contact(rec[1:15])
         self.pulses()
-        self.last_stop = None
         return rec
 
     def pulses(self):
         """The damage pulses the kernel applied in its walk since the last
         record (native damage Task 4: no CONTACT record), each tallied as a
         pulse of its bank, target and ship."""
-        reg = nc._registry
         for bh, th, bubble, tier in _h.combat_k2_last_hits():
-            bank, target = reg.get(bh), reg.get(th)
+            bank, target = nc.row_object(bh), nc.row_object(th)
             self.bump("native_pulse")
             self.bump("tier:" + tier)
             if bubble:
@@ -289,34 +286,26 @@ class _Tally:
             self.objects(bh, bank, target, bank.GetParentShip(), 1.0)
 
     def drain(self):
-        """Wraps combat_k2_drain: the resting contacts queued for the drain,
-        each tallied as it is handed over (after DONE, before Python
-        presents it)."""
-        entries = self.orig_drain()
-        for e in entries:
+        """Wraps combat_k2_drain: the resting contacts queued for the drain
+        (combat_k2_rests, TEST-ONLY), each tallied before the drain
+        presents it (every one natively since Stage 9+10 Task E1)."""
+        for e in _h.combat_k2_rests():
             self.bump("queued_contact")
             self.contact(e[:14])
-        return entries
+        return self.orig_drain()
 
     def native(self, item):
-        """A rest the drain presented natively (its capture,
-        capture_native_shield_hits): a shielded resting contact, tallied by
-        what its bank, target and ship say (the capture has no trace tier or
-        bubble)."""
-        bh, th = item[0], item[1]
-        reg = nc._registry
-        bank, target = reg.get(bh), reg.get(th)
+        """A shield splash the drain presented (capture_native_shield_hits);
+        its contact is tallied with the queue (drain)."""
         self.bump("native_contact")
-        self.bump("shields:True")
-        self.objects(bh, bank, target, bank.GetParentShip(), 0.0)
 
     def contact(self, c):
         """One contact's fields, CONTACT's layout from `bank` to
         `flush_dwell` (a CONTACT record's, or a drained rest's)."""
         (bh, th, sh, _yh, _e, _tp, _dist, _aim, _impact, normal, tier,
          bubble, shields, flush) = c
-        reg = nc._registry
-        bank, target, ship = reg.get(bh), reg.get(th), reg.get(sh)
+        bank, target = nc.row_object(bh), nc.row_object(th)
+        ship = nc.row_object(sh)
         self.bump("tier:" + tier)
         if bubble is not None:
             self.bump("bubble")
@@ -328,19 +317,18 @@ class _Tally:
         """The branches a contact's bank, target and ship show."""
         if flush > 0.0:
             self.bump("pulse")
-            if self.last_stop == bh or (bh in self.firing
-                                        and not bank.__dict__.get("_firing")):
+            if bh in self.firing and not _sm.get(bank, '_firing', None):
                 self.bump("arc_fail_pulse")
-        elif bank.__dict__.get("_beam_on_countdown", 0.0) > 0.0:
+        elif _sm.get(bank, '_beam_on_countdown', 0.0) > 0.0:
             self.bump("windup_contact")
         if ship.is_using_target_offset():
             self.bump("manual_on")
         else:
             self.bump("manual_off")
-            lock = ship.__dict__.get("_target_subsystem")
+            lock = ship_members.get(ship, "_target_subsystem", None)
             if lock is not None and lock.GetParentShip() is not target:
                 self.bump("lock_other_ship")
-        if bank.__dict__["_arc_width_lo"] > bank.__dict__["_arc_width_hi"]:
+        if _sm.get(bank, '_arc_width_lo') > _sm.get(bank, '_arc_width_hi'):
             self.bump("reversed_arc")
         if (RIG_FROM <= self.scene.tick < RIG_TO
                 and ship.GetName() == RIG_SHIP
@@ -356,18 +344,10 @@ class _Tally:
 
 class _Scene:
     """combat_stress, loaded fresh and realized on the real host, with the
-    native switch set after the load; the op stream, the per-tick record,
-    the call log and the event log."""
-
-    # Record the RAW passive asleep flag of each bank (only meaningful with
-    # K0 stood down: K0 puts no weapon to sleep, so with it running the flag
-    # differs by design and the record keeps "asleep while NOT at rest"
-    # instead; as the K1 differential).
-    raw_asleep = False
+    arm's kernels (or their oracles) set after the load; the op stream, the
+    per-tick record, the call log and the event log."""
 
     def __init__(self, mp, r, env):
-        mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         # Radii come from the models (realize), as live: not the headless
         # mission's nominal 4 GU.
         mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)
@@ -391,14 +371,13 @@ class _Scene:
         self.ships = list(iter_ships())
         assert len(self.ships) == 9
         assert all(s in self.session.ship_instances for s in self.ships)
-        assert all(getattr(s, "_shield_hull_box", None) is not None
+        assert all(ship_members.get(s, "_shield_hull_box", None) is not None
                    for s in self.ships)
         face = random.Random(SEED + 2)
         for ship in self.ships:
             self.face(ship, self._enemy_of(face, ship))
         step_memo.forget()
         nc.configure(env)
-        assert nc.enabled() is (env is ON)
         self.native = env is ON
         self.systems = [s.GetPhaserSystem() for s in self.ships
                         if s.GetPhaserSystem() is not None]
@@ -429,8 +408,8 @@ class _Scene:
             self.tally = _Tally(self)
             self.tally.orig = _h.combat_k2_next
             self.tally.orig_drain = _h.combat_k2_drain
-            mp.setattr(_h, "combat_k2_next", self.tally)
-            mp.setattr(_h, "combat_k2_drain", self.tally.drain)
+            _driver_hook(mp, "k2.next", self.tally)
+            _driver_hook(mp, "k2.drain", self.tally.drain)
             capture_native_shield_hits(mp, self.tally.native)
 
     def close(self):
@@ -441,14 +420,13 @@ class _Scene:
     def _spy(self, mp):
         bank_stop = ws.PhaserBank.StopFiring
         sys_stop = ws.PhaserSystem.StopFiring
-        beam_contact = hit_feedback.beam_contact
 
         def bank_spy(bank, _orig=bank_stop):
             # A FIRING bank's stop only: a stop of a bank not firing is pure
             # field writes, which K1 logs with no call (round trips Task 2);
             # its effect is in the per-tick record. Nor one of K1's: K1 logs
             # a firing bank's stop too (combat fire events Task 3).
-            if bank.__dict__.get("_firing") and not _k1_stop():
+            if _sm.get(bank, '_firing', None) and not _k1_stop():
                 self.calls.append(("bank_stop", self.tick, self.label(bank)))
             return _orig(bank)
 
@@ -456,8 +434,8 @@ class _Scene:
             # A stop with a bank FIRING only: an offline system whose banks
             # are all idle is stopped with logged writes and no call (round
             # trips Task 3); its effect is in the per-tick record.
-            if any(b.__dict__.get("_firing")
-                   for b in sys_.__dict__.get("_children", ())) \
+            if any(_sm.get(b, '_firing', None)
+                   for b in _sm.get(sys_, '_children', ())) \
                     and not _k1_stop():
                 self.calls.append(("system_stop", self.tick,
                                    self.label(sys_)))
@@ -468,10 +446,11 @@ class _Scene:
                 acted = kw["shields_block"]
             else:
                 acted = bool(combat.shields_block(kw["ship"]))
-            # A shielded contact on a target with an instance id is a
-            # ShieldedContact: its shield hit stands for it in the compare
-            # (the drain presents most of them natively, with no
-            # beam_contact call; spec 2026-11-02 §4.4).
+            # A resting contact's inputs (Stage 9+10 Task E1: the oracle's
+            # rest_contact hook, the native drain's "k2_rest" report;
+            # k3_fight.spy_rest_contacts). A shielded contact on a target
+            # with an instance id is a ShieldedContact: left out of the
+            # compared log (as in the recorded reference).
             self.calls.append(contact_row((
                 "beam_contact", self.tick, self.label(kw["ship"]),
                 self.label(kw["source"]), _t(kw["point"]), _t(kw["normal"]),
@@ -482,16 +461,16 @@ class _Scene:
                 # acted on is compared above); every other kwarg must match.
                 sorted(k for k in kw if k != "shields_block")), acted,
                 kw["ship_instances"], kw["ship"]))
-            return beam_contact(**kw)
 
         mp.setattr(ws.PhaserBank, "StopFiring", bank_spy)
         mp.setattr(ws.PhaserSystem, "StopFiring", sys_spy)
         # (K0 has no override guard, phase 6 A2: the bank spy does not make
         # it stand down; a drained bank's stop is logged natively.)
-        mp.setattr(hit_feedback, "beam_contact", contact_spy)
+        spy_rest_contacts(mp, contact_spy,
+                          ship_instances=self.session.ship_instances)
         # Every hit as its HIT_PRESENT delivers it (native damage Task 4:
         # K2 applies a pulse in its walk, with no combat.apply_hit call --
-        # and a spy ON it would be obeyed, the pulse handed back).
+        # and a spy ON it is not obeyed since Stage 3b).
         spy_hits(mp, self.calls, lambda: self.tick, self.label, _t)
         # What the contacts and hits PRESENT (every hit VFX spawn and shield
         # hit, with their arguments), in the same log: a resting contact is
@@ -515,7 +494,7 @@ class _Scene:
                 self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def label(self, obj):
         """A ship's, subsystem's or bank's name; anything else numbered by
@@ -589,7 +568,7 @@ class _Scene:
             system = rng.choice(self.systems)
             ship = system.GetParentShip()
             foes = [f for f in self._foes(ship)
-                    if f is not system.__dict__.get("_held_target")]
+                    if f is not _sm.get(system, '_held_target', None)]
             if foes:
                 ship.SetTargetSubsystem(rng.choice(_subsystems(
                     rng.choice(foes))))
@@ -616,9 +595,9 @@ class _Scene:
             ship = b.GetParentSubsystem().GetParentShip()
             target = self._enemy_of(rng, ship)
             if target is not None and not ship.IsDead():
-                b._target = target
-                b._firing = True
-                b._beam_on_countdown = ws.BEAM_ON_DELAY_S
+                _sm.put(b, _target=target)
+                _sm.put(b, _firing=True)
+                _sm.put(b, _beam_on_countdown=ws.BEAM_ON_DELAY_S)
         elif kind == "shields_off":
             shields = rng.choice(self.ships).GetShields()
             if shields is not None:
@@ -703,7 +682,7 @@ class _Scene:
         system = ship.GetPhaserSystem()
         if not system.IsOn():
             system.TurnOn()
-        if system.__dict__.get("_fire_held"):
+        if _sm.get(system, '_fire_held', None):
             # A held trigger's pump would stop banks it did not light.
             system.StopFiring()
         R = ship.GetWorldRotation()
@@ -712,8 +691,8 @@ class _Scene:
             bank = next(system.GetWeapon(i)
                         for i in range(system.GetNumWeapons())
                         if system.GetWeapon(i).GetName() == bank_name)
-            assert bank._arc_width_lo > bank._arc_width_hi
-            f, u = TGPoint3(*_xyz(bank._direction)), TGPoint3(*_xyz(bank._up))
+            assert _sm.get(bank, '_arc_width_lo') > _sm.get(bank, '_arc_width_hi')
+            f, u = TGPoint3(*_xyz(_sm.get(bank, '_direction'))), TGPoint3(*_xyz(_sm.get(bank, '_up')))
             f.MultMatrixLeft(R)
             u.MultMatrixLeft(R)
             r = (f.y * u.z - f.z * u.y, f.z * u.x - f.x * u.z,
@@ -724,12 +703,12 @@ class _Scene:
                 c.x + d * (math.cos(yaw) * f.x + math.sin(yaw) * r[0]),
                 c.y + d * (math.cos(yaw) * f.y + math.sin(yaw) * r[1]),
                 c.z + d * (math.cos(yaw) * f.z + math.sin(yaw) * r[2]))
-            if not bank._firing and not target.IsDead():
-                bank._target = target
-                bank._firing = True
+            if not _sm.get(bank, '_firing') and not target.IsDead():
+                _sm.put(bank, _target=target)
+                _sm.put(bank, _firing=True)
                 # Beam on: the rig is about where the strip emits, and its
                 # window is shorter than the beam-on delay (no contact).
-                bank._beam_on_countdown = 0.0
+                _sm.put(bank, _beam_on_countdown=0.0)
 
     def arc_beat(self):
         """A scripted arc-fail flush (Review Focus 5): the player faces a foe
@@ -768,10 +747,10 @@ class _Scene:
         if self.tick in (OFF_FROM, OFF_FROM + 10) and not ship.IsDead():
             target = next((f for f in self._foes(ship)), None)
             bank = system.GetWeapon(0)
-            if target is not None and not bank._firing:
-                bank._target = target
-                bank._firing = True
-                bank._beam_on_countdown = ws.BEAM_ON_DELAY_S
+            if target is not None and not _sm.get(bank, '_firing'):
+                _sm.put(bank, _target=target)
+                _sm.put(bank, _firing=True)
+                _sm.put(bank, _beam_on_countdown=ws.BEAM_ON_DELAY_S)
         if self.tick == OFF_FROM:
             system.TurnOff()
         elif self.tick == OFF_TO:
@@ -815,45 +794,36 @@ class _Scene:
         target.SetTranslateXYZ(p.x, p.y, p.z)
         if not system.IsOn():
             system.TurnOn()
-        if not bank._firing:
-            bank._target = target
-            bank._firing = True
+        if not _sm.get(bank, '_firing'):
+            _sm.put(bank, _target=target)
+            _sm.put(bank, _firing=True)
             # Beam already on: the rig is about the point-blank geometry, and
             # a bank still in its delay has no contact (it is shorter than
             # the delay).
-            bank._beam_on_countdown = 0.0
+            _sm.put(bank, _beam_on_countdown=0.0)
 
     # ── Record ───────────────────────────────────────────────────────────────
 
     def record(self):
         row = []
         for b in self.banks:
-            d = b.__dict__
+            d = AttrView(b)
             # `_firing` and `_beam_on_countdown` are what a bank's idle
             # StopFiring writes; since round trips Tasks 2-3 K1's idle stops
             # and K2's offline stops LOG them (no call), so this row is where
             # those writes are compared.
-            # A missed wake (passive weapons): asleep while NOT at rest. A
-            # `_firing` write, logged or not, wakes a sleeping bank
-            # (WakeField). K0 runs on the native arm (this scene's spies
-            # patch the stock PhaserBank / PhaserSystem StopFiring, which
-            # K0's guard looks for since it logs a drained bank's stop: the
-            # spy world re-takes K0's stock snapshot, see _spy) and puts no
-            # weapon to sleep (spec 2026-11-02-native-weapon-state-design.md §4.3),
-            # so the RAW flag differs by design; it is compared with K0
-            # stood down (test_k2_matches_python_with_k0_stood_down).
-            asleep = passive_state.is_asleep(b)
+            # The former missed-wake column: always False since weapon
+            # sleep went (Stage 3b), kept so the rows keep their shape.
             row.append((self.label(b), _t(d.get("_dwell")),
                         _t(d.get("_firing")), self.label(d.get("_target")),
                         _t(d.get("_beam_on_countdown")),
-                        asleep if self.raw_asleep else
-                        asleep and not b._passive_at_rest()))
+                        False))
         for g in self.systems:
             # What an offline stop writes (round trips Task 3: logged), and
             # whether `_target_list` is a NEW object since the last record
             # (StopFiring writes a new `[]` every tick, empty or not; the
             # previous object is held, so its id is never reused).
-            d = g.__dict__
+            d = AttrView(g)
             lst = d.get("_target_list")
             new = lst is not self.lists.get(id(g))
             self.lists[id(g)] = lst
@@ -882,6 +852,9 @@ class _Scene:
                                                   host_loop.BC_MODEL_SCALE))
 
     def run(self, ops, ticks_per_frame, ticks=TICKS, before_tick=None):
+        # The fight's damage only (Stage 7a: reset() keeps the mirror live,
+        # so the load's and realize's own condition writes count natively).
+        dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
         instances = self.session.ship_instances
         # About one op every six ticks, at any tpf.
@@ -920,10 +893,10 @@ class _Scene:
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert not _h.combat_k2_open()
         self.counts = nc.counts()
+        end = nc.damage_counts()
+        self.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}
         self.effects = effect_queue.counts()
         return self
 
@@ -935,52 +908,64 @@ OPS = (("fire",) * 8 + ("lock_other",) * 3 + ("light",) * 3
           "move", "face", "turn", "turn"))
 
 
-def _compare(ref, nat):
-    assert len(ref.log) == len(nat.log)
-    for tick, (a, b) in enumerate(zip(ref.log, nat.log), start=1):
-        assert len(a) == len(b)
-        for x, y in zip(a, b):
-            assert x == y, "tick %d differs:\n python %r\n native %r" % (
-                tick, x, y)
-    compare_calls(ref.calls, nat.calls)
-    for i, (x, y) in enumerate(zip(ref.events, nat.events)):
-        assert x == y, "event %d differs:\n python %r\n native %r" % (i, x, y)
-    assert len(ref.events) == len(nat.events)
-    effect_split.compare(ref.queued, nat.queued)
-    # The native arm's were delivered at the tick boundary; the reference
-    # never opened the scope, so its K0 and K2 producers acted at once and
-    # it queued only the damage kinds (native damage M2: both arms) and
-    # what K1's own sessions deferred (fire control is native in both arms:
-    # fire control native only, M9).
-    e = nat.effects
+def _trace(scene):
+    """What the comparison compared of one arm, as a fight_vectors.Trace:
+    the per-tick record, the calls (compare_calls' view), the event log,
+    the queued rows. The scene fires no owned watcher
+    (effect_split.Queued.assert_observed)."""
+    scene.queued.assert_observed(owned=False)
+    tr = fv.Trace()
+    tr.per_tick("row", scene.log)
+    tr.calls(scene.calls)
+    tr.stream("events", scene.events, 3)
+    tr.stream("queued", scene.queued.rows, 3)
+    return tr
+
+
+def _check_arm(arm):
+    """The arm delivered its weapon events at the tick boundary."""
+    e = arm.effects
     assert e["delivered"] > e["damage"], e
     assert e["skipped_gone"] == e["failed"] == 0, e
-    assert nat.scopes.opened > 0, nat.scopes.opened
-    assert ref.scopes.opened == 0, ref.scopes.opened
-    assert ref.effects["skipped_gone"] == ref.effects["failed"] == 0, \
-        ref.effects
-    assert nat.audit == [], nat.audit
-    assert ref.counts.get("k2_records", 0) == 0, ref.counts
+    assert arm.scopes.opened > 0, arm.scopes.opened
+
+
+def _fight(monkeypatch, r, env, ticks_per_frame, ops, ticks, before_tick,
+           setup):
+    with monkeypatch.context() as mp:
+        scene = _Scene(mp, r, env)
+        try:
+            if setup is not None:
+                setup(scene, mp)
+            return scene.run(ops, ticks_per_frame, ticks=ticks,
+                             before_tick=before_tick)
+        finally:
+            scene.close()
+
+
+def _native(monkeypatch, r, case, ticks_per_frame, ops=OPS, ticks=TICKS,
+            before_tick=None, setup=None, extra=None):
+    """The native fight, held to `case` of
+    tests/fixtures/fight_k2_vectors.json.gz: the reference arm's fight (the
+    kernels' frozen oracles) recorded at 2f384da93 while the two agreed
+    (tests/helpers/fight_vectors.py; replay only). `extra(scene)`: more
+    values the case holds, read after the fight."""
+    got = {}
+
+    def live():
+        got["nat"] = _fight(monkeypatch, r, ON, ticks_per_frame, ops, ticks,
+                            before_tick, setup)
+        tr = _trace(got["nat"])
+        if extra is not None:
+            tr.at_end("extra", extra(got["nat"]))
+        return tr
+
+    fv.hold("k2", case, live)
+    nat = got["nat"]
+    _check_arm(nat)
     assert nat.counts["k2_records"] > 0, nat.counts
-    assert nat.counts["k2_python_steps"] == 0, nat.counts
-
-
-def _both(monkeypatch, r, ticks_per_frame, ops=OPS, ticks=TICKS,
-          before_tick=None, setup=None):
-    runs = []
-    for env in (OFF, ON):
-        with monkeypatch.context() as mp:
-            scene = _Scene(mp, r, env)
-            try:
-                if setup is not None:
-                    setup(scene, mp)
-                runs.append(scene.run(ops, ticks_per_frame, ticks=ticks,
-                                      before_tick=before_tick))
-            finally:
-                scene.close()
-    ref, nat = runs
-    _compare(ref, nat)
-    return ref, nat
+    assert not any(nat.counts["k2_refusals"].values()), nat.counts
+    return nat
 
 
 def _calls(scene, kind):
@@ -990,24 +975,25 @@ def _calls(scene, kind):
 # ── The differential ─────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
-def test_k2_matches_python_with_real_instances(monkeypatch, host,
-                                               ticks_per_frame):
+def test_k2_holds_its_recorded_fight_with_real_instances(monkeypatch, host,
+                                                   ticks_per_frame):
     t0 = time.perf_counter()
-    ref, nat = _both(monkeypatch, host, ticks_per_frame)
+    nat = _native(monkeypatch, host, "host/tpf%d" % ticks_per_frame,
+                  ticks_per_frame)
     # Firing banks were stopped, and their loop stops compared.
-    assert effect_split.stops(ref.queued) > 0, ref.queued.rows[:20]
+    assert effect_split.stops(nat.queued) > 0, nat.queued.rows[:20]
     elapsed = time.perf_counter() - t0
     n = nat.tally.n
-    reasons = nat.counts["k2_python_reasons"]
-    print("\nk2 host differential (tpf=%d): %.1f s for 2 x %d ticks; "
+    reasons = nat.counts["k2_refusals"]
+    print("\nk2 host differential (tpf=%d): %.1f s for %d ticks; "
           "records %r; presentation calls %d (vfx %d, shield hits %d); "
           "counts %r" % (ticks_per_frame, elapsed, TICKS, n,
-                         presented(ref.calls), len(_calls(ref, "vfx")),
-                         len(_calls(ref, "shield_hit")), nat.counts))
-    # K0 stepped the weapons on the native arm (its guard does not hand a
-    # ship back for the StopFiring spies; see record()).
+                         presented(nat.calls), len(_calls(nat, "vfx")),
+                         len(_calls(nat, "shield_hit")), nat.counts))
+    # K0 stepped the weapons on the native arm (no override guard: the
+    # StopFiring spies are not honoured; see record()), refusing nothing.
     assert nat.counts["k0_steps"] > 0, nat.counts
-    assert nat.counts["k0_python_reasons"]["override"] == 0, nat.counts
+    assert not any(nat.counts["k0_refusals"].values()), nat.counts
     # Every branch the scene is built for happened in the kernel.
     for key in ("tier:mesh", "tier:sphere", "bubble", "pulse",
                 "arc_fail_pulse", "lock_other_ship",
@@ -1017,33 +1003,31 @@ def test_k2_matches_python_with_real_instances(monkeypatch, host,
     # A bank still in its beam-on delay has not reached its target: no
     # contact (the beam lands as the delay ends; stbc-oracle duels).
     assert n.get("windup_contact", 0) == 0, n
-    # A firing bank's stop -- the walk's and an off system's -- is logged
-    # writes plus its LOOP_STOP (combat fire events Task 4): no BANK_STOP or
-    # SYSTEM_STOP record (both only for a stop the kernel cannot log).
+    # A firing bank's stop -- the walk's and an off system's -- is a row
+    # write plus its LOOP_STOP entry (combat fire events Task 4). No
+    # BANK_STOP or SYSTEM_STOP record exists since Stage 3b (the kernel
+    # returns only DONE); the zero check below is a guard on a stale build.
     assert n.get("BANK_STOP", 0) == n.get("SYSTEM_STOP", 0) == 0, n
     assert nat.counts["k2_logged_bank_stop"] > 0, nat.counts
     assert nat.counts["k2_logged_firing_system_stop"] > 0, nat.counts
     assert nat.counts["k2_entries"]["LOOP_STOP"] > 0, nat.counts
-    # Resting contacts were queued for the drain (spec 2026-11-02 §4.3):
-    # the shield splashes presented by the drain itself (compared through
-    # its capture), the rest returned and presented by the Python batch;
-    # offline stops with every bank idle were logged writes; a CONTACT
-    # record is a pulse.
-    assert nat.counts["k2_present_native"] == n["native_contact"] > 0, (
-        nat.counts, n)
-    assert nat.counts["k2_present_python"] > 0, nat.counts
-    assert nat.counts["k2_batched_contacts"] == (
-        n["queued_contact"] + n["native_contact"]), (nat.counts, n)
-    assert nat.counts["k2_present_python"] == n["queued_contact"], (
-        nat.counts, n)
+    # Resting contacts were queued for the drain (spec 2026-11-02 §4.3) and
+    # every one presented by the drain itself (Stage 9+10 Task E1), the
+    # shield splashes among them seen through its capture; offline stops
+    # with every bank idle were logged writes; a CONTACT record is a pulse.
+    assert n.get("native_contact", 0) > 0, n
+    assert nat.counts["k2_present_native"] == n["queued_contact"] \
+        == nat.counts["k2_batched_contacts"] > 0, (nat.counts, n)
+    assert nat.counts["k2_present_python"] == 0, nat.counts
     assert nat.counts["k2_present_gone"] == 0, nat.counts
+    assert nat.counts["k2_present_unpresentable"] == 0, nat.counts
     assert nat.counts["k2_logged_system_stop"] > 0, nat.counts
     # Every damage pulse was applied in the walk (native damage Task 4): no
     # CONTACT record, none handed back.
     assert n.get("CONTACT", 0) == 0, n
     assert n["pulse"] == n["native_pulse"] == \
         nat.counts["k2_native_pulses"] > 0, (n, nat.counts)
-    assert nat.counts["k2_pulse_python"] == 0, nat.counts
+    assert not any(nat.counts["k2_refusals"].values()), nat.counts
     # K1's round trips ran under the beams: walks started with no record and
     # lit beams sustained as logged writes (Tasks 1-2). K1's idle bank stop
     # is NOT asserted here: this scene rarely has one (measured 19 at tpf 1,
@@ -1051,38 +1035,23 @@ def test_k2_matches_python_with_real_instances(monkeypatch, host,
     logged = nat.counts["k1_logged"]
     assert logged["walk_start"] > 0 and logged["beam_sustain"] > 0, logged
     # The presentation was compared, shield hits and hull VFX both.
-    assert _calls(ref, "shield_hit") and _calls(ref, "vfx"), presented(
-        ref.calls)
+    assert _calls(nat, "shield_hit") and _calls(nat, "vfx"), presented(
+        nat.calls)
     # The posed ship and the lock on it: native (posed parts, Task 4; they
     # were posed_ship and ASK aim_point before).
-    assert reasons["posed_ship"] == 0, reasons
     assert reasons["part_stale"] == 0, reasons
+    assert reasons["aim_point"] == 0, reasons
     assert nat.counts["k2_posed"]["banks"] > 0, nat.counts
     assert nat.counts["k2_posed"]["lock_aims"] > 0, nat.counts
     assert n.get("point_blank", 0) > 0, n         # the F7 rig
     assert n.get("reversed_arc", 0) > 0, n        # the F8 rig
     # ... and the effects reached the world.
-    assert _calls(ref, "hit_present") and _calls(ref, "beam_contact")
-    hits = [e for e in ref.events if e[0] == App.ET_WEAPON_HIT]
+    assert _calls(nat, "hit_present") and _calls(nat, "beam_contact")
+    hits = [e for e in nat.events if e[0] == App.ET_WEAPON_HIT]
     assert hits and all(e[4] is not None for e in hits)
 
 
-def test_k2_matches_python_with_k0_stood_down(monkeypatch, host):
-    """K0 stood down (native_combat.k0_weapons answers False, as an audit
-    makes it: the passive walk runs on both arms and sleeps at-rest banks),
-    so the RAW asleep flag is compared: a wake one of K2's C-applied writes
-    misses (a `_firing` stored without waking its sleeping bank) shows as a
-    difference. The default differential runs K0 on the native arm."""
-    monkeypatch.setattr(nc, "k0_weapons", lambda ships, dt: False)
-    monkeypatch.setattr(_Scene, "raw_asleep", True)
-    ref, nat = _both(monkeypatch, host, 1)
-    assert nat.counts["k0_steps"] == 0, nat.counts
-    banks = [r[5] for rows in ref.log for r in rows
-             if len(r) == 6 and isinstance(r[5], bool)]
-    assert True in banks and False in banks, "no bank slept"
-
-
-def test_no_host_bindings_matches_python(monkeypatch, host):
+def test_no_host_bindings_holds_its_recorded_fight(monkeypatch, host):
     """host_io._h None (Ruling C2, item 3) with REAL instances: Python's
     ray_trace_mesh then traces nothing, so every beam on a realized hull
     takes the sphere tier, though the kernel's installed hooks could still
@@ -1093,7 +1062,8 @@ def test_no_host_bindings_matches_python(monkeypatch, host):
     def setup(scene, mp):
         mp.setattr(host_io, "_h", None)
 
-    ref, nat = _both(monkeypatch, host, 4, ticks=300, setup=setup)
+    nat = _native(monkeypatch, host, "no_host_bindings", 4, ticks=300,
+                  setup=setup)
     n = nat.tally.n
     assert n.get("tier:sphere", 0) > 0 and n.get("tier:mesh", 0) == 0, n
 
@@ -1139,7 +1109,7 @@ def test_handler_kills_target_mid_volley(monkeypatch, host):
     it, later kills it, each at a tick's boundary (native damage M2: before,
     in the middle of a step): the banks of the next step must see it
     shieldless and moved, then dead (a firing bank stops; a banked flush is
-    dropped), exactly as the Python step does."""
+    dropped), exactly as the oracle's step does."""
 
     on_dead = {}
 
@@ -1149,8 +1119,8 @@ def test_handler_kills_target_mid_volley(monkeypatch, host):
             # Banks still firing on the dead target as each step begins.
             on_dead[scene.native, scene.tick - scene.killed_at] = sum(
                 1 for b in scene.banks
-                if b.__dict__.get("_firing")
-                and b.__dict__.get("_target") is scene.ship(KILL_TARGET))
+                if _sm.get(b, '_firing', None)
+                and _sm.get(b, '_target', None) is scene.ship(KILL_TARGET))
         if scene.tick == VOLLEY_AT + 1:
             target = scene.ship(KILL_TARGET)
             for g in scene.systems:
@@ -1180,18 +1150,25 @@ def test_handler_kills_target_mid_volley(monkeypatch, host):
             _HANDLER.clear()
         mp.setattr(scene, "close", lambda _c=scene.close: (remove(), _c()))
 
-    ref, nat = _both(monkeypatch, host, 4, ops=ops, ticks=KILL_AT + 60,
-                     before_tick=before_tick, setup=setup)
-    py, native = stats
-    assert native == py and "changed" in py and "killed" in py, stats
+    def extra(scene):
+        # The handler's tallies and the banks still on the dead target,
+        # this arm's (the comparison held them alike in both arms).
+        return {"handler": stats[-1],
+                "on_dead": {n: on_dead.get((scene.native, n))
+                            for n in (1, 2)}}
+
+    nat = _native(monkeypatch, host, "handler_kill", 4, ops=ops,
+                  ticks=KILL_AT + 60, before_tick=before_tick, setup=setup,
+                  extra=extra)
+    native = stats[-1]
+    assert "changed" in native and "killed" in native, stats
     # Work followed each handler in the same step.
     for kind, key in (("handler_change", "changed"),
                       ("handler_kill", "killed")):
-        i = next(i for i, c in enumerate(ref.calls) if c[0] == kind)
-        assert ref.calls[i + 1][1] == py[key], ref.calls[i:i + 3]
+        i = next(i for i, c in enumerate(nat.calls) if c[0] == kind)
+        assert nat.calls[i + 1][1] == native[key], nat.calls[i:i + 3]
     # The kill lands at the boundary (native damage M2, M5), so no bank
     # meets a target dying mid-walk any more: the banks still on it begin
-    # the next step firing and that step stops them, in both arms.
-    for native in (False, True):
-        assert on_dead[native, 1] > 0 and on_dead[native, 2] == 0, on_dead
-    assert ref.ship(KILL_TARGET).IsDead()
+    # the next step firing and that step stops them.
+    assert on_dead[True, 1] > 0 and on_dead[True, 2] == 0, on_dead
+    assert nat.ship(KILL_TARGET).IsDead()

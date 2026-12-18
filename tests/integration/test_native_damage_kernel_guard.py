@@ -34,6 +34,7 @@ from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
 from tests.helpers import bc_assets, headless_mission
+from tests.helpers.driver_hooks import hook as _driver_hook
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_k2_next"),
@@ -55,7 +56,6 @@ def _needs_assets_and_hermetic_mods(monkeypatch, tmp_path):
 
 
 def test_no_kernel_hands_damage_back(monkeypatch):
-    monkeypatch.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     monkeypatch.setenv("DAUNTLESS_COMBAT_SHIPS", SHIPS)
     nc.reset()
     App.g_kTimerManager._time = 0.0
@@ -64,8 +64,8 @@ def test_no_kernel_hands_damage_back(monkeypatch):
     headless_mission.load("engine.dev_missions.combat_stress")
     host_loop._reset_sensor_state()
     step_memo.forget()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._h.combat_live()
     player = App.Game_GetCurrentPlayer()
     ships = list(iter_ships())
     assert len(ships) == int(SHIPS) + 1
@@ -83,7 +83,7 @@ def test_no_kernel_hands_damage_back(monkeypatch):
         tally[kinds[rec[0]]] = tally.get(kinds[rec[0]], 0) + 1
         return rec
 
-    monkeypatch.setattr(_h, "combat_k2_next", next_spy)
+    _driver_hook(monkeypatch, "k2.next", next_spy)
     handed = {"k3_hits": 0}
     update_all = projectiles.update_all
 
@@ -94,10 +94,8 @@ def test_no_kernel_hands_damage_back(monkeypatch):
 
     monkeypatch.setattr(projectiles, "update_all", update_spy)
 
-    # Constructing a GameLoop re-reads the environment.
-    monkeypatch.setenv("DAUNTLESS_NATIVE_COMBAT", "1")
     loop = game_loop.GameLoop()
-    assert nc.enabled()
+    assert nc._h.combat_live()
     random.seed(SEED)
     for tick in range(TICKS):
         loop.tick()
@@ -119,17 +117,14 @@ def test_no_kernel_hands_damage_back(monkeypatch):
     print("k3:", {k: v for k, v in c.items() if k.startswith("k3_")})
 
     # Pulses and torpedo hits really happened, in the kernels.
-    pulses = tally.get("CONTACT", 0) + c.get("k2_native_pulses", 0)
-    hits = (handed["k3_hits"] + c.get("k3_native_hits", 0)
-            + c.get("k3_hit_python", 0))
+    pulses = c.get("k2_native_pulses", 0)
+    hits = handed["k3_hits"] + c.get("k3_native_hits", 0)
     assert pulses > 0 and hits > 0, (pulses, hits)
-    assert c["k2_python_steps"] == 0, c
-    assert c["k3_python_steps"] == 0, c
-    # The guard: no damage pulse comes back as a record, no torpedo hit is
-    # handed to Python.
-    assert tally.get("CONTACT", 0) == 0, tally
+    assert not any(c["k3_refusals"].values()), c
+    # The guard: every K2 session is one DONE record (Stage 3b), no damage
+    # pulse refused, no torpedo hit handed to Python.
+    assert set(tally) == {"DONE"}, tally
     assert handed["k3_hits"] == 0, handed
-    assert c["k3_hit_python"] == 0, c
-    assert c["k2_pulse_python"] == 0, c
+    assert not any(c["k2_refusals"].values()), c
     assert c["k2_native_pulses"] > 0 and c["k3_native_hits"] > 0, c
     assert dmg["fallbacks"] == 0, dmg

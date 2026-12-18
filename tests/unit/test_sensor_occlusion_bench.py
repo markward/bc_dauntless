@@ -7,6 +7,7 @@ overhead stays within budget rather than reasoning about it -- see
 task-2-brief.md step 4: if the ratio ever exceeds 3.0, that is a STOP
 condition for raising the budget, not a license to.
 """
+from tests.helpers import sub_members as _sm
 import random
 import time
 
@@ -20,7 +21,10 @@ from tests.helpers.rocks import make_major_rock, occlusion_enabled
 
 # Occlusion ships default On, but this benchmark measures ITS overhead, so it
 # enables it explicitly rather than riding on the default.
-pytestmark = pytest.mark.usefixtures("occlusion_enabled")
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+pytestmark = pytest.mark.usefixtures("occlusion_enabled",
+                                     "no_sensor_refusals")
 
 N_SHIPS = 30
 N_ROCKS = 54
@@ -33,8 +37,8 @@ def _ship(s, rng, name):
     ship.SetTranslateXYZ(rng.uniform(-SPAN, SPAN), rng.uniform(-SPAN, SPAN),
                           rng.uniform(-SPAN, SPAN))
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(2000.0)
     ship.SetSensorSubsystem(sensors)
     s.AddObjectToSet(ship, name)

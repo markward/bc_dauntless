@@ -20,21 +20,11 @@ from engine.appc.ai import (
     ArtificialIntelligence, ConditionalAI, PlainAI, PriorityListAI,
     TGCondition,
 )
-import pytest
 
 from engine.appc import ai_driver
-from tests.helpers import ai_walker_oracle as oracle
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
-
-
-@pytest.fixture(autouse=True, params=["python", "native"])
-def walker(request, monkeypatch):
-    """Both condition evaluations: the frozen Python walker's (the test
-    oracle, installed over ai_driver) and the native one."""
-    if request.param == "python":
-        oracle.install(monkeypatch)
-    return request.param
+from tests.helpers import ai_fields
 
 
 class _Leaf:
@@ -53,7 +43,7 @@ class _Leaf:
 
 def _conditional(eval_fn, cond, leaf):
     plain = PlainAI(ShipClass(), "leaf")
-    plain._script_instance = leaf
+    ai_fields.set(plain, "_script_instance", leaf)
     c = ConditionalAI(ShipClass(), "C")
     c.SetContainedAI(plain)
     c.AddCondition(cond)
@@ -105,13 +95,13 @@ def test_a_directly_written_condition_status_re_picks_the_branch():
     (no SetStatus, so no handler runs): the refresh reads it anyway."""
     cond_high = TGCondition()
     cond_low = TGCondition()
-    cond_low._status = 1
+    ai_fields.set(cond_low, "_status", 1)
     leaf_high, leaf_low = _Leaf(), _Leaf()
     pl = PriorityListAI(ShipClass(), "PL")
     pl.AddAI(_conditional(_always_active, cond_high, leaf_high), 1)
     pl.AddAI(_conditional(_always_active, cond_low, leaf_low), 2)
     tick_ai(pl, game_time=0.0)
     assert (leaf_high.calls, leaf_low.calls) == (0, 1)
-    cond_high._status = 1
+    ai_fields.set(cond_high, "_status", 1)
     tick_ai(pl, game_time=0.1)
     assert (leaf_high.calls, leaf_low.calls) == (1, 1)

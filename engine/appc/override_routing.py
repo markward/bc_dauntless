@@ -13,11 +13,16 @@ import shutil
 from engine import mods as _mods
 from engine.appc import hardpoint_override_writer as _writer
 from engine.appc import mod_hardpoint_writer as _mod_writer
+from engine.core.ids import TGObject, implements
 
 _PATH = os.path.join(os.path.dirname(__file__), "hardpoint_overrides.py")
 
 
 def hardpoint_leaf_for_ship(ship) -> "str | None":
+    if isinstance(ship, TGObject) and not implements(ship, "GetScript"):
+        # No ship script (TGObject's catch-all used to answer a stub here,
+        # whose import then failed: None too; Stage 4d R1).
+        return None
     getter = getattr(ship, "GetScript", None)
     if getter is None:
         return None
@@ -25,6 +30,14 @@ def hardpoint_leaf_for_ship(ship) -> "str | None":
         script_name = getter()
     except Exception:
         return None
+    return hardpoint_leaf_for_script(script_name)
+
+
+def hardpoint_leaf_for_script(script_name) -> "str | None":
+    """The HardpointFile leaf the ship script `script_name` names in its
+    GetShipStats (SDK script code), or None (no name, any error). The
+    native articulation leaf_for hands it the name ObjectClass's C GetScript
+    returns (Ruling OVR-1: a patched GetScript is not consulted there)."""
     if not script_name:
         return None
     try:

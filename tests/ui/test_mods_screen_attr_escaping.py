@@ -72,7 +72,7 @@ const payload = {
           era: null, role: null, species: null, playable: null, editable: true,
           ticked: false, missing: [], conflict: '' }
     ],
-    mods: [{ name: 'My "Cool" Mod', ships: 2, classes: 2 }],
+    mods: [{ name: 'My "Cool" Mod', ships: 2, classes: 2, open: true }],
     species: ['Bird "of" Prey'],
     stock_classes: [],
     eras: [{ id: 'tos', tag: 'TOS', name: 'The Original Series' }],
@@ -95,8 +95,13 @@ sandbox.msPick(
 );
 const speciesMenuHtml = elements['ms-menu'].innerHTML;
 
+payload.mods[0].open = false;
+sandbox.msRender();
+const closedTableHtml = elements['ms-table'].innerHTML;
+
 process.stdout.write(JSON.stringify({
     tableHtml: tableHtml,
+    closedTableHtml: closedTableHtml,
     variantMenuHtml: variantMenuHtml,
     speciesMenuHtml: speciesMenuHtml
 }));
@@ -171,3 +176,15 @@ def test_no_raw_double_quote_survives_inside_any_onclick_value(tmp_path):
             assert value.endswith(')'), (name, value, html)
             checked += 1
     assert checked >= 10, "the harness produced no onclick attributes to check"
+
+
+@pytest.mark.skipif(_NODE is None, reason="node not available to run the harness")
+def test_a_closed_mod_shows_its_heading_but_none_of_its_ships(tmp_path):
+    # Spec 2026-11-16 §Collapsed mods: the page leaves a closed mod's rows out.
+    out = _run_harness(tmp_path)
+    assert 'class="ms-tr' in out["tableHtml"] and "▾" in out["tableHtml"]
+    closed = out["closedTableHtml"]
+    assert "ms-modrow" in closed and "▸" in closed
+    assert 'class="ms-tr' not in closed
+    heading = "msCloseMenu();msSend('toggle-mod:My &quot;Cool&quot; Mod')"
+    assert heading in _onclick_values(closed)

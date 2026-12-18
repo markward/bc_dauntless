@@ -110,12 +110,12 @@ def test_ship_class_get_object_none_set_returns_none():
     assert ShipClass_GetObject(None, "ship") is None
 
 
-def test_ship_class_unknown_attr_returns_stub():
+def test_ship_class_unknown_attr_raises():
     ship = ShipClass_Create("Galaxy")
-    # GetSomeUnimplementedThing is not a real method — Phase 1 falls through
-    # to the _NamedStub via __getattr__ and returns a callable stub.
-    result = ship.GetSomeUnimplementedThing()
-    assert result is not None
+    # GetSomeUnimplementedThing is no BC ShipClass method: with TGObject's
+    # catch-all __getattr__ gone (Stage 4d) it raises, as in BC.
+    with pytest.raises(AttributeError):
+        ship.GetSomeUnimplementedThing()
 
 
 def test_app_ship_class_constants_accessible():

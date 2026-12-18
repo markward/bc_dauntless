@@ -454,9 +454,10 @@ class CrewMenuPanel(Panel):
 
         The `GetMenu() is menu` confirmation is not redundant paranoia — it is
         the type guard. GetOwner() on a widget that never had an owner stamped
-        goes through the shim __getattr__ and hands back a truthy _Stub, whose
-        GetMenu() returns yet another stub; identity against `menu` is what
-        rejects it. Ownership is also the SDK's own invariant here: MenuUp()
+        once went through TGObject's catch-all __getattr__ (removed in Stage
+        4d) to a truthy _Stub, whose GetMenu() returned yet another stub; on a
+        widget class that is not an STMenu it may still be a stub. Identity
+        against `menu` is what rejects it. Ownership is also the SDK's own invariant here: MenuUp()
         raises the character's OWN GetMenu(), so an owner that no longer holds
         this menu (DetachMenuFrom* ran) must not be treated as the owner."""
         try:
@@ -664,7 +665,8 @@ class CrewMenuPanel(Panel):
         return None
 
     def _contains(self, widget, wid: int) -> bool:
-        # __dict__ read — TGObject.__getattr__ stubs missing attributes.
+        # __dict__ read: only the widget's own stamped id counts (before
+        # Stage 4d a getattr could meet TGObject's catch-all stub).
         if widget.__dict__.get("_widget_id") == wid:
             return True
         if isinstance(widget, STMenu):

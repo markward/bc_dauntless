@@ -131,10 +131,14 @@ def test_icon_setters_do_not_leak_to_data_bag():
     prop.SetIndicatorIconNum(500)
     prop.SetIndicatorIconPositionX(15.0)
     prop.SetIndicatorIconPositionY(43.0)
-    leaks = sorted(k for k in prop._data.keys()
-                   if k[0].startswith("Icon")
-                   or k[0].startswith("IndicatorIcon"))
-    assert leaks == [], f"icon setters fell through to data-bag: {leaks}"
+    leaks = sorted(n for n in ("SetIconNum", "SetIconPositionX",
+                               "SetIconPositionY", "SetIconAboveShip",
+                               "SetIndicatorIconNum",
+                               "SetIndicatorIconPositionX",
+                               "SetIndicatorIconPositionY")
+                   if not _typed(PhaserProperty, n))
+    assert leaks == [], f"icon setters fall through to the data bag: {leaks}"
+    assert prop.GetIconNum() == 340 and prop.IsIconAboveShip() == 1
 
 
 def test_energy_weapon_property_indicator_round_trip():
@@ -147,3 +151,10 @@ def test_energy_weapon_property_indicator_round_trip():
     assert prop.GetIndicatorIconNum() == 506
     assert prop.GetIndicatorIconPositionX() == 81.0
     assert prop.GetIndicatorIconPositionY() == 45.0
+
+
+def _typed(cls, name):
+    """`name` resolves on the class to a C method of the property method
+    table (C runtime phase 2 Task 7), so a call never reaches the data bag
+    (TGModelProperty's catch-all answers only names the class lacks)."""
+    return type(getattr(cls, name, None)).__name__ == "method_descriptor"

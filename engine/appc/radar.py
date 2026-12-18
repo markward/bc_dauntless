@@ -163,7 +163,7 @@ def RadarBlip_Create(group_name: str = "", index: int = 0) -> _RadarBlip:
 
 def RadarDisplay_Cast(obj):
     """Lenient cast — matches the STMenu_Cast pattern used elsewhere in
-    the shim."""
+    the shim (a passed-through object answers only its own BC surface)."""
     if isinstance(obj, _RadarDisplay):
         return obj
     return obj if obj is not None else None

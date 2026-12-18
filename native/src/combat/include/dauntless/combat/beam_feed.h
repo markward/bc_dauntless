@@ -48,7 +48,6 @@ namespace dauntless::combat {
 struct BeamFeedCtx {
     int64_t view = -1;           // frames.viewing_set() Set handle; -1 none
     Vec3 origin{0, 0, 0};        // frames.render_origin()
-    FrameTable frames;           // every registered Set (frames_table.h)
     // ship_instances by target Object handle (K2's table and meaning).
     std::unordered_map<int64_t, K2Context::Iid> iids;
     TraceHooks hooks;
@@ -62,11 +61,8 @@ struct BeamFeedCtx {
     double width_mutator = 0.0, phaser_brightness = 0.0,
            tractor_brightness = 0.0, tractor_end_width_scale = 0.0;
     // THE BLOCKER (beam_block.h): the planets of the sets the feed's ships
-    // are in (native_combat._k2_planet_rows, the K2 rows), and the
-    // candidates only Python may decide (native_combat.
-    // _k2_python_candidates).
+    // are in (_dauntless_host.combat_k2_planets, the K2 rows).
     std::vector<BeamPlanet> planets;
-    std::unordered_set<int64_t> python_candidates;
 };
 
 // One beam descriptor (set_phaser_beams' dict), before beam_from_dict.
@@ -88,12 +84,15 @@ struct BeamOut {
 //                  hasattr(ship, "GetPhaserSystem"))
 //   TargetRow      a bank's _target that names no live Object
 //   ContainingSet  a _containing_set the mirror cannot name
-//   Frames         a set missing from ctx.frames, or a set handle unnamed
+//   Frames         a set whose row frame is unresolved, or a set handle
+//                  unnamed (frames_table.h)
 //   PartStale      a posed mount whose part slot is not current
 //   MountUnknown   a Manual Aim pick on a posed target whose mount the mirror
 //                  cannot tell
 //   ColourUnset    a bank's outer shell or inner core colour unset
-//   Shields        a non-ShipClass target with a REAL GetShields (no port)
+//   Shields        never counted since Stage 3e: GetShields is ShipClass's
+//                  alone, so no non-ShipClass target has a real one (the
+//                  key stays, reading 0, so the counter shape is unchanged)
 //   Geometry       any other refusal of the geometry (beam_geometry.h)
 //   Error          any other exception (none is known to be reachable)
 //   Blocker        first_blocker needed Python (beam_block.h, NeedPython).
@@ -130,8 +129,8 @@ using BeamSkips = std::array<int64_t, static_cast<size_t>(BeamSkip::kCount)>;
 // appended only once it is whole, so a skip leaves no half pair.
 //
 // A target that is not a ShipClass is answered as combat.shields_block
-// answers it when its GetShields is TGObject's stub (has_real_get_shields
-// 0): the stub, HasShields() and IsOn() are truthy, IsDisabled() is truthy,
+// answers it for TGObject's stub GetShields (is_ship_class 0): the stub,
+// HasShields() and IsOn() are truthy, IsDisabled() is truthy,
 // so False -- the beam ends on the hull trace, the sphere or the aim point
 // as for any unshielded target.
 void build_beam_feed(Mirror& m, const std::vector<int64_t>& ships,

@@ -57,7 +57,7 @@ def test_the_dev_mission_swap_drops_held_damage():
     _dev_swap()
     effect_queue.boundary()
     assert not ship.IsDying()
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
 
 
 def test_a_mission_change_drops_held_damage():
@@ -68,4 +68,4 @@ def test_a_mission_change_drops_held_damage():
     assert mission_change.change(mission="_t.New") is True
     effect_queue.boundary()
     assert not ship.IsDying()
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []

@@ -310,3 +310,22 @@ TEST(DamageDecalRing, ScorchMergeAddsIntensity) {
     ASSERT_EQ(ring.count(), 1u);
     EXPECT_FLOAT_EQ(first_active(ring)->intensity, 0.5f);
 }
+
+// A frame packet's world snapshot shares each instance's ring (cow.h); the
+// per-frame tick must clone it only when it reclaims something, or every
+// ring would be copied every frame while a packet is in flight.
+TEST(DamageDecalRing, CowTickClonesOnlyWhenItReclaims) {
+    scenegraph::Cow<DamageDecalRing> live;
+    live.mutate().add({0, 0, 0}, {0, 0, 1}, 0.2f, 0.9f, WeaponClass::HeatGlow, 0.0f);
+    live.mutate().add({5, 0, 0}, {0, 0, 1}, 0.2f, 0.9f, WeaponClass::Scorch, 0.0f);
+    const scenegraph::Cow<DamageDecalRing> snapshot = live;
+
+    scenegraph::tick_decals(live, 1.0f);    // within the glow lifetime
+    EXPECT_EQ(&live.get(), &snapshot.get()) << "nothing reclaimed: still shared";
+    EXPECT_EQ(live.get().count(), 2u);
+
+    scenegraph::tick_decals(live, 3.5f);    // the glow goes cold
+    EXPECT_NE(&live.get(), &snapshot.get());
+    EXPECT_EQ(live.get().count(), 1u);
+    EXPECT_EQ(snapshot.get().count(), 2u) << "the snapshot never changes";
+}

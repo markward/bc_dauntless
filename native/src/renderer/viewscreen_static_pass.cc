@@ -1,5 +1,8 @@
 #include <renderer/viewscreen_static_pass.h>
+
+#include "renderer/thread_role.h"
 #include <renderer/shader.h>
+#include <renderer/frame_timer.h>
 #include <assets/file_bytes.h>
 #include <assets/flip_frame.h>
 #include <glad/glad.h>
@@ -11,7 +14,7 @@ namespace {
 assets::Texture load_tga(const std::string& path) {
     const auto bytes = assets::read_binary_file(path);
     if (!bytes) { std::fprintf(stderr, "[vs-static] open '%s' failed\n", path.c_str()); return {}; }
-    try { return assets::upload_image(assets::decode_tga(*bytes), /*generate_mipmaps=*/false); }
+    try { return assets::upload_image_now(assets::decode_tga(*bytes), /*generate_mipmaps=*/false); }
     catch (const std::exception& e) {
         std::fprintf(stderr, "[vs-static] decode '%s': %s\n", path.c_str(), e.what());
         return {};
@@ -38,13 +41,29 @@ void ViewscreenStaticPass::ensure_quad() {
 }
 
 void ViewscreenStaticPass::set_textures(const std::vector<std::string>& paths) {
+    std::lock_guard<std::mutex> lock(requested_mutex_);
+    if (paths == requested_paths_) return;
+    requested_paths_ = paths;
+    pending_.store(true, std::memory_order_release);
+}
+
+void ViewscreenStaticPass::apply_pending() {
+    DAUNTLESS_ASSERT_RENDER();
+    if (!pending_.load(std::memory_order_acquire)) return;
+    std::vector<std::string> paths;
+    {
+        std::lock_guard<std::mutex> lock(requested_mutex_);
+        paths = requested_paths_;
+        pending_.store(false, std::memory_order_release);
+    }
     if (paths == loaded_paths_) return;
+    DAUNTLESS_FRAME_SCOPE("viewscreen_static.load");
     frames_.clear();
     for (const auto& p : paths) {
         assets::Texture t = load_tga(p);
         if (t.id() != 0) frames_.push_back(std::move(t));
     }
-    loaded_paths_ = paths;
+    loaded_paths_ = std::move(paths);
 }
 
 void ViewscreenStaticPass::set_solid_noise_for_test(float v) {
@@ -62,6 +81,7 @@ void ViewscreenStaticPass::set_solid_noise_for_test(float v) {
 }
 
 void ViewscreenStaticPass::render(Shader& shader, float intensity, double wall_time) {
+    apply_pending();
     if (frames_.empty() || intensity <= 0.0f) return;
     ensure_quad();
     const int n = static_cast<int>(frames_.size());

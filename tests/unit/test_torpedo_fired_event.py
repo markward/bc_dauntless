@@ -23,6 +23,7 @@ And it fires for ORDINARY PHOTONS (`ammo=Photon` on every captured event), so th
 Phased-Plasma filter lives in Episode7's HANDLER, not in the engine. The engine
 must post it for every torpedo, unconditionally.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App  # noqa: F401  (SDK shim import order)
@@ -31,6 +32,8 @@ from engine.appc.math import TGPoint3
 from engine.appc.projectiles import Torpedo
 from engine.appc.properties import WeaponSystemProperty
 from engine.appc.subsystems import PulseWeapon, TorpedoSystem, TorpedoTube
+from tests.helpers.torpedo_fixtures import reload_step
+from tests.helpers import ship_members
 
 
 @pytest.fixture(autouse=True)
@@ -57,7 +60,8 @@ def captured():
             getattr(App, name), object(), __name__ + "._collect")
     yield seen
     for name in ("ET_TORPEDO_FIRED", "ET_TORPEDO_RELOAD"):
-        App.g_kEventManager._broadcast_handlers.pop(getattr(App, name), None)
+        App.g_kEventManager.RemoveAllBroadcastHandlers(getattr(App, name),
+                                                       methods=False)
 
 
 def _armed_tube() -> TorpedoTube:
@@ -67,23 +71,23 @@ def _armed_tube() -> TorpedoTube:
 
     ship = ShipClass_Create("Test")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
-    ship._target = None
-    ship._target_subsystem = None
+    _sm.put(ship, _target=None)
+    ship_members.put(ship, _target_subsystem=None)
 
     system = TorpedoSystem("Torpedoes")
     system.TurnOn()
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     system.SetProperty(prop)
-    system._parent_ship = ship
-    ship._torpedo_system = system
+    _sm.put(system, _parent_ship=ship)
+    ship_members.put(ship, _torpedo_system=system)
 
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = 40.0
-    tube._immediate_delay = 0.25
-    tube._max_ready = 1
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _immediate_delay=0.25)
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return tube
@@ -151,20 +155,20 @@ def test_pulse_weapons_do_not_post_torpedo_fired(clock, captured):
 
     ship = ShipClass_Create("Test")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
-    ship._target = None
-    ship._target_subsystem = None
+    _sm.put(ship, _target=None)
+    ship_members.put(ship, _target_subsystem=None)
 
     system = PulseWeaponSystem("Pulse")
     system.TurnOn()
     prop = WeaponSystemProperty("Pulse")
     prop.SetTorpedoScript(0, "Tactical.Projectiles.PhotonTorpedo")
     system.SetProperty(prop)
-    system._parent_ship = ship
+    _sm.put(system, _parent_ship=ship)
 
     cannon = PulseWeapon("Pulse Cannon 1")
-    cannon._max_charge = 100.0
-    cannon._charge_level = 100.0
-    cannon._min_firing_charge = 0.0
+    _sm.put(cannon, _max_charge=100.0)
+    _sm.put(cannon, _charge_level=100.0)
+    _sm.put(cannon, _min_firing_charge=0.0)
     system.AddChildSubsystem(cannon)
 
     captured.clear()
@@ -186,7 +190,7 @@ def test_reload_event_has_no_source(clock, captured):
     captured.clear()
 
     clock(140.0)
-    tube.UpdateReload(0.0)
+    reload_step(tube, 0.0)
 
     reloads = [e for e in captured if e.GetEventType() == App.ET_TORPEDO_RELOAD]
     assert len(reloads) == 1

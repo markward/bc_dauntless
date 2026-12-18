@@ -18,18 +18,21 @@ re-probed the next tick through the live `IsDormant` virtual (+0x38).
 A unit test with fakes cannot reproduce this: the failure mode lives in the
 real tree, behind SelectTarget's real 5 s cadence and its real target group.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
 from engine.appc.ai import ArtificialIntelligence, BuilderAI
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
-from engine.appc.ship_motion import _step_ship_motion
 from engine.appc.subsystems import (
     HullSubsystem, ImpulseEngineSubsystem, SensorSubsystem,
 )
 from engine.appc.weapon_subsystems import PhaserSystem, TorpedoSystem, TorpedoAmmoType
 from engine.core.game import Game, Episode, Mission, _set_current_game
+from tests.helpers.motion_stage import step_motion
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 US_DORMANT = ArtificialIntelligence.US_DORMANT
 
@@ -49,8 +52,7 @@ def game_context():
 
 def _reset_app_state():
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
     # Pin the shared SDK RNG. AI/PlainAI/Intercept.py re-rolls its update
     # interval (0.4 s +/- 0.2) from g_kSystemWrapper on every update, so
     # without this the attacker's trajectory depends on where earlier tests
@@ -80,18 +82,18 @@ def _isolate():
 def _build_ship(y):
     ship = ShipClass()
     ship.SetTranslateXYZ(0, y, 0)
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
-    ship._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    ship._impulse_engine_subsystem.SetMaxSpeed(120.0)
-    ship._sensor_subsystem = SensorSubsystem("Sensors")
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(ship, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    ship.GetImpulseEngineSubsystem().SetMaxSpeed(120.0)
+    ship_members.put(ship, _sensor_subsystem=SensorSubsystem("Sensors"))
     ship._phaser = PhaserSystem("P")
-    ship._phaser._parent_ship = ship
-    ship._torpedo_system = TorpedoSystem("T")
-    ship._torpedo_system._parent_ship = ship
-    ship._torpedo_system._ammo_by_slot = {
+    _sm.put(ship._phaser, _parent_ship=ship)
+    ship_members.put(ship, _torpedo_system=TorpedoSystem("T"))
+    _sm.put(ship.GetTorpedoSystem(), _parent_ship=ship)
+    _sm.put(ship.GetTorpedoSystem(), _ammo_by_slot={
         0: TorpedoAmmoType("Photon", launch_speed=19.0)
-    }
+    })
     return ship
 
 
@@ -106,10 +108,12 @@ def _find_named(ai, name, seen=None):
     if callable(getname) and getname() == name:
         return ai
     kids = []
-    contained = ai.__dict__.get("_contained_ai")
+    # Attribute reads: owned since Stage 7c Task 3 (only the classes that
+    # declare them answer, as the dict did).
+    contained = ai_fields.attr(ai, "_contained_ai", None)
     if contained is not None:
         kids.append(contained)
-    for entry in ai.__dict__.get("_ais", []) or []:
+    for entry in ai_fields.attr(ai, "_ais", None) or ():
         kids.append(entry[1] if isinstance(entry, tuple) else entry)
     for kid in kids:
         found = _find_named(kid, name, seen)
@@ -125,7 +129,7 @@ def _run(builder, ship, seconds, t0):
         t += 0.25
         tick_ai(builder, game_time=t)
         for _ in range(15):
-            _step_ship_motion(ship, 1.0 / 60.0)
+            step_motion(ship, 1.0 / 60.0)
     return t
 
 
@@ -148,7 +152,7 @@ def test_npc_re_engages_reinforcements_after_its_target_dies(game_context):
     ours.SetAI(builder)
 
     t = _run(builder, ours, seconds=10.0, t0=0.0)
-    assert builder._activated is True, (
+    assert ai_fields.attr(builder, "_activated") is True, (
         f"BuilderAI activation failed: {builder._activation_error}"
     )
 
@@ -165,7 +169,7 @@ def test_npc_re_engages_reinforcements_after_its_target_dies(game_context):
 
     # With no target, SelectTarget reports PS_SKIP_DORMANT -> US_DORMANT. This
     # is the state our PriorityList used to latch forever.
-    assert select_target._status == US_DORMANT, (
+    assert ai_fields.attr(select_target, "_status") == US_DORMANT, (
         "setup is not exercising the bug: SelectTarget never went dormant"
     )
 
@@ -185,6 +189,6 @@ def test_npc_re_engages_reinforcements_after_its_target_dies(game_context):
     assert ours.GetTarget() is reinforcement, (
         "the NPC never re-engaged: its SelectTarget stayed latched in US_DORMANT"
     )
-    assert select_target._status != US_DORMANT, (
+    assert ai_fields.attr(select_target, "_status") != US_DORMANT, (
         "SelectTarget never left dormancy"
     )

@@ -6,6 +6,7 @@ CreateDisruptorModel stores the authentic shell/core colors + length/width and
 leaves the torpedo quad fields at their __init__ defaults (empty, unused until
 the real tube render path lands).
 """
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.projectiles import Torpedo
 
@@ -18,9 +19,9 @@ def _color(r, g, b, a=1.0):
 
 def test_set_lifetime_sets_ttl():
     t = Torpedo()
-    assert t._ttl == 60.0  # default
+    assert _sm.get(t, '_ttl') == 60.0  # default
     t.SetLifetime(8.0)
-    assert isinstance(t._ttl, float) and t._ttl == 8.0
+    assert isinstance(_sm.get(t, '_ttl'), float) and _sm.get(t, '_ttl') == 8.0
 
 
 def test_create_disruptor_model_stores_authentic_bolt_fields():
@@ -60,9 +61,9 @@ def test_create_disruptor_model_via_pulse_disruptor_script():
     mod = importlib.import_module("Tactical.Projectiles.PulseDisruptor")
     t = Torpedo()
     mod.Create(t)
-    assert t._damage == 220.0
-    assert t._ttl == 8.0
-    assert t._guidance_lifetime == 0.0
+    assert _sm.get(t, '_damage') == 220.0
+    assert _sm.get(t, '_ttl') == 8.0
+    assert _sm.get(t, '_guidance_lifetime') == 0.0
     assert t._is_disruptor is True
     assert t._bolt_length == 1.8
     assert t._bolt_width == 0.15

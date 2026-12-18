@@ -188,10 +188,23 @@ bool _emitter_in_arc(const Mirror& m, int64_t emitter, int64_t ship,
     const SubsystemRow& e = sub(m, emitter);
     const double* rot = nullptr;
     if (ship != -1) rot = xform(m, obj(m, ship)).rot;
+    return emitter_in_arc(e, rot, aim);
+}
 
-    // _emitter_world_direction
+// ── weapon_subsystems.py:138 _emitter_world_direction (CalculateRoughDirection)
+
+Vec3 emitter_world_direction(const SubsystemRow& e, const double* rot) {
     Vec3 world_dir = e._direction;
     if (rot) world_dir = mult_matrix_left(rot, world_dir);
+    return world_dir;
+}
+
+// ── The firing arc over its inputs (the one implementation: the kernels'
+// _emitter_in_arc above and the SDK methods' C front-ends) ─────────────────
+
+bool emitter_in_arc(const SubsystemRow& e, const double* rot, const Vec3& aim) {
+    // _emitter_world_direction
+    const Vec3 world_dir = emitter_world_direction(e, rot);
 
     if (!e._arc_set) return dot(world_dir, aim) > 0.0;
 
@@ -224,12 +237,11 @@ bool _emitter_in_arc(const Mirror& m, int64_t emitter, int64_t ship,
 // ── weapon_subsystems.py:483 _emitter_forward_world (skew=False) ────────────
 
 Vec3 _emitter_forward_world(const Mirror& m, int64_t emitter, int64_t ship) {
-    Vec3 local = sub(m, emitter)._direction;
-    if (ship != -1) local = mult_matrix_left(xform(m, obj(m, ship)).rot, local);
-    return local;
+    const SubsystemRow& e = sub(m, emitter);
+    return emitter_world_direction(e, ship != -1 ? xform(m, obj(m, ship)).rot : nullptr);
 }
 
-// ── subsystems.py target_offset_world (K1M F11; native-only fire M5) ──────
+// ── target_offset_world (K1M F11; native-only fire M5) ─────────────────────
 
 Vec3 target_offset_world(const Mirror& m, int64_t target, const Vec3& offset,
                          int64_t mount_sub) {
@@ -240,8 +252,9 @@ Vec3 target_offset_world(const Mirror& m, int64_t target, const Vec3& offset,
     // mount's part (part_transform_point BEFORE the scale, MAP P4), and
     // only on a posed target (unposed: the point itself, no slot read). No
     // mount, or an offset merely within 1e-5 of one (C `==` per axis: -0.0
-    // matches 0.0, a NaN never matches; M8.5), is a plain body point:
-    // Python's _is_own_mount. CHANGE BOTH.
+    // matches 0.0, a NaN never matches; M8.5), is a plain body point (the
+    // deleted Python `_is_own_mount`'s rule, held by
+    // tests/fixtures/subsystem_mount_vectors.json.gz).
     Vec3 p = offset;
     if (t.has_posed_parts && mount_sub != kNoMount) {
         if (mount_sub == kRefUnrepresentable)
@@ -253,7 +266,7 @@ Vec3 target_offset_world(const Mirror& m, int64_t target, const Vec3& offset,
             const PartPose* pose = nullptr;
             const SlotState st = slot_pose(m, t, ms, &pose);
             if (st == SlotState::stale) fall_back_as<PartStale>("part_stale");
-            // The pose carries the OFFSET (Python's `point`), not
+            // The pose carries the OFFSET (the deleted Python's `point`), not
             // `_position`: -0.0 == 0.0 matched above.
             if (st == SlotState::ok) p = apply_part_pose(*pose, offset);
         }
@@ -261,7 +274,7 @@ Vec3 target_offset_world(const Mirror& m, int64_t target, const Vec3& offset,
     return body_point_world(m, target, p);
 }
 
-// ── subsystems.py body_point_world (P4's tail) ──────────────────────────────
+// ── body_point_world (P4's tail) ────────────────────────────────────────────
 
 Vec3 body_point_world(const Mirror& m, int64_t target, const Vec3& p) {
     const ObjectRow& t = obj(m, target);
@@ -279,10 +292,10 @@ std::optional<Vec3> _resolve_torpedo_aim_point(const Mirror& m, int64_t tube,
     if (target == -1) return std::nullopt;
     const ObjectRow& t = obj(m, target);
     // IsDead on a class without one is a stub that records telemetry.
-    if (!t.has_real_is_dead) fall_back("target has no real IsDead");
+    if (!t.is_damageable) fall_back("target has no real IsDead");
     if (t._dead) return std::nullopt;
     const SubsystemRow& tb = sub(m, tube);
-    if (!tb.target_offset_set) return world_location(m, t);
+    if (!tb.weapon().target_offset_set) return world_location(m, t);
     // target_offset_world(target, offset): mount_sub=_RESOLVE, i.e.
     // part_severance.authored_mount_subsystem(target, offset). Only a POSED
     // target reads the mount (an unposed one is the offset whatever it is),
@@ -291,11 +304,11 @@ std::optional<Vec3> _resolve_torpedo_aim_point(const Mirror& m, int64_t tube,
     // tell -> Python's; none -> a plain body point (M5).
     int64_t mount = kNoMount;
     if (t.has_posed_parts) {
-        mount = authored_mount_subsystem(m, t, tb._target_offset);
+        mount = authored_mount_subsystem(m, t, tb.weapon()._target_offset);
         if (mount == kMountUnknown)
             fall_back_as<MountUnknown>("target offset mount unknown");
     }
-    return target_offset_world(m, target, tb._target_offset, mount);
+    return target_offset_world(m, target, tb.weapon()._target_offset, mount);
 }
 
 // ── weapon_subsystems.py:3033 _in_torpedo_cone (K1M F12) ────────────────────
@@ -332,7 +345,7 @@ std::optional<Vec3> _solve_pulse_launch_direction(Mirror& m, int64_t cannon,
                                                   int64_t ship, int64_t target,
                                                   bool use_memo) {
     const SubsystemRow& c = sub(m, cannon);
-    if (!c.module_ok) fall_back("pulse projectile module did not resolve");
+    if (!c.pulse().module_ok) fall_back("pulse projectile module did not resolve");
     const std::optional<Vec3> aim_opt =
         _resolve_torpedo_aim_point(m, cannon, target);
     if (!aim_opt) return std::nullopt;
@@ -349,12 +362,12 @@ std::optional<Vec3> _solve_pulse_launch_direction(Mirror& m, int64_t cannon,
     const Vec3 tgt_vel = obj(m, target)._velocity;
     const Vec3 tgt_acc = zero;  // ObjectClass.GetAccelerationTG (objects.py:649)
 
-    const double launch_speed = c.launch_speed;
+    const double launch_speed = c.pulse().launch_speed;
     const double v_eff = launch_speed + dot(minus(ship_vel, tgt_vel), u);
     if (v_eff <= 0.0) return std::nullopt;
     const double t = dist / v_eff;
     if (t <= 0.0) return std::nullopt;
-    const double lifetime = c.lifetime;
+    const double lifetime = c.pulse().lifetime;
     if (t > lifetime) return std::nullopt;
     // aim + tv*t + 0.5*ta*t*t - sv*t, left-associative.
     Vec3 pred;
@@ -381,6 +394,10 @@ bool _target_within_range_gu(const Mirror& m, int64_t ship, int64_t target,
     if (set_a == -1 || set_a != containing_set(m, t)) return false;
     const Vec3 sp = world_location(m, s);
     const Vec3 tp = world_location(m, t);
+    return within_range(sp, tp, max_range_gu);
+}
+
+bool within_range(const Vec3& sp, const Vec3& tp, double max_range_gu) {
     const double dx = tp[0] - sp[0], dy = tp[1] - sp[1], dz = tp[2] - sp[2];
     const double dist_sq = dx * dx + dy * dy + dz * dz;
     return dist_sq <= max_range_gu * max_range_gu;

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import json
+import ntpath
 import os
 import re
 from collections import defaultdict
@@ -98,6 +99,19 @@ def deep_matcher(entries):
 
 
 # ── gtest ─────────────────────────────────────────────────────────────────
+
+
+def binary_name(path: str) -> str:
+    """A gtest binary's name as the tier lists spell it: the basename, with a
+    Windows ``.exe`` dropped. The lists say ``renderer_tests``; on Windows the
+    executable is ``renderer_tests.exe``, and keying by the raw basename there
+    matched no deep case, so the merge gate ran every case (532 deep renderer
+    cases included).
+
+    ``ntpath`` splits on both separators on every host, so a Windows path
+    reads the same on macOS and Linux as it does on Windows."""
+    base = ntpath.basename(path)
+    return base[:-4] if base.lower().endswith(".exe") else base
 
 
 def load_deep_gtest(path=DEEP_GTEST) -> dict:
@@ -221,6 +235,27 @@ def tests_in_file(path: str) -> tuple:
     return tuple(keys)
 
 
+@lru_cache(maxsize=None)
+def is_ordered(path: str) -> bool:
+    """Whether the file declares its tests ORDERED: a module-level
+    `pytestmark` naming the `ordered` marker (tests/conftest.py). Its tests
+    read what an earlier test in the file left behind, so the tiers keep it
+    whole: a split one fails in the merge gate, or passes there checking
+    nothing."""
+    try:
+        with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+    except (OSError, SyntaxError, ValueError):
+        return False
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets):
+            for sub in ast.walk(node.value):
+                if isinstance(sub, ast.Attribute) and sub.attr == "ordered":
+                    return True
+    return False
+
+
 def file_is_merge(path: str, is_deep) -> bool:
     """Whether at least one of the file's tests stays in the merge tier."""
     keys = tests_in_file(path)
@@ -284,23 +319,35 @@ def pytest_entry_exists(entry: str) -> bool:
 
 def generate_pytest(durations: dict, target_s=PYTEST_TARGET_S):
     """Choose the deep functions: the slowest (by summed measured seconds per
-    function) go until the rest fits `target_s`; a protected file is never
-    chosen; a pick that would leave an area without merge coverage is
+    function) go until the rest fits `target_s`; an ordered file
+    (is_ordered) is one unit, taken whole or not at all; a protected file is
+    never chosen; a pick that would leave an area without merge coverage is
     skipped. A file every function of which is deep is listed as the file."""
     per_func = defaultdict(float)
     for nodeid, secs in durations.items():
         if pytest_entry_exists(function_key(nodeid)):   # measured, since removed
             per_func[function_key(nodeid)] += secs
     remaining = sum(per_func.values())
+    # The units: one function, or a whole ORDERED file (is_ordered), whose
+    # functions go together or not at all.
+    units = defaultdict(list)
+    for key in per_func:
+        f = key.split("::", 1)[0]
+        units[f if is_ordered(f) else key].append(key)
+    unit_secs = {u: sum(per_func[k] for k in ks) for u, ks in units.items()}
     chosen = []
-    for key, secs in sorted(per_func.items(), key=lambda kv: (-kv[1], kv[0])):
+    for unit, secs in sorted(unit_secs.items(), key=lambda kv: (-kv[1], kv[0])):
         if remaining <= target_s:
             break
-        if is_protected(key.split("::", 1)[0]):
+        if is_protected(unit.split("::", 1)[0]):
             continue
-        if coverage_gaps(chosen + [key]) != coverage_gaps(chosen):
+        keys = units[unit]
+        if is_ordered(unit):
+            # Unmeasured functions of the file go with it.
+            keys = sorted(set(keys) | set(tests_in_file(unit)))
+        if coverage_gaps(chosen + keys) != coverage_gaps(chosen):
             continue
-        chosen.append(key)
+        chosen += keys
         remaining -= secs
     by_file = defaultdict(set)
     for k in chosen:
@@ -342,7 +389,9 @@ def generate_gtest(case_ms: dict, target_s=GTEST_TARGET_S):
 
 def write_pytest(entries, remaining, path=DEEP_PYTEST):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    # newline="\n": the lists are committed with LF; text mode on Windows
+    # would write CRLF.
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(_HEADER.format(what="pytest: files, or path::function (all its parametrize cases). "
                                      "Merge tier measured at %.0f s of test time." % remaining))
         for e in entries:
@@ -351,7 +400,7 @@ def write_pytest(entries, remaining, path=DEEP_PYTEST):
 
 def write_gtest(chosen, remaining, path=DEEP_GTEST):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(_HEADER.format(what="gtest: '<binary> <full gtest name>'. "
                                      "Merge tier measured at %.0f s of test time." % remaining))
         for b in sorted(chosen):
@@ -378,5 +427,5 @@ def load_artefacts(artefact_dir):
     for f in sorted(os.listdir(artefact_dir)):
         if f.startswith("inproc_") and f.endswith(".log"):
             with open(os.path.join(artefact_dir, f), encoding="utf-8", errors="replace") as fh:
-                case_ms[f[len("inproc_"):-len(".log")]] = gtest_case_ms(fh.read())
+                case_ms[binary_name(f[len("inproc_"):-len(".log")])] = gtest_case_ms(fh.read())
     return durations, case_ms

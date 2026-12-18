@@ -36,6 +36,10 @@ class Member:
     # None with none: cached at wrap (fixed per hardpoint), it sets the
     # member's slot standoff (attack.holder_standoff).
     beam_range_gu: float | None = None
+    # A `keep` temperament's reach (r x its longest beam, GU), set when its
+    # AI is built (wings_qb, instincts spec §10.1): the slot standoff is
+    # then 0.75 x keep_gu, the middle of its band. None: holder_standoff.
+    keep_gu: float | None = None
     attack_target: str | None = None
     weapons_first: bool = False
     reserve: bool = False
@@ -49,6 +53,7 @@ class Wing:
     members: dict = field(default_factory=dict)
     chain: list = field(default_factory=list)
     commander: str | None = None
+    temperament: str = "Default"   # the commander's species (instincts)
     leaderless: bool = False
     away: bool = False           # command alive but outside the home set
     decision: str | None = None
@@ -65,6 +70,15 @@ class Wing:
     withdraw_since: float | None = None
     withdraw_cooldown_until: float = -1.0
     clear_since: float | None = None
+    # The member a running sacrifice withdraw left behind to fight
+    # (decisions.Withdraw, Choice.stay); cleared when the withdraw ends.
+    sacrifice: str | None = None
+    # A stayer was picked since the withdraw cooldown last ran out: no
+    # second sacrifice inside the cooldown, and one stayer per withdraw.
+    sacrifice_spent: bool = False
+    # The last withdraw ended early and re-armed after withdraw_short_s:
+    # the next early end takes the whole cooldown.
+    short_rearmed: bool = False
     # name -> time before which a timed-out faller may not fall back again
     # (rotate.fallback_flags owns the rule; one dict per wing across ticks).
     fallback_cooldown: dict = field(default_factory=dict)

@@ -1,3 +1,9 @@
+> **Superseded in part (2026-11-27, C runtime phase 2 Task 20, at the phase's docs pass):** the passive descriptors and every Owned* / NativeField descriptor are deleted (T20 slice 20-G1; `tests/unit/test_p2_exit.py` clause 1), and there is no `DAUNTLESS_NATIVE_AUDIT` audit mode (slice 20-A). Rows are pushed by C (THE PUSH, `native/src/host/row_register.h`; the deleted `native_combat._push_all` / `_push_extras`).
+
+> **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
+
+> **Superseded in part (2026-11-19, native App layer Stage 9+10 Tasks E1, D5, D6):** K2's resting contacts are all presented natively by the drain (`native/src/host/k2_present.{h,cc}`): the shield splash, or the hull flash and sparks through the one hull-visual body HIT_PRESENT uses (`hit_present.h`). `hit_feedback.beam_contact`, `_hull_impact_visual`, `host_loop._phaser_contact`, `native_combat._k2_points` / `_k2_present_batch` / `_k2_present_rest` are deleted (E1), and so is `host_loop._phaser_damage_for_tick` (D6: no engine caller was left; the falloff is the kernel's and the drain's C arithmetic, its Python text kept only as `tests/helpers/oracle_k2.py`'s, whose runs hygiene slice 2.5 recorded as `tests/fixtures/k2_kernel_vectors.json.gz` before deleting it). `k2_present_python` is pinned at 0; a rest the drain cannot present is counted `k2_present_unpresentable` and named once. HIT_PRESENT's delivery (`hit_feedback.dispatch`) is native too (D5). Rows below that name those functions describe the code before that stage. Spec: `docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md` §7.2 D5, §8.2.
+
 > Snapshot map written 2026-10-31 at commit 7c6ece598: the native patterns (TransformStore, torpedo_scan, bindings, CMake flags, passive descriptors, step_memo, differential tests) the native combat step follows. Line numbers drift.
 
 # Native combat mirror: infrastructure map
@@ -26,13 +32,14 @@ std::uint32_t live_ = 0;
 - Storage is double, because a Python float is a C double.
 
 Python side:
-- `engine/appc/transform_store.py`: two backends, one contract. `PythonTransformStore` (flat list, `_STRIDE = 12`) and `NativeTransformStore(_h)`, which is `__slots__ = ("_h",)` and forwards to `_h.transform_*`.
-- `get_store()` at transform_store.py:313-329 picks Native when `_dauntless_host` imports and `hasattr(_h, "transform_alloc")`, resolved at USE.
-- `_reset_store_for_tests()` at :332 only drops the Python wrapper. The C++ singleton and its slots survive.
+- `engine/appc/transform_store.py`: one backend (the pure-Python `PythonTransformStore` was deleted in Stage 7a, 2026-11-17): `NativeTransformStore(_h)`, which is `__slots__ = ("_h",)` and forwards to `_h.transform_*`.
+- `get_store()` at transform_store.py:147-166 binds Native when `_dauntless_host` imports and `hasattr(_h, "transform_alloc")`, resolved at USE, and raises RuntimeError otherwise (Stage 7a).
+- `_reset_store_for_tests()` at :169 only drops the Python wrapper. The C++ singleton and its slots survive.
 
 Registration:
 - `engine/appc/objects.py:100` in `ObjectClass.__init__`: `self._xform = _store.alloc()`.
-- Free path, objects.py:104-110: `weakref.finalize(self, _release_transform_slot, _store, self._xform)`, with `.atexit = False`. `_release_transform_slot` (objects.py:68-77) swallows every exception.
+- Superseded by C runtime phase 2 Task 5: every App object derives the C base `_dauntless_host.NativeBase` (`native/src/host/native_base.h`), whose struct owns the row handle (read with `_dauntless_host.handle_of(obj)` / C++ `native_base::handle_of`) and the transform slot (`native_own_xform` at construction); its dealloc records both frees, applied at the next drain. The row object table's entry is a back-pointer that owns nothing: an untracked, callback-less weakref CPython clears (at the object's death, and in a cyclic collection before any finaliser, so an SDK `__del__` sees None; ruling T5-1) -- one weakref object a row in memory, zero GC cost. Stage 7e's `RowToken` in `__dict__["_nrow"]` and the `__dict__["_nslot"]` handle are deleted; the finalizer below is history.
+- Free path (pre-7e), objects.py:104-110: `weakref.finalize(self, _release_transform_slot, _store, self._xform)`, with `.atexit = False`. `_release_transform_slot` (objects.py:68-77) swallows every exception.
 - Not `__del__`, because ObjectClass instances sit in reference cycles (event handlers).
 - Writes: `get_store().set_position(*self._xform, x, y, z)` (objects.py:321 etc.) and `set_rotation(*self._xform, m.as_tuple())` (:402). Reads are `get_position`, `get_rotation`, `get_rotation_col`.
 - Renderer binding: `host_io.set_instance_transform_slot(iid, idx, gen, scale)` (host_loop.py:6514).
@@ -42,8 +49,8 @@ Lifecycle on mission swap:
 - Slots die when the Python object is collected (finalizer).
 - Mission swap and fresh-world tests rely on GC. A mirror registered per object therefore needs its own explicit clear, with the same shape as `torpedo_scan_clear`, plus a finalizer path.
 
-Native binding functions (`native/src/host/host_bindings.cc`, section "Transform store" at ~9014):
-- `transform_alloc`, `transform_free`, `transform_get_position`, `transform_set_position`, `transform_get_rotation`, `transform_set_rotation`, `transform_get_rotation_col`, `transform_get_positions`, `transform_within_radius`, `transform_proximity_report`, `transform_sweep_candidates`, `transform_live_count`, `transform_capacity`.
+Native binding functions (`native/src/host/transform_bindings.cc`):
+- `transform_alloc`, `transform_free`, `transform_get_position`, `transform_set_position`, `transform_get_rotation`, `transform_set_rotation`, `transform_get_rotation_col`, `transform_get_positions`, `transform_within_radius`, `transform_near_indices`, `transform_near_indices_sized`, `transform_proximity_report`, `transform_sweep_candidates`, `transform_live_count`, `transform_capacity`.
 
 ## 2. Existing native queries: proximity_query.cc and torpedo_scan.cc
 
@@ -135,8 +142,8 @@ Binding styles to copy:
 - `validate_bindings()` checks them at real-host boot only, never at import. `tests/unit/test_host_io_binding_manifest.py` derives ground truth from `_h.NAME` references in host_io.py, so any `_h.NAME` added to host_io.py must be added to a manifest.
 - The transform and torpedo_scan bindings are NOT called through host_io. They go through `engine/appc/transform_store.py` (`NativeTransformStore(_h)`) and `engine/appc/torpedo_scan.py` (`NativeTorpedoScan(_h)`), each of which does its own `import _dauntless_host`. `torpedo_scan_*` is not in the host_io manifest. A new mirror module should follow the torpedo_scan.py shape.
 - Two-backend selection in `engine/appc/torpedo_scan.py`:
-  - `get_scan()` (bottom of the file) is resolved at USE and re-resolved if the store singleton changed. It picks `NativeTorpedoScan(store._h)` when the store is a `NativeTransformStore`, otherwise `PythonTorpedoScan(store)`.
-  - The Python backend is a bit-exact twin. A mirror's Python twin is therefore the existing pure-Python combat step, selected by `DAUNTLESS_NATIVE_COMBAT=0` or by the module being absent.
+  - `get_scan()` (bottom of the file) is resolved at USE and re-resolved if the store singleton changed. It is always `NativeTorpedoScan(store._h)`: `get_store()` raises without the native module (the Python store was deleted in Stage 7a). `PythonTorpedoScan` was deleted (C runtime phase 1 clean-up); the conformance test runs the native backend only.
+  - The Python backend is a bit-exact twin. A mirror's Python twin is therefore the existing pure-Python reference step, which survives only for conformance tests; no environment variable selects it (`DAUNTLESS_NATIVE_COMBAT` is not read by `engine/`).
 - Headless pytest gets the `.so` from `tests/conftest.py:60-65`:
   ```python
   _BUILD_PYTHON = PROJECT_ROOT / "build" / "python"
@@ -347,7 +354,7 @@ All `forget()` call sites (7):
 - Weapon walking helper `_walk(ships)` at test_passive_weapons_differential.py:43. Enemy selection by name prefix `"Enemy"`.
 - Parametrised over `seed` and `ticks_per_frame` (1 and 6), plus a no-audit "production shape" case.
 - `_assert_identical` also asserts the mechanism ran (`counts["program_ticks"] > 0`, `["thawed"] > 0`) and `audit_failures() == []`. A "reference never used the optimised path" assert is present: `passive_power.counts()["program_ticks"] == 0` after the reference run.
-- A new combat differential can copy `_Scene`/`_both`/`_hex`/`record`, swapping the switch for `DAUNTLESS_NATIVE_COMBAT`. The reference arm is `{"DAUNTLESS_NATIVE_COMBAT": "0"}`.
+- Since C runtime phase 2 hygiene slice 2.3 the file runs one arm (`_both` and `_assert_identical` are gone): its fights are recorded vectors (`tests/helpers/fight_vectors.py`, `tests/fixtures/fight_passive_vectors.json.gz`), and there is no `DAUNTLESS_NATIVE_COMBAT` reference arm. A new combat differential holds its one native run to a recorded vector the same way.
 - Other helpers worth reusing: `tests/helpers/fresh_world.py`, `tests/helpers/torpedo_fixtures.py`, `tests/helpers/shielded_ship.py`, `tests/helpers/beams.py`, `tests/helpers/one_set.py`, `tests/helpers/cloak_geometry.py`, `tests/helpers/sensor_time.py`.
 - Torpedo differentials: `tests/unit/test_torpedo_scan_conformance.py` is the template (randomised fights, borderline thresholds).
 
@@ -368,7 +375,7 @@ All `forget()` call sites (7):
 Added with `docs/superpowers/specs/2026-11-02-native-weapon-state-design.md` (§4.1, §4.2, outcome §10). Current as of `1d714e767`.
 
 **C-applied write logs** (`native/src/host/combat_write_apply.{h,cc}`; Python side `_applier_context`, `_ApplyKinds` in `engine/appc/native_combat.py`):
-- A driver installs an applier context per session with `combat_set_applier(ctx)`, which returns the previous context; the driver restores it in `finally`, so a nested session (a K1 `StartFiring` inside a K0 or K2 record) swaps in its own. With a context installed, `combat_k0_next`, `combat_k1_next` and `combat_k2_next` apply a record's writes in C before returning it and return the record without them. With none, the bindings return the log as before.
+- A driver installs an applier context per session with `combat_applier_install(ctx)` (named `combat_set_applier` until T20 slice 20-G5a), which returns the previous context; the driver restores it in `finally`, so a nested session (a K1 `StartFiring` inside a K0 or K2 record) swaps in its own. With a context installed, `combat_k0_next`, `combat_k1_next` and `combat_k2_next` apply a record's writes in C before returning it and return the record without them. With none, the bindings return the log as before.
 - Apply kinds, keyed by (class, field), computed once from `_quiet_setter` (the same field can be WAKE on a phaser bank, PYTHON on a tractor beam, PLAIN on a tube): `APPLY_PLAIN` (dict store), `APPLY_REF` (handle → object: pins, else registry with the `_nslot` check; −1 → None), `APPLY_REFS` (a NEW list each write), `APPLY_WAKE` (store, then `passive_state.wake` if `_passive_asleep`), `APPLY_PYTHON` (call the quiet setter: thaw descriptors, anything unrecognised), `APPLY_SLOT` (K0: `obj.<list>[i] = v` in place), `APPLY_WATCHER` (K0: the watcher's `_value`, no crossing check). The walk-offset marker calls `walk.materialise` as `apply_writes` does. Kinds are fixed for the session, like `_quiet_setters`' per-class cache.
 - **Presentation queue (effect-queue spec 2026-11-02).** K2's records no longer carry resting contacts, so every K2 record's writes are applied whole before it is returned, like K0's and K1's (the pending-segment path and `combat_apply_writes` are gone). Resting contacts go to a per-session queue (`K2Rest`, carrying everything a Python effect could change: power level, shields answer, instance id, view offset) that `combat_k2_drain()` empties after `DONE`: shielded entries are presented in C++ through the same helper as the `shield_hit` binding, the rest return to Python (`_k2_present_batch`). Presentation inside a tick is order-free (ruling Q1); game state keeps exact order. The binding's re-entry guard is `k2_delivering()`.
 - **Exception parity with `apply_writes`.** A raising write (materialise, a PYTHON setter) does not stop the log: later writes are applied (later markers of the failed walk skipped), then the first exception is re-raised with later ones as notes and the same `__context__` (`HandledAs`, CPython 3.11+). `combat_apply_raised()` lets `run_k1` tell an apply error from a kernel error. `apply_writes` stays as the Python reference; `combat_apply_log(writes)` applies a Python-encoded log in C for the random-log equivalence test (`tests/unit/test_native_write_apply.py`).
@@ -376,14 +383,13 @@ Added with `docs/superpowers/specs/2026-11-02-native-weapon-state-design.md` (§
 - Cost model (Debug): after `6cfde63c5` a K0 write costs ~0.21 µs, almost all CPython calls (pins/dict get and set, the `__dict__` getattr). Handle lookup reads an exact `WeakValueDictionary`'s `data` in C, falling back to `.get` for anything else. K1/K2 records still move a write vector per record (perf register SIG-169, SIG-170).
 
 **One-call scalar push** (`combat_push_scalar(h, fid, code, value)` in `host_bindings.cc`; `NativeField._push_scalar`):
-- Used by `NativeField.__set__` and `NativeWrapped._after_set` for float, int, bool, IS_TRUE and OPT_INT fields; other types (VEC3, lists) keep `_push`, which also stays as the reference for resync and repush.
+- Used by `NativeField.__set__` and `NativeWrapped._after_set` for float, int, bool, IS_TRUE and OPT_INT fields; other types (OFFSET, lists) keep `_push`, which also stays as the reference for repush.
 - A raw `METH_FASTCALL` function registered with `m.add_object`, not an `m.def`: pybind11's argument dispatch was most of the cost (`m.def` 1,087 → 1,067 ns; raw 135 ns per push, unit microbench, Debug). The only raw CPython entry in `host_bindings.cc`; copy it only where a binding runs hundreds of times a tick.
 - Encodes with the C calls that are the Python builtins (`PyNumber_Float`, `PyNumber_Long`, `PyObject_IsTrue`, `is True`, None → −1) BEFORE the handle check, as `_push` does; `TypeError`/`ValueError`/`OverflowError` → `_drop(obj)`. An int beyond int64 drops the row (ruling W4). Caller bugs (argument count, unknown code, field id out of range) raise `SystemError`, never a silent drop.
 
-**`FieldType::FloatList` and the in-place push rule** (`mirror.h`, `NativeFloatList`):
+**`FieldType::FloatList`** (`mirror.h`; `OwnedFloatList`):
 - A whole list of doubles per row field, every bit kept (−0.0, NaN payloads); `Mirror::set_floats` / `get_floats`, `set_float_at` (one element in place, bounds-checked); binding `combat_set_floats`. First users: `TorpedoTube._reload_timers` and `_reload_advanced_at`.
-- `NativeFloatList` accepts a `list` of ints and floats only (anything else drops the row) and compares by `.hex()` in the audit.
-- A descriptor sees only rebinding. **Every in-place writer (`lst[i] = v`, `lst[:] = ...`) must push after mutating:** `push_field(obj, name)`, or a class helper such as `TorpedoTube._push_slots()`, placed before any event the write precedes in Python's order (e.g. before `_broadcast_reload()`). `audit_mirror` catches a missed push; `tests/unit/test_native_k0_mirror.py` pins every writer. `push_field` finds the descriptor by a linear scan (parked minor).
+- Since native App layer Stage 7b every such field is OWNED (`OwnedFloatList`: the row is the only copy, a read is a fresh tuple, an element write is `set_at`). The mirrored `NativeFloatList` and its in-place push rule are gone (7b Task 6). The rule survives only for the few fields still mirrored (the AI nodes' lists): an in-place writer calls `push_field(obj, name)` after mutating, and `audit_mirror` catches a missed push.
 
 ## Cross-cutting gotchas for the plan
 - The GIL is never released anywhere in transforms/torpedo bindings, so releasing it for the kernels would be a new pattern.
@@ -400,6 +406,6 @@ Added with `docs/superpowers/specs/2026-11-02-native-weapon-state-design.md` (§
   | K2 (beams) | class flags for foreign / non-stock classes (`_k2_flag`, `_k2_foreign`) and unseen classes (`_k2_unseen`), plus a bank the mirror cannot name (no Subsystem `_nslot`). The per-tick instance-dict scan (`_K2_*_PATCHES`, the bank pulse hand-back `python_banks`) was deleted 2026-11-06 |
   | K3 (torpedoes) | instance patches only (`_STEP_SHIP_PATCHES`) |
   | K4 (eligibility) | still snapshots module functions (`_K4_FUNCTIONS`, `_k4_unchanged`) |
-  | damage | class flags (`dmg_class`) and, for a condition write or `DamageSystem` only, per-call instance patches (`_DMG_SUB_PATCHES`), plus the kept `combat.apply_hit` identity check (`_kdmg_apply_hit_stock`), kept because 7 golden fights record hits through an `apply_hit` spy. A hit (K2 pulse, K3 hit, `apply_hit`) checks only representability from the mirror (`dmg_target_representable`); the per-tick instance scan (`combat_dmg_clean`) was deleted 2026-11-06 |
+  | damage | class flags (`dmg_class`); the per-call instance-patch gate (`_DMG_SUB_PATCHES`) was deleted in Stage 3d, plus the kept `combat.apply_hit` identity check (`_kdmg_apply_hit_stock`), kept because 7 golden fights record hits through an `apply_hit` spy. A hit (K2 pulse, K3 hit, `apply_hit`) checks only representability from the mirror (`dmg_target_representable`); the per-tick instance scan (`combat_dmg_clean`) was deleted 2026-11-06 |
 
   (Moved here from CLAUDE.md's native-combat row, 2026-11-01, for the length budget; rewritten 2026-11-05.)

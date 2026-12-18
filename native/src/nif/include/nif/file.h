@@ -28,6 +28,10 @@ struct File {
     /// Populated when the walker stopped on an unknown block type. Empty
     /// when eof_reached is true or when an exception was thrown.
     std::string stopped_at_block_type;
+    /// Block-array indices of the NiTriShapes a mesh fix ADDED (no stock
+    /// shape behind them), ascending. Set by assets::apply_mesh_fix only;
+    /// the NIF parser and writers ignore it.
+    std::vector<std::uint32_t> added_shape_blocks;
 
     File() = default;
     File(const File&) = delete;

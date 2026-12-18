@@ -8,7 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-from engine.appc.subsystems import subsystem_world_position
+from _dauntless_host import (
+    subsystem_world_position, subsystem_world_position_at)
 
 
 @dataclass
@@ -50,23 +51,6 @@ def _valid_subsystem(ship):
     return sub
 
 
-class _PoseView:
-    """Minimal target-pose stand-in exposing GetWorldLocation/Rotation, so the
-    aim-point math anchors on a supplied (render-interpolated) pose instead of
-    the live one. Used only to feed subsystem_world_position."""
-    __slots__ = ("_loc", "_rot")
-
-    def __init__(self, loc, rot):
-        self._loc = loc
-        self._rot = rot
-
-    def GetWorldLocation(self):
-        return self._loc
-
-    def GetWorldRotation(self):
-        return self._rot
-
-
 def target_aim_point(player, pose_of=None):
     """World point the tracking camera should orbit, or None if no valid
     target. Subsystem world position when the player has a valid subsystem
@@ -84,7 +68,10 @@ def target_aim_point(player, pose_of=None):
     if pose_of is not None:
         t_loc, t_rot = pose_of(target)
         if sub is not None:
-            return subsystem_world_position(sub, _PoseView(t_loc, t_rot))
+            # The mount comes from the REAL target (its part's articulation
+            # is read through C, which takes only an ObjectClass); only the
+            # pose it is placed with is the supplied one.
+            return subsystem_world_position_at(sub, target, t_loc, t_rot)
         return t_loc
     if sub is not None:
         return subsystem_world_position(sub, target)

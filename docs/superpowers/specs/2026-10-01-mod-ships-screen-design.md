@@ -49,7 +49,7 @@ DCMPv2's twelve ships are one Defiant class with Defiant as default.
 | D7 | Inferred grouping | **Pre-fill Variant of from `SubMenu`** (minus a trailing "Class"). Rows without a `SubMenu` start blank. The shared-icon signal shown in the spike is **not** used. |
 | D8 | Screen layout | **A table:** one row per ship and one column per value, with page-drawn cell pickers. **Ticked rows:** an edit to one ticked row applies to every ticked row. |
 | D9 | What "Variant of" holds | **Free text, a class name**, with quick-pick from values typed on other rows and stock class names. A class has exactly **one starred default**. |
-| D10 | Scope versus a mod manager | The screen is the **placeholder home of the future mod manager**: read-only in home mode for now. Enabling and disabling mods is a later phase. |
+| D10 | Scope versus a mod manager | The screen is the **placeholder home of the future mod manager**: read-only in home mode for now. Enabling and disabling mods is a later phase. **Amended 2026-11-16:** home mode now edits every mod ship (`2026-11-16-mods-screen-home-editing-design.md`). |
 | D11 | Reaching home mode | **Both** the `--mods` launch flag and a pause-menu **Quit and Manage Mods** relaunch. |
 
 ## 1. The screen
@@ -420,8 +420,8 @@ they never saw the bug. A new test constructs through `details`.
 
 ## Not in scope
 
-- **Editing an already-complete ship's metadata.** For now, delete its `zz_`
-  file to be asked again. An editor belongs to the mod-manager phase.
+- ~~**Editing an already-complete ship's metadata.**~~ Built 2026-11-16 as
+  home-mode editing (`2026-11-16-mods-screen-home-editing-design.md`).
 - **Enabling or disabling mods**, load order, conflicts and anything else of the
   mod manager beyond the read-only home.
 - **In-game keyboard forwarding** (§6).

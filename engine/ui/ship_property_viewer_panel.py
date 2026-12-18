@@ -382,13 +382,16 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         from engine.appc import articulation as _articulation
         _articulation.set_dev_override(None)
         # ...and SNAP this ship to that released state's pose right now. The
-        # SPV freezes the sim, so `tick_ship` will not run again until it
+        # SPV freezes the sim, so the articulation step will not run again until it
         # closes: without this the hull would keep whatever angles it held
         # when the pause menu opened, and a mount authored through it would
         # be recorded ~0.9 ship units out at a wingtip. force_pose writes the
         # ONE dict every reader of a live pose consults, so the mesh, the
         # pins and the derived-box queries all resolve the same angle.
-        _articulation.force_pose(ship, None)
+        # No ship (the panel opened with no player): nothing to pose. The C
+        # query refuses anything that is not a ship, None included.
+        if ship is not None:
+            _articulation.force_pose(ship, None)
         # No part node survives a reopen: the pose just forced is the NIF
         # pose, which is what "no State Transformation selected" means.
         _spv.select_part_node(None, None)
@@ -504,10 +507,12 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         # Closing returns every part to the NIF pose (spec section 7.3) -- the
         # pose the viewer opened in, so a State Transformation previewed here
         # never leaks out as the ship's live pose. The sim then resumes and
-        # `tick_ship` eases the rig from there toward `state_for(ship)` over
+        # the articulation step eases the rig from there toward the ship's state over
         # each part's transition, exactly as it would after an open/close with
         # nothing selected.
-        _articulation.force_pose(self._ship_getter(), None)
+        ship = self._ship_getter()
+        if ship is not None:
+            _articulation.force_pose(ship, None)
         _articulation.set_dev_override(None)
         _spv.select_model_part(None, self._model_part_nodes)
         self._applied_part_pose = None
@@ -755,7 +760,7 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         nothing -- draws the whole rig at the NIF pose
         (`articulation.force_pose(ship, None)`), the frame a hardpoint mount
         is stored in. The SPV freezes the sim, so nothing else would move
-        the rig: the forced pose goes into `ship._articulation_poses`, which
+        the rig: the forced pose goes into the ship's pose state (`articulation.pose_for_part`), which
         the mesh, the pins and the derived-box queries all read, and the
         CACHED pin positions are then re-resolved from it
         (`_refresh_world_positions`) -- without that the part swings out from
@@ -781,7 +786,12 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         if want == self._applied_part_pose:
             return
         ship = self._ship_getter()
-        if want is None:
+        # No ship (the player gone since the pose was applied): nothing to
+        # pose, as in open() and close(). The C query refuses anything that
+        # is not a ship, None included.
+        if ship is None:
+            pass
+        elif want is None:
             articulation.force_pose(ship, None)
         else:
             articulation.force_state_poses(
@@ -1041,8 +1051,9 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
 
     def _current_articulation_override(self):
         """`articulation.dev_override()` -- the state the 'K' dev keybinding
-        is forcing the rig toward, or None (the rig follows `state_for` /
-        alert level as normal). Read live, never mirrored: 'K' writes only
+        is forcing the rig toward, or None (the rig follows the native
+        articulation step's state rule -- alert level, target, warp -- as
+        normal). Read live, never mirrored: 'K' writes only
         the override, so any shadow copy here would silently disagree with
         the lock."""
         from engine.appc import articulation
@@ -1205,7 +1216,7 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
 
         `part_transform_point` closes that: the SAME call
         `subsystem_world_position` makes, reading the same
-        `ship._articulation_poses`, so the two roads arrive at one place by
+        the ship's pose state (`articulation.pose_for_part`), so the two roads arrive at one place by
         construction rather than by two transforms being kept in step. It is
         applied to `_effective_pos`, not to the baked mount, because a
         staged/dragged position is authored in the model's UNROTATED frame
@@ -2489,26 +2500,24 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         except AttributeError:
             return
 
-        # Device-pixel ratio = framebuffer / logical window height, so the
-        # pin click radius (logical points) matches the GL-rendered disc on
-        # HiDPI displays. Degrades to 1.0 if window_size is unavailable.
-        dsf = 1.0
+        # Two scales (engine/ui/ui_scale.py). `ui_dsf` = framebuffer pixels
+        # per CSS pixel, for the panel's CEF chrome (title bar, tool strip,
+        # coord panel, left column): the dsf CEF really rasterises at, which
+        # is NOT framebuffer / window once the desktop's scale is applied
+        # (#46). `dsf` = the native passes' device scale, so the pin and
+        # gizmo pick radii (points) match the GL-drawn discs and handles.
+        # Both degrade to 1.0 if the window is unavailable.
+        from engine.ui import ui_scale as _ui_scale
         fb_w = fb_h = 0.0
         try:
             fb_w, fb_h = fb_size()
         except (TypeError, ValueError):
             fb_w = fb_h = 0.0
-        win_size = getattr(h, "window_size", None)
-        if win_size is not None and fb_h > 0:
-            try:
-                _win_w, win_h = win_size()
-                if win_h > 0:
-                    dsf = float(fb_h) / float(win_h)
-            except (TypeError, ValueError, ZeroDivisionError):
-                dsf = 1.0
+        dsf = _ui_scale.gl_px_per_point(h, (fb_w, fb_h))
+        ui_dsf = _ui_scale.cef_px_per_css(h, (fb_w, fb_h))
 
         x, y = cursor_pos()
-        over_tools = self._cursor_over_tools(x, y, dsf, fb_w, fb_h)
+        over_tools = self._cursor_over_tools(x, y, ui_dsf, fb_w, fb_h)
         # Only guard the coord-panel region while the panel is actually
         # visible (Transform tool active + a target selected) — otherwise the
         # top-right rectangle would be a dead zone that swallows orbit-drag
@@ -2516,10 +2525,10 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         over_coords = ((self.transform_coords() is not None
                         or self.scale_values() is not None
                         or self.rotate_values() is not None)
-                       and self._cursor_over_coords(x, y, dsf, fb_w, fb_h))
-        over_chrome = (self._cursor_over_chrome(x, y, dsf) or over_tools
+                       and self._cursor_over_coords(x, y, ui_dsf, fb_w, fb_h))
+        over_chrome = (self._cursor_over_chrome(x, y, ui_dsf) or over_tools
                        or over_coords)
-        over_left_col = self._cursor_over_left_column(x, y, dsf)
+        over_left_col = self._cursor_over_left_column(x, y, ui_dsf)
 
         # Zoom: drain the wheel accumulator even when no other input so a
         # later open doesn't inherit stale scroll — EXCEPT over the left

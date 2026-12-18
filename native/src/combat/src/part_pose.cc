@@ -52,7 +52,7 @@ SlotState posed_local(const Mirror& m, const ObjectRow& ship,
 // (Python's `and` short-circuits; no side effect, so the order is moot).
 int64_t authored_mount_subsystem(const Mirror& m, const ObjectRow& target,
                                  const Vec3& offset) {
-    // Only ShipClass rows get a mount order (native_combat.push_mount_order).
+    // Only ShipClass rows get a mount order (part_slots.h push_mount_order).
     if (!target.is_ship_class) return kMountUnknown;
     constexpr double eps = 1e-5;
     for (const int64_t h : target.mount_order) {

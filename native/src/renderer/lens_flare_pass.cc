@@ -201,7 +201,7 @@ assets::Texture* LensFlarePass::ensure_texture(const std::string& path) {
             static_cast<std::streamsize>(size));
     try {
         assets::Image img = assets::decode_tga(bytes);
-        assets::Texture tex = assets::upload_image(img, /*generate_mipmaps=*/true);
+        assets::Texture tex = assets::upload_image_now(img, /*generate_mipmaps=*/true);
         auto owned = std::make_unique<assets::Texture>(std::move(tex));
         auto* raw = owned.get();
         texture_cache_.emplace(path, std::move(owned));

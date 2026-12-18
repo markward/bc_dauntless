@@ -2,17 +2,23 @@
 
 The cached path (ProximityManager._near_objects) used to make one Python
 `_size` -> GetRadius call per store-backed candidate per query, and another
-per reported candidate for participation. The `prox_near` binding now reads a
-stock candidate's radius in C++ (ObjectClass.GetRadius's guarded
-`_radius * _scale`), and calls Python only for a candidate whose type or
-instance does not resolve GetRadius to that body. The answer must be exactly
-the Python cached path's (`_today` below, a verbatim copy of it): same
-objects, same order, as a _ProximityIteration.
+per reported candidate for participation. The `prox_near` binding reads a
+candidate's radius in C++: the engine's state its GetRadius returns
+(ObjectClass.GetRadius's guarded `_radius * _scale`), and calls Python only
+for state it does not read (a non-float, no such field). Since Stage 4b no
+GetRadius is checked for a Python override or patch (spec 2026-11-15 §2.5):
+the answer must be exactly the Python cached path's (`_today` below, a copy
+of it) with each radius read from that state (`_engine_size`): same objects,
+same order, as a _ProximityIteration. A ProximityCheck, whose GetRadius is
+its trigger radius, is never a candidate (pinned below).
 
-Review Focus 2: a type overriding GetRadius, or one whose GetRadius raises.
+Review Focus 2: a type overriding GetRadius is sized by its state; one whose
+GetRadius raises likewise.
 Review Focus 3: a radius or scale changed between queries with no generation
 bump is seen.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
+import math
 import random
 import sys
 from array import array
@@ -30,12 +36,37 @@ from engine.appc.objects import ObjectClass
 from engine.appc.planet import Planet_Create, Sun_Create, _ProximityIteration
 from engine.appc.ships import ShipClass
 from engine.appc.transform_store import NativeTransformStore, get_store
-from engine.rocks.rock import RockClass
+import _dauntless_host as _rock_h
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers.unstored_body import UnstoredBody  # noqa: E402
+
+
+def _engine_size(obj):
+    """The radius the native query reads for `obj`: ObjectClass.GetRadius's
+    body on the engine's state -- never a Python override -- and
+    planet._size's answer only for state it does not read."""
+    try:
+        r, s = obj_members.get(obj, "_radius"), obj_members.get(obj, "_scale")
+        if type(r) is float and type(s) is float:
+            return r * s if s > 0.0 and math.isfinite(s) else r
+    except AttributeError:
+        pass
+    return planet._size(obj)
+
+
+def _reports(cand, i):
+    """planet._reports, participation by _engine_size."""
+    if cand.is_set[i]:
+        return cand.physics[i] or _engine_size(cand.objs[i]) > 0.0
+    d = cand.dup_of[i]
+    return d < 0 or not (cand.physics[d] or _engine_size(cand.objs[d]) > 0.0)
 
 
 def _today(pm, point, radius):
-    """ProximityManager._near_objects's cached path before task 5, verbatim
-    but for `self` -> `pm` and module names qualified."""
+    """ProximityManager._near_objects's cached path, verbatim but for `self`
+    -> `pm`, module names qualified, and each store-backed radius and
+    participation read from the engine's state (_engine_size); an
+    unstored entry's reach is still planet._unstored_reaches's (Python)."""
     cand = pm._cached()
     assert cand is not None
     r = float(radius)
@@ -44,16 +75,16 @@ def _today(pm, point, radius):
     keep = []
     if cand.packed:
         pos = cand.packed_pos
-        radii = array("d", [planet._size(objs[i]) for i in pos])
+        radii = array("d", [_engine_size(objs[i]) for i in pos])
         for k in get_store().near_indices_sized(cand.packed, radii,
                                                 px, py, pz, r):
             i = pos[k]
-            if planet._reports(cand, i):
+            if _reports(cand, i):
                 keep.append(i)
     if cand.unstored_pos:
         more = []
         for i in cand.unstored_pos:
-            if not planet._reports(cand, i):
+            if not _reports(cand, i):
                 continue
             obj = objs[i]
             loc = (obj.GetWorldLocation() if hasattr(obj, "GetWorldLocation")
@@ -70,15 +101,9 @@ def _today(pm, point, radius):
 
 # ── Doubles ──────────────────────────────────────────────────────────────────
 
-class _OwnLocation(ObjectClass):
-    """Answers GetWorldLocation itself: an unstored entry."""
-
-    def __init__(self, xyz):
-        super().__init__()
-        self._own = TGPoint3(*xyz)
-
-    def GetWorldLocation(self):
-        return TGPoint3(self._own.x, self._own.y, self._own.z)
+class _OwnLocation(UnstoredBody):
+    """Answers GetWorldLocation itself and is NO ObjectClass: an unstored
+    entry (Ruling CPA-28: stored-ness is the type's)."""
 
 
 class _RadiusRaises(ObjectClass):
@@ -108,9 +133,13 @@ def _grid(rng):
 
 
 def _debris(rng):
+    from engine.appc.math import TGMatrix3
     origin = ShipClass()
+    # A chunk is a native record (Stage 11+12 Task C2): it needs a rotation
+    # and a velocity (identity, rest); the near query reads neither.
     return DebrisChunk(0, origin, 1, 1.0, rng.choice([0.0, 2.0]), 1.0, None,
-                       TGPoint3(*_grid(rng)), None, None, None, 4242)
+                       TGPoint3(*_grid(rng)), TGMatrix3(), TGPoint3(), None,
+                       4242)
 
 
 class _Scene:
@@ -144,7 +173,7 @@ class _Scene:
         elif kind == 4:
             o = ShipClass()
             o.SetRadius(rng.choice([0.0, 4.0]))
-            o.__class__ = RockClass
+            _rock_h._test_set_rock(o, True)
         elif kind == 5:
             o = App.Debris()
             o.SetRadius(rng.choice([0.0, 1.5]))
@@ -180,8 +209,8 @@ class _Scene:
         elif op == 4:                                    # manager-only entry
             o = rng.choice([self._new, lambda: _Bare(),
                             lambda: _debris(rng)])()
-            if not isinstance(o, ObjectClass):
-                self.objs.append(o)
+            if not isinstance(o, (ObjectClass, _OwnLocation)):
+                self.objs.append(o)         # _new appended its own
             pm.AddObject(o)
         elif op == 5 and self.objs:                      # member also AddObject'd
             pm.AddObject(rng.choice(self.objs))
@@ -200,7 +229,9 @@ class _Scene:
             o = rng.choice(self.objs)
             if isinstance(o, ObjectClass) and not isinstance(o, ProximityCheck):
                 if rng.random() < 0.2:
-                    o.__dict__["_radius"] = rng.choice([3, -2])   # an int
+                    # An int through the descriptor: the owned row reads a
+                    # float (Stage 7b Task 3), a row-less dict the int.
+                    obj_members.put(o, _radius=rng.choice([3, -2]))
                 else:
                     o.SetRadius(rng.choice([0.0, 0.0, 2.5, -1.0]))
         elif op == 10 and self.objs:                     # move
@@ -264,32 +295,33 @@ def test_native_near_equals_today_on_random_scenes():
                 scene.mutate()
 
 
-def test_a_type_overriding_getradius_uses_its_override():
+def test_a_type_overriding_getradius_is_sized_by_its_state():
+    """The new rule (spec 2026-11-15 §2.5): a class's own GetRadius, a class
+    patch and an instance shadow are none of them called by the native
+    query, which reads the object's `_radius * _scale`."""
     pSet = App.SetClass_Create()
     a = App.ShipClass_Create()
     pSet.AddObjectToSet(a, "A")
     a.SetTranslateXYZ(0.0, 0.0, 0.0)
-    o = _Overrides()                     # radius 0 underneath, 6 by override
+    o = _Overrides()                     # radius 1 underneath, 6 by override
+    o.SetRadius(1.0)
     pSet.AddObjectToSet(o, "O")
     o.SetTranslateXYZ(10.0, 0.0, 0.0)
     pm = pSet.GetProximityManager()
     _Overrides.calls = 0
-    assert list(pm.GetNearObjects(_origin(), 5.0)) == [a, o]
-    assert _Overrides.calls == 2         # _size, then participation
-    _Overrides.calls = 0
-    assert list(pm.GetNearObjects(_origin(), 3.0)) == [a]
-    assert _Overrides.calls == 1         # _size only: never near
-    # A class patch is seen by the next query.
+    assert list(pm.GetNearObjects(_origin(), 5.0)) == [a]
+    assert list(pm.GetNearObjects(_origin(), 9.0)) == [a, o]
+    assert _Overrides.calls == 0
+    # A class patch is not seen by the next query.
     try:
         ObjectClass.GetRadius, saved = (lambda self: 20.0), ObjectClass.GetRadius
         a.SetTranslateXYZ(25.0, 0.0, 0.0)
-        assert list(pm.GetNearObjects(_origin(), 5.0)) == [a, o]
+        assert list(pm.GetNearObjects(_origin(), 5.0)) == []
     finally:
         ObjectClass.GetRadius = saved
-    # And an instance-dict shadow, once the stock read is remembered again.
-    assert list(pm.GetNearObjects(_origin(), 3.5)) == []
+    # Nor an instance-dict shadow.
     a.GetRadius = lambda: 21.5
-    assert list(pm.GetNearObjects(_origin(), 3.5)) == [a]
+    assert list(pm.GetNearObjects(_origin(), 3.5)) == []
 
 
 def test_a_raising_getradius_counts_as_zero():
@@ -329,7 +361,7 @@ def test_radius_change_without_a_generation_bump_is_seen():
     assert proximity_cache.generation() == gen
 
 
-def test_no_python_getradius_call_for_stock_candidates():
+def test_no_python_getradius_call_for_any_candidate_with_float_state():
     pSet = App.SetClass_Create()
     stock = []
     for i in range(6):
@@ -343,22 +375,23 @@ def test_no_python_getradius_call_for_stock_candidates():
     p.SetTranslateXYZ(-2.0, 0.0, 0.0)
     stock.append(p)
     o = _Overrides()
+    o.SetRadius(1.0)
     pSet.AddObjectToSet(o, "O")
     o.SetTranslateXYZ(2.0, 2.0, 0.0)
     pm = pSet.GetProximityManager()
     pm.AddObject(stock[0])
-    pm.GetNearObjects(_origin(), 1.0)    # build the cache, warm the memos
+    pm.GetNearObjects(_origin(), 1.0)    # build the cache
 
-    stock_code = ObjectClass.GetRadius.__code__
+    # ObjectClass.GetRadius is a C method descriptor (Stage 4b): it has no
+    # Python frame to count, so planet._size's calls are counted (and a
+    # patched GetRadius, test_a_patched_getradius_is_not_called_for_a_stock_
+    # ship).
     size_code = planet._size.__code__
-    seen = {"stock": 0, "size": 0}
+    seen = {"size": 0}
 
     def prof(frame, event, _arg):
-        if event == "call":
-            if frame.f_code is stock_code:
-                seen["stock"] += 1
-            elif frame.f_code is size_code:
-                seen["size"] += 1
+        if event == "call" and frame.f_code is size_code:
+            seen["size"] += 1
 
     _Overrides.calls = 0
     sys.setprofile(prof)
@@ -367,9 +400,8 @@ def test_no_python_getradius_call_for_stock_candidates():
     finally:
         sys.setprofile(None)
     assert list(got) == stock[:] + [o]
-    assert seen["stock"] == 0
-    assert seen["size"] == 1             # the override's, only
-    assert _Overrides.calls == 2
+    assert seen["size"] == 0             # the override's too: not called
+    assert _Overrides.calls == 0
 
 
 def test_a_stale_handle_raises_what_the_store_raises():
@@ -423,3 +455,129 @@ def test_stale_error_context_survives_an_enclosing_except():
     assert str(got.__context__) == str(want.__context__)
     assert got.__cause__ is got.__context__
     assert got.__suppress_context__ is want.__suppress_context__
+
+
+# ── Stage 4b Task 7: no reader contract ─────────────────────────────────────
+
+def _calls_of(fn, *codes):
+    seen = []
+    wanted = set(codes)
+
+    def prof(frame, event, _arg):
+        if event == "call" and frame.f_code in wanted:
+            seen.append(frame.f_code.co_name)
+    sys.setprofile(prof)
+    try:
+        out = fn()
+    finally:
+        sys.setprofile(None)
+    return out, seen
+
+
+@pytest.mark.parametrize("path", ["cached", "uncached"])
+def test_get_near_objects_never_yields_a_proximity_check(path):
+    """The invariant that lets the native readers (prox_near, the avoid scan)
+    read `_radius * _scale` for every object they meet: ProximityCheck, the
+    one engine class whose GetRadius is not ObjectClass's (the trigger
+    radius), is never a GetNearObjects result -- not as a set member, not as
+    a manager entry, on the cached (native) path or the uncached Python one
+    (a sized torpedo in the set)."""
+    pSet = App.SetClass_Create()
+    a = App.ShipClass_Create()
+    pSet.AddObjectToSet(a, "A")
+    member = ProximityCheck(event_type=999)
+    member.SetRadius(50.0)
+    pSet.AddObjectToSet(member, "Check")
+    entry = ProximityCheck(event_type=999)
+    entry.SetRadius(50.0)
+    pm = pSet.GetProximityManager()
+    pm.AddObject(entry)
+    for c in (member, entry):
+        c.SetTranslateXYZ(1.0, 0.0, 0.0)
+    if path == "uncached":
+        torp = projectiles.Torpedo()
+        pSet.AddObjectToSet(torp, "T")
+        torp.SetTranslateXYZ(2.0, 0.0, 0.0)
+        torp.SetRadius(0.5)
+    for r in (0.0, 5.0, 1e4):
+        got = list(pm.GetNearObjects(_origin(), r))
+        assert a in got, r
+        assert not any(isinstance(o, ProximityCheck) for o in got), r
+    if path == "uncached":
+        assert torp in got                  # the uncached walk ran
+
+
+def test_a_patched_getradius_is_not_called_for_a_stock_ship(monkeypatch):
+    """Task 3 review carry: the native query never calls Python GetRadius
+    for a stock ShipClass. Counted by a counting patch of the class's
+    GetRadius, which the native reader also does not follow (the new rule:
+    a patched App getter does not steer a native stand-in)."""
+    pSet = App.SetClass_Create()
+    ships = []
+    for i in range(4):
+        s = App.ShipClass_Create()
+        pSet.AddObjectToSet(s, "S%d" % i)
+        s.SetTranslateXYZ(float(10 * i), 0.0, 0.0)
+        s.SetRadius(1.0)
+        ships.append(s)
+    pm = pSet.GetProximityManager()
+    want = list(pm.GetNearObjects(_origin(), 12.0))
+    assert want == ships[:2]
+    calls = [0]
+    real = ObjectClass.GetRadius
+
+    def counting(self):
+        calls[0] += 1
+        return 40.0 + 0.0 * real(self)
+    monkeypatch.setattr(ShipClass, "GetRadius", counting)
+    got, sized = _calls_of(lambda: pm.GetNearObjects(_origin(), 12.0),
+                           planet._size.__code__,
+                           planet._radius_participates.__code__)
+    assert list(got) == want
+    assert calls[0] == 0 and sized == []
+
+
+@pytest.mark.parametrize("scale", [0.0, -2.0, float("nan"), float("inf"),
+                                   1.0, 3.0])
+def test_the_row_read_radius_equals_get_radius(scale):
+    """`_radius` / `_scale` are owned by the Object row (Stage 7b Task 3):
+    fast_radius reads the row's two doubles through the handle (counted by
+    the test hook), and the radius it sizes by is GetRadius's, for every
+    scale its guard tells apart."""
+    pSet = App.SetClass_Create()
+    a = App.ShipClass_Create()
+    pSet.AddObjectToSet(a, "A")
+    a.SetTranslateXYZ(0.0, 0.0, 0.0)
+    a.SetRadius(2.0)
+    a.SetScale(scale)
+    assert handle_of(a) is not None and "_radius" not in a.__dict__  # owned-guard: the row owns it
+    want = a.GetRadius()
+    assert want == (2.0 * scale if scale > 0.0 and math.isfinite(scale)
+                    else 2.0)
+    pm = pSet.GetProximityManager()
+    pm.GetNearObjects(_origin(), 1.0)          # build the cache
+    point = TGPoint3(want + 1.0, 0.0, 0.0)
+    before = _h._test_radius_row_reads()
+    assert list(pm.GetNearObjects(point, 1.0 + 1e-9)) == [a]
+    assert _h._test_radius_row_reads() > before
+    before = _h._test_radius_row_reads()
+    assert list(pm.GetNearObjects(point, 1.0 - 1e-6)) == []
+    assert _h._test_radius_row_reads() > before
+
+
+def test_a_class_attribute_named_radius_changes_nothing(monkeypatch):
+    """C runtime phase 2 Task 8 retired the Task 3 review L1 case (an
+    ObjectClass `_radius` descriptor replaced between the two hosts' first
+    uses): the radius is the native record's (objects_native.h), so a class
+    attribute of that name is read by neither GetRadius nor the near query."""
+    from engine.appc.objects import ObjectClass
+    pSet = App.SetClass_Create()
+    a = App.ShipClass_Create()
+    pSet.AddObjectToSet(a, "A")
+    a.SetTranslateXYZ(0.0, 0.0, 0.0)
+    a.SetRadius(2.0)
+    monkeypatch.setattr(ObjectClass, "_radius", 7.0, raising=False)
+    assert a.GetRadius() == 2.0
+    pm = pSet.GetProximityManager()
+    assert list(pm.GetNearObjects(TGPoint3(5.0, 0.0, 0.0), 1.0)) == []
+    assert list(pm.GetNearObjects(TGPoint3(2.5, 0.0, 0.0), 1.0)) == [a]

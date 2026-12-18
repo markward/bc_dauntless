@@ -8,6 +8,7 @@ labels dynamically, and re-adds them after a per-bridge-load menu rebuild.
 Clicking a button drives the shared `weapon_config` mutators through a single
 dispatcher keyed on the event subevent int.
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import App
@@ -28,6 +29,8 @@ from engine.appc.weapon_subsystems import TorpedoAmmoType
 from engine.appc.windows import TacticalControlWindow
 from engine.appc import weapon_config
 from engine.appc import weapon_tactical_commands as wtc
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
 
 
 # ── Construction helpers (mirror tests/unit/test_weapon_config.py) ───────────
@@ -39,32 +42,35 @@ def _bare_ship():
 
 
 def _attach_torpedoes(ship, *, num_tubes=2, ammo_names=("Photon", "Quantum"),
-                      ready_per_tube=100, firing_chain_string=None):
+                      ready_per_tube=100, firing_chain_string=None,
+                      ammo_maxes=None):
     parent = TorpedoSystem("Torpedoes")
     parent.TurnOn()
     prop = WeaponSystemProperty("Torpedoes")
     parent.SetProperty(prop)
     if firing_chain_string is not None:
         prop.SetFiringChainString(firing_chain_string)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     for i, name in enumerate(ammo_names):
-        parent.AddAmmoType(TorpedoAmmoType(name, power_cost=20.0 + i))
+        parent.AddAmmoType(TorpedoAmmoType(
+            name, power_cost=20.0 + i,
+            max_torpedoes=None if ammo_maxes is None else ammo_maxes[i]))
     for i in range(num_tubes):
         tube = TorpedoTube(f"Tube {i}")
-        tube._max_ready = ready_per_tube
-        tube._num_ready = ready_per_tube
+        _sm.put(tube, _max_ready=ready_per_tube)
+        _sm.put(tube, _num_ready=ready_per_tube)
         parent.AddChildSubsystem(tube)
-    ship._torpedo_system = parent
+    ship_members.put(ship, _torpedo_system=parent)
     return parent
 
 
 def _attach_phasers(ship, *, banks=2):
     parent = PhaserSystem("Phasers")
     parent.TurnOn()
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     for i in range(banks):
         parent.AddChildSubsystem(PhaserBank(f"Bank {i}"))
-    ship._phaser_system = parent
+    ship_members.put(ship, _phaser_system=parent)
     return parent
 
 
@@ -73,24 +79,26 @@ def _attach_tractor(ship):
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Tractors"))
     parent.SetSingleFire(1)
-    parent._parent_ship = ship
+    _sm.put(parent, _parent_ship=ship)
     em = TractorBeam("Aft Tractor")
-    em._max_charge = 10.0
-    em._min_firing_charge = 1.0
-    em._charge_level = 10.0
+    _sm.put(em, _max_charge=10.0)
+    _sm.put(em, _min_firing_charge=1.0)
+    _sm.put(em, _charge_level=10.0)
     parent.AddChildSubsystem(em)
-    ship._tractor_beam_system = parent
+    ship_members.put(ship, _tractor_beam_system=parent)
     return parent
 
 
 def _attach_cloak(ship):
     cloak = CloakingSubsystem("Cloak")
     cloak.TurnOn()
-    ship._cloaking_subsystem = cloak
+    ship_members.put(ship, _cloaking_subsystem=cloak)
     return cloak
 
 
-TACTICAL_LABEL = wtc.TACTICAL_MENU_LABEL
+# The menu's label: "Bridge Menus.tgl"'s "Tactical" key, which the headless
+# localization stub returns as is (weapon_tactical_commands._tactical_label).
+TACTICAL_LABEL = "Tactical"
 
 
 def _make_tactical_menu():
@@ -103,7 +111,7 @@ def _make_tactical_menu():
 
 
 def _menu_button_labels(menu):
-    return [c.GetLabel() for c in menu._children if isinstance(c, STButton)]
+    return [c.GetLabel() for c in _sm.get(menu, '_children') if isinstance(c, STButton)]
 
 
 def _with_current_player(ship):
@@ -208,7 +216,7 @@ def test_rebuilt_menu_gets_commands_readded():
 # ── Dynamic labels ───────────────────────────────────────────────────────────
 
 def _find_button(menu, needle):
-    for c in menu._children:
+    for c in _sm.get(menu, '_children'):
         if isinstance(c, STButton) and needle in c.GetLabel():
             return c
     return None
@@ -270,6 +278,28 @@ def test_type_label_shows_next_ammo_name():
     weapon_config.cycle_torpedo_type(ship)  # current == Quantum, next == Photon
     wtc.sync(ship)
     assert _find_button(menu, "Torpedoes").GetLabel() == "Use Photon Torpedoes"
+
+
+def test_type_row_offers_photons_once_the_quantums_are_spent():
+    """Issue #49: with every quantum fired, photons are the only selectable
+    type while the ship still sits on the empty quantum slot. The F2 row must
+    stay and offer photons; once on photons there is nothing to switch to."""
+    ship = _bare_ship()
+    torps = _attach_torpedoes(ship, num_tubes=2, ammo_names=("Photon", "Quantum"),
+                              ammo_maxes=(200, 60))
+    _tcw, menu = _make_tactical_menu()
+    weapon_config.cycle_torpedo_type(ship)       # -> Quantum
+    torps.GetAmmoType(1).SetAvailable(0)         # every quantum fired
+
+    assert wtc._next_torpedo_type_name(ship) == "Photon"
+    wtc.sync(ship)
+    assert _find_button(menu, "Torpedoes").GetLabel() == "Use Photon Torpedoes"
+
+    weapon_config.cycle_torpedo_type(ship)
+    assert weapon_config.read_weapon_config(ship)["torp_type"] == "Photon"
+    assert wtc._next_torpedo_type_name(ship) == ""
+    wtc.sync(ship)
+    assert _find_button(menu, "Use ") is None
 
 
 # ── Clicking a command drives the shared mutator ─────────────────────────────
@@ -364,8 +394,10 @@ def test_click_tractor_command_engages_via_dispatcher():
     tgt.SetWorldLocation(TGPoint3(0, 40, 0))
     # One set: the interim cross-set weapon guard (system-frames Plan 2
     # Ruling 5) puts a setless target out of tractor range.
-    ship._containing_set = tgt._containing_set = App.SetClass_Create()
-    ship._target = tgt
+    _v = App.SetClass_Create()
+    obj_members.set_containing_set(ship, _v)
+    obj_members.set_containing_set(tgt, _v)
+    _sm.put(ship, _target=tgt)
     _tcw, menu = _make_tactical_menu()
     _with_current_player(ship)
 
@@ -387,6 +419,6 @@ def test_removing_subsystem_ungates_command():
     assert _find_button(menu, "Cloak") is not None
 
     # Cloak subsystem removed (e.g. destroyed / swapped hull).
-    ship._cloaking_subsystem = None
+    ship_members.put(ship, _cloaking_subsystem=None)
     wtc.sync(ship)
     assert _find_button(menu, "Cloak") is None

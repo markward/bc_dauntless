@@ -31,8 +31,8 @@ struct World {
         m.set_global_f(Global::PULSE_COST_SCALE_1, 1.0);
         m.set_global_f(Global::PULSE_COST_SCALE_2, 2.0);
         ship = m.register_row(Kind::Object, -1, -1, 1);
-        m.set_i(ship, Field::has_real_is_dead, 1);
-        m.set_i(ship, Field::has_sensor_getter, 1);
+        m.set_i(ship, Field::is_damageable, 1);
+        m.set_i(ship, Field::is_ship_class, 1);
         m.set_f(ship, Field::_life_time, 1.0e9);
 
         system = sys_row(1);  // a phaser system
@@ -58,7 +58,6 @@ struct World {
         m.set_i(s, Field::weapon_kind, kind);
         m.set_i(s, Field::_is_on, 1);
         m.set_ref(s, Field::_parent_ship, ship);
-        m.set_i(s, Field::has_parent_ship_getter, 1);
         m.set_f(s, Field::_max_condition, 100.0);
         m.set_f(s, Field::_condition, 100.0);
         return s;
@@ -106,7 +105,7 @@ TEST(FireGates, ParentOffRefusesBeforeTheLatch) {
 
 TEST(FireGates, StubIsDeadFallsBack) {
     World w;
-    w.m.set_i(w.ship, Field::has_real_is_dead, 0);
+    w.m.set_i(w.ship, Field::is_damageable, 0);
     EXPECT_THROW(can_fire(w.m, w.bank, 0.0), std::invalid_argument);
     EXPECT_THROW(ship_dead(w.m, w.ship), std::invalid_argument);
     EXPECT_FALSE(ship_dead(w.m, -1));
@@ -192,4 +191,28 @@ TEST(FireGates, WeaponSystemOfflineAggregatesChildren) {
     w.m.set_f(w.bank, Field::_condition, 100.0);
     w.m.set_i(w.ship, Field::_dying, 1);
     EXPECT_TRUE(weapon_system_offline(w.m, w.system));
+}
+
+// weapon_subsystems._cloak_blocks_fire: the ship's cloaking subsystem
+// IsTryingToCloak -- CLOAKING (1) or CLOAKED (2) blocks; DECLOAKED (0) and
+// DECLOAKING (3) do not; no ship, no cloak or a ship that is not a ShipClass
+// reads False; an unnamed or stale cloak ref falls back.
+TEST(FireGates, CloakBlocksFireOnlyWhileCloakingOrCloaked) {
+    World w;
+    EXPECT_FALSE(cloak_blocks_fire(w.m, -1));          // no parent ship
+    EXPECT_FALSE(cloak_blocks_fire(w.m, w.ship));      // no cloak (-1)
+    const int64_t cloak = w.m.register_row(Kind::Subsystem);
+    w.m.set_ref(w.ship, Field::_cloaking_subsystem, cloak);
+    const bool want[] = {false, true, true, false};
+    for (int64_t state = 0; state < 4; ++state) {
+        w.m.set_i(cloak, Field::_cloak_state, state);
+        EXPECT_EQ(cloak_blocks_fire(w.m, w.ship), want[state]) << state;
+    }
+    w.m.set_i(cloak, Field::_cloak_state, 2);
+    w.m.set_i(w.ship, Field::is_ship_class, 0);        // GetCloakingSubsystem: ShipClass's
+    EXPECT_FALSE(cloak_blocks_fire(w.m, w.ship));
+    w.m.set_i(w.ship, Field::is_ship_class, 1);
+    w.m.set_ref(w.ship, Field::_cloaking_subsystem, kRefUnrepresentable);
+    EXPECT_THROW(cloak_blocks_fire(w.m, w.ship), std::invalid_argument);
+    EXPECT_THROW(cloak_blocks_fire(w.m, w.ship + 1000), std::invalid_argument);
 }

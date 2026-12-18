@@ -4,9 +4,10 @@ former K1 differential, tests/integration/test_native_k1_differential.py,
 whose Python reference arm is deleted with fire control's Python copy, M3).
 
 They are the golden fights' scenes 1-3 (tests/helpers/golden_fight.py:
-k1_ops_tpf1/tpf6, k1_gameloop_ai, k1_midwalk_handler) and the other kernels'
-differentials' (K0, the off-lock stress, the presentation RNG), which keep
-both arms of THEIR switch with fire control native in both (M9).
+k1_ops_tpf1/tpf6, k1_gameloop_ai, k1_midwalk_handler) and the other kernel
+tests' (K0, the off-lock stress, the presentation RNG). The K0 fight's
+reference arm is a recorded vector since hygiene slice 2.3
+(tests/fixtures/fight_k0_vectors.json.gz).
 
 A fresh load of combat_stress gets a seeded stream of operations, all
 through public calls: StartFiring / StopFiring / re-target without a stop,
@@ -20,8 +21,10 @@ which), every ship's hull condition and six shield faces, every torpedo in
 flight, and the whole event log (every AddEvent: type, source, destination,
 tick, order, and a weapon hit's payload -- damage, hit point and normal by
 .hex(); torpedoes and bolts numbered by first sight) are recorded, and so
-is the ordered log of every apply_hit, and every hit VFX spawn and shield
-hit per tick (compare_calls). Each scene starts with nothing in flight
+is the ordered log of every hit as its HIT_PRESENT is delivered
+(k3_fight.spy_hits: since Stage 3b the kernels' hits never call a spied
+combat.apply_hit), and every hit VFX spawn and shield hit per tick
+(compare_calls). Each scene starts with nothing in flight
 (headless_mission.clear_in_flight).
 
 Driven the host's way, without GameLoop.tick (AI draws on the unseeded
@@ -42,11 +45,9 @@ except ImportError:
 
 from engine import host_loop
 from engine.appc import articulation
-from engine.appc import combat
 from engine.appc import effect_queue
 from engine.appc import native_combat as nc
 from engine.appc import part_pose
-from engine.appc import passive_state
 from engine.appc import projectiles
 from engine.appc import sensor_contacts
 from engine.appc import weapon_subsystems as ws
@@ -57,20 +58,24 @@ from engine.appc.ship_iter import iter_ships
 from engine.core import loop as game_loop
 from engine.core import step_memo
 from engine.core.loop import TICK_DELTA
+from tests.helpers import event_posts
 from tests.helpers import bc_assets, effect_split, headless_mission
+from tests.helpers import state_probe
 from tests.helpers.fight_audio import isolate_fight_audio
-from tests.helpers.k3_fight import (compare_calls, presented,
-                                   spy_presentation)
+from tests.helpers.k3_fight import presented, spy_hits, spy_presentation
 
 TICKS = 600
 SEED = 20261031
 
-#: The other kernels' switch (fire control is native in both: M9): OFF
-#: runs K0, K2, K3, K4 and damage in Python, ON natively.
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+#: The native arm's configure() environment (an empty one: there is no
+#: switch since Stage 3b, spec 2026-11-13 §4.5): every kernel native, as in
+#: the game. (The reference arm, ORACLE, is deleted with its plumbing in
+#: hygiene slice 2.3: its fights are recorded vectors,
+#: tests/helpers/fight_vectors.py.)
+ON = {}
 
-# Weapon kinds (native_combat._weapon_kind): systems, then their leaves.
+# Weapon kinds (_dauntless_host.weapon_kind_of_class; class_facts.h): systems,
+# then their leaves.
 PHASERS, PULSES, TORPEDOES = 1, 2, 4
 BANK, CANNON, TUBE = 5, 6, 8
 
@@ -106,31 +111,35 @@ def _vec(p):
 def _seed_every_rng(seed):
     """Every RNG a fight draws on, to one state: the module `random`, the
     SDK's App.g_kSystemWrapper.GetRandomNumber (unseeded by default), the
-    engine's two process-lifetime streams (avoidance, random unit vectors)
+    engine's process-lifetime random-unit-vector stream
     and the presentation generator."""
-    from engine.appc import collision_avoidance
     from engine.appc import presentation_rng
     from engine.appc.math import reset_random_unit_vector_rng
     random.seed(seed)
     App.g_kSystemWrapper.SetRandomSeed(seed)
-    collision_avoidance._rng.seed(collision_avoidance._AVOID_RNG_SEED)
     reset_random_unit_vector_rng()
     presentation_rng.reset()
 
 
 class _Scene:
-    """combat_stress, loaded fresh, with the native switch set after the
-    load; the op stream, the per-tick record and the full event log."""
+    """combat_stress, loaded fresh, with the mirror live through the load;
+    the op stream, the per-tick record and the full event log."""
 
-    # Record the RAW passive asleep flag of each weapon (only meaningful
-    # with K0 stood down: K0 puts no weapon to sleep, so with it running the
-    # flag differs by design and the record keeps "asleep while NOT at
-    # rest" instead).
-    raw_asleep = False
+    def _fire_count(self, key):
+        """fire_native_counts()[key] since _loop_setup took its baseline."""
+        return _h.fire_native_counts()[key] - self._fire_counts0[key]
+
+    @property
+    def starts(self):
+        """Entries to the start-firing body (every kind) since _loop_setup."""
+        return self._fire_count("start_firing")
+
+    @property
+    def k1_systems(self):
+        """K1 system sessions begun since _loop_setup."""
+        return self._fire_count("system_session")
 
     def __init__(self, mp, env, ships="8"):
-        mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         # Radii come from the models, as live: a leaked headless flag from
         # another test gives every ship a nominal radius and changes the fight.
         mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)
@@ -142,6 +151,9 @@ class _Scene:
         # Hit sounds draw on the SDK RNG: decided by the fight, never by
         # wall-clock speed or the fight before (tests/helpers/fight_audio).
         isolate_fight_audio(mp)
+        # Live before the load, as production (setup_sdk, Stage 7a): every
+        # object the load builds has its row pushed as it is made.
+        nc.configure(env)
         headless_mission.load("engine.dev_missions.combat_stress")
         host_loop._reset_sensor_state()
         self.player = App.Game_GetCurrentPlayer()
@@ -153,9 +165,7 @@ class _Scene:
         for ship in self.ships:
             self.face(ship, self._enemy_of(face, ship))
         step_memo.forget()
-        nc.configure(env)
-        assert nc.enabled() is (env is ON)
-        assert nc.fire_control_native()
+        assert nc._h.combat_live()
         self.native = env is ON
         self.firing = [g for s in self.ships for g in _groups(s)
                        if g is not s.GetTractorBeamSystem()]
@@ -200,41 +210,16 @@ class _Scene:
                 self.events.append(row)
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
-        # The presentation (round trips Task 5): every apply_hit (its
-        # target and damage: the event log holds the rest), then every hit
-        # VFX spawn and shield hit, in one log (compare_calls: the hits in
-        # order, the presentation per tick as a multiset).
-        apply_hit = combat.apply_hit
-
-        def hit_spy(target, damage, point, *args, _orig=apply_hit, **kw):
-            self.calls.append(("apply_hit", self.tick, self.label(target),
-                               _t(damage), _vec(point)))
-            return _orig(target, damage, point, *args, **kw)
-
-        mp.setattr(combat, "apply_hit", hit_spy)
+        # The presentation (round trips Task 5): every hit as its
+        # HIT_PRESENT is delivered (k3_fight.spy_hits: a spy on
+        # combat.apply_hit is not obeyed since Stage 3b, so the kernels'
+        # hits never reach one; the event log holds the rest), then every
+        # hit VFX spawn and shield hit, in one log (compare_calls: the hits
+        # in order, the presentation per tick as a multiset).
+        spy_hits(mp, self.calls, lambda: self.tick, self.label)
         spy_presentation(mp, self.calls, lambda: self.tick, self.label)
-
-        # Evidence that K1 itself walked, per kind: the walked systems whose
-        # offset object Python made (a logged write naming the walk's
-        # offset: _K1Walk.materialise). A walk that stamped no offset is not
-        # seen here (counted in k1_logged.walk_start).
-        self.walked = {}
-        self.walked_names = set()
-        materialise = nc._K1Walk.materialise
-
-        def counting_materialise(walk, n, h, _orig=materialise):
-            first = walk.walk != n
-            offset = _orig(walk, n, h)
-            if first:
-                system = walk.walked
-                k = nc._weapon_kind(system)
-                self.walked[k] = self.walked.get(k, 0) + 1
-                self.walked_names.add(self.label(system))
-            return offset
-
-        mp.setattr(nc._K1Walk, "materialise", counting_materialise)
 
     def label(self, obj):
         """A ship's or weapon's name; any other object (a torpedo, a pulse
@@ -259,12 +244,14 @@ class _Scene:
         return name
 
     def torp_row(self, t):
-        g = lambda name: getattr(t, name, None)  # noqa: E731
-        return (self.label(t), _vec(t.GetTranslate()), _vec(t._velocity),
+        g = lambda name: state_probe.read(t, name, None)  # noqa: E731
+        return (self.label(t), _vec(t.GetTranslate()),
+                _vec(state_probe.read(t, "_velocity")),
                 self.label(g("_target_ship")), _vec(g("_target_offset")),
                 _t(g("_damage")), _t(g("_damage_radius_factor")),
                 _t(g("_ttl")), _t(g("_age")), _t(g("_guidance_lifetime")),
-                _t(g("_max_angular_accel")), self.label(t._source_ship),
+                _t(g("_max_angular_accel")),
+                self.label(state_probe.read(t, "_source_ship")),
                 t.GetContainingSet() is not None, _t(g("_is_disruptor")))
 
     def payload(self, evt):
@@ -357,7 +344,8 @@ class _Scene:
             for i in range(torps.GetNumWeapons()):
                 torps.GetWeapon(i).SetNumReady(1)
         elif kind == "retarget":
-            held = [g for g in self.firing if g._fire_held]
+            held = [g for g in self.firing
+                    if state_probe.read(g, "_fire_held")]
             if held:
                 group = rng.choice(held)
                 group.StartFiring(self._enemy_of(rng, group.GetParentShip()),
@@ -385,7 +373,8 @@ class _Scene:
             # the time a lit bank is picked: an idle phaser bank this low no
             # longer starts (it lights only at MinFiringCharge), so only a
             # held beam can run dry.
-            lit = [w for w in self.emitters if w.__dict__.get("_firing")]
+            lit = [w for w in self.emitters
+                   if state_probe.read(w, "_firing")]
             w = (rng.choice(lit) if lit and rng.random() < 0.5
                  else rng.choice(self.emitters))
             w.SetChargeLevel(w.GetMaxCharge()
@@ -429,58 +418,63 @@ class _Scene:
     # ── Record ───────────────────────────────────────────────────────────────
 
     def record(self):
+        """The rows. Fields are read through tests/helpers/state_probe
+        (today attribute reads: the weapon fields are owned by the C++ row
+        since Stage 3b, spec 2026-11-13 §3, so __dict__ no longer holds
+        them). Three columns were object
+        IDENTITIES of the Python write-back, which Stage 3b deletes:
+        `_target_list_is_new` (a fresh list each walk), the offset's first
+        holder and `offset_is_held_offset` (one offset object per walk).
+        An owned list reads a fresh tuple and an owned offset a fresh
+        TGPoint3, so they now read True, the bank itself and False: the
+        golden A/B shows them change by design (Task 10)."""
         row = []
         for g in self.systems:
-            d = g.__dict__
-            # Whether `_target_list` is a NEW object since the last record:
-            # every walk's prune writes a new list, unchanged or not (K1
-            # logs that write on every walk since round trips Task 1). The
-            # previous object is held, so its id is never reused.
-            lst = d.get("_target_list")
+            f = lambda name, g=g: state_probe.read(g, name, None)  # noqa: E731
+            lst = f("_target_list")
             new = lst is not self.lists.get(id(g))
             self.lists[id(g)] = lst
             row.append((self.label(g), _t(g.IsFiring()),
-                        _t(d.get("_fire_held")), _t(d.get("_force_update")),
-                        _t(d.get("_last_weapon_idx")),
-                        _t(d.get("_last_group_fired")),
-                        _t(d.get("_group_fire_mode")),
-                        self.label(d.get("_held_target")),
-                        [self.label(t) for t in d.get("_target_list", ())],
+                        _t(f("_fire_held")), _t(f("_force_update")),
+                        _t(f("_last_weapon_idx")),
+                        _t(f("_last_group_fired")),
+                        _t(f("_group_fire_mode")),
+                        self.label(f("_held_target")),
+                        [self.label(t) for t in (lst or ())],
                         new))
         first = {}      # id(offset object) -> the first bank holding it
+        held = [state_probe.read(g, "_held_offset") for g in self.systems]
+        offsets = []    # held: each read is a new object, ids never reused
         for i, w in enumerate(self.weapons):
-            d = w.__dict__
+            f = lambda name, w=w: state_probe.read(w, name, None)  # noqa: E731
             energy = isinstance(w, ws._EnergyWeaponFireMixin)
             tube = isinstance(w, ws.TorpedoTube)
-            off = d.get("_target_offset")
+            off = f("_target_offset")
+            offsets.append(off)
             if off is not None:
                 first.setdefault(id(off), i)
             row.append((
                 self.label(w), _t(w.IsFiring()),
-                self.label(d.get("_target")),
-                _t(d.get("_fire_timer", 0.0)), _t(d.get("_depleted")),
+                self.label(f("_target")),
+                _t(state_probe.read(w, "_fire_timer", 0.0)),
+                _t(f("_depleted")),
                 w.GetChargeLevel().hex() if energy else None,
-                _t(d.get("_cooldown_remaining")),
+                _t(f("_cooldown_remaining")),
                 _t(w.GetNumReady()) if tube else None,
                 None if off is None else (
                     _hexes(off) if isinstance(off, TGPoint3) else repr(off)),
                 # Which bank's offset is the same OBJECT (ruling P5).
                 None if off is None else first[id(off)],
-                off is not None and any(
-                    off is g.__dict__.get("_held_offset")
-                    for g in self.systems),
+                off is not None and any(off is h for h in held),
                 # What an energy bank's idle StopFiring writes with
                 # `_firing`; K1 logs those writes since round trips Task 2.
-                _t(d.get("_beam_on_countdown")) if energy else None,
-                # A missed wake (passive weapons): asleep while NOT at rest.
-                # Every `_firing` write, a logged one included, wakes a
-                # sleeping weapon (WakeField). The raw asleep flag differs
-                # by design with native on: K0 steps every weapon and puts
-                # none to sleep (spec 2026-11-02-native-weapon-state-design
-                # .md §4.3).
-                _t(passive_state.is_asleep(w)) if self.raw_asleep else
-                _t(passive_state.is_asleep(w)
-                   and not w._passive_at_rest()),
+                _t(f("_beam_on_countdown")) if energy else None,
+                # The former missed-wake column (a weapon asleep while not
+                # at rest). Weapon sleep is deleted (Stage 3b, spec
+                # 2026-11-13 §3.4), so it is always ("bool", False): kept
+                # so the golden A/B's state rows keep their shape against
+                # a base from before (tests/helpers/golden_fight.py).
+                _t(False),
             ))
         for s in self.ships:
             hull = s.GetHull()
@@ -514,6 +508,9 @@ class _Scene:
         then each tick whole -- its subsystem update, then its weapons,
         combat and boundary. Off: the batched order (every tick's subsystem
         update, then the between-batch ops, then every combat tick)."""
+        # The fight's damage only (Stage 7a: the mirror is live through the
+        # load, so the load's own condition writes count natively).
+        dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
 
         def tick_scope():
@@ -568,10 +565,10 @@ class _Scene:
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert _h.combat_k1_depth() == 0
         self.counts = nc.counts()
+        end = nc.damage_counts()
+        self.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}
         self.effects = effect_queue.counts()
         return self
 
@@ -586,25 +583,11 @@ OPS = (("fire",) * 10 + ("fire_pulse",) * 3 + ("reload",) * 2
           "move", "turn", "face", "manual_on", "manual_move", "manual_off"))
 
 
-def _compare(ref, nat):
-    """Two runs of a scene, tick by tick: every recorded row, the event log,
-    the queued rows, the presentation calls (compare_calls). Fire control
-    is native in both (M9): both ran K1."""
-    assert len(ref.log) == len(nat.log)
-    for tick, (a, b) in enumerate(zip(ref.log, nat.log), start=1):
-        assert len(a) == len(b)
-        for x, y in zip(a, b):
-            assert x == y, "tick %d differs:\n ref %r\n native %r" % (
-                tick, x, y)
-    for i, (x, y) in enumerate(zip(ref.events, nat.events)):
-        assert x == y, "event %d differs:\n ref %r\n native %r" % (i, x, y)
-    assert len(ref.events) == len(nat.events)
-    effect_split.compare(ref.queued, nat.queued)
-    compare_calls(ref.calls, nat.calls)
-    assert nat.audit == [], nat.audit
-    for arm in (ref, nat):
-        assert arm.counts["k1_records"] > 0, arm.counts
-        assert arm.counts["k1_logged"]["walk_start"] > 0, arm.counts
+def check_arm(scene):
+    """K1 ran in the scene's fight (records, and walks started
+    natively)."""
+    assert scene.counts["k1_records"] > 0, scene.counts
+    assert scene.counts["k1_logged"]["walk_start"] > 0, scene.counts
 
 
 def round_trips_ran(nat):
@@ -674,7 +657,7 @@ def WeaponEventHandler(_dest, evt):
     system = getattr(weapon, "GetParentSubsystem", lambda: None)()
     if system is None or rng.random() < 0.3:
         return
-    if effect_queue._draining:
+    if _h.effect_drain_state()["draining"]:
         _HANDLER["in_delivery"] += 1
     _HANDLER["depth"] += 1
     _HANDLER["calls"] += 1
@@ -716,15 +699,7 @@ def handler_arm(monkeypatch, env, ticks_per_frame, stats):
             scene = _Scene(mp, env)
             _HANDLER.clear()
             _HANDLER.update(scene=(scene, random.Random(SEED + 1)),
-                            depth=0, calls=0, in_delivery=0,
-                            k1_in_delivery=0)
-            k1_system = nc.k1_system
-
-            def counting_k1_system(system, dt, _orig=k1_system):
-                if effect_queue._draining:
-                    _HANDLER["k1_in_delivery"] += 1
-                return _orig(system, dt)
-            mp.setattr(nc, "k1_system", counting_k1_system)
+                            depth=0, calls=0, in_delivery=0)
             for et in events:
                 App.g_kEventManager.AddBroadcastPythonFuncHandler(
                     et, scene.player, name)
@@ -765,18 +740,41 @@ def _deterministic_loop(mp):
     are the _Scene's: tests/helpers/fight_audio). Both arms get the same
     stand-in, so the comparison stays a native-vs-Python one:
 
-    * ai_optimized._phase_key keys the avoidance preprocessor's first-reschedule
+    * the native AI walk keys the avoidance preprocessor's first-reschedule
       phase on ship.GetObjID(), a process-wide counter (a second load's ships
-      get other ids, so other phases): keyed on the ship's name instead."""
+      get other ids, so other phases): keyed on the ship's name instead
+      (name_phase_key), through the walk's TEST-ONLY hook
+      (aitree_set_phase_key_fn, Stage 5a Task 5); the MonkeyPatch's undo
+      clears the hook (_PhaseKeyHook). (The Python copy of the phase,
+      ai_optimized._phase_key, left engine/ in hygiene slice 2.0.)"""
+    mp.setattr(PHASE_KEY_HOOK, "fn", name_phase_key)
+
+
+def name_phase_key(node):
+    """_deterministic_loop's phase key: the ship's name, not its
+    process-wide ObjID."""
     import zlib
-    from engine.appc import ai_optimized
+    ai = state_probe.read(node, "pCodeAI", None)
+    ship = ai.GetShip() if ai is not None else None
+    return zlib.crc32(ship.GetName().encode()) if ship is not None else 0
 
-    def phase_key(node):
-        ai = node.__dict__.get("pCodeAI")
-        ship = ai.GetShip() if ai is not None else None
-        return zlib.crc32(ship.GetName().encode()) if ship is not None else 0
 
-    mp.setattr(ai_optimized, "_phase_key", phase_key)
+class _PhaseKeyHook:
+    """The native walk's phase-key test hook as an attribute, so a
+    MonkeyPatch sets it and its undo puts the previous value (None) back."""
+
+    @property
+    def fn(self):
+        import _dauntless_host as h
+        return h.aitree_phase_key_fn()
+
+    @fn.setter
+    def fn(self, value):
+        import _dauntless_host as h
+        h.aitree_set_phase_key_fn(value)
+
+
+PHASE_KEY_HOOK = _PhaseKeyHook()
 
 
 def _loop_setup(mp, env, owns_boundary=True):
@@ -785,11 +783,9 @@ def _loop_setup(mp, env, owns_boundary=True):
     installed, every RNG seeded. Returns (scene, GameLoop). A host-driven
     caller passes owns_boundary=False and runs the boundary itself."""
     scene = _Scene(mp, env)
-    mp.setenv("DAUNTLESS_NATIVE_COMBAT",
-               env["DAUNTLESS_NATIVE_COMBAT"])
-    loop = game_loop.GameLoop(          # configure() reads the env
+    loop = game_loop.GameLoop(          # configure() again: still live
         owns_boundary=owns_boundary)
-    assert nc.enabled() is scene.native
+    assert nc._h.combat_live()
     _deterministic_loop(mp)
     for ship in scene.ships:
         hull = ship.GetHull()
@@ -804,20 +800,11 @@ def _loop_setup(mp, env, owns_boundary=True):
     half_turn.MakeZRotation(math.pi)
     turned[0].SetMatrixRotation(
         turned[0].GetWorldRotation().MultMatrix(half_turn))
-    scene.starts = 0
-    start_firing = ws.WeaponSystem.StartFiring
-
-    def counting_start(system, *args, _orig=start_firing, **kw):
-        scene.starts += 1
-        return _orig(system, *args, **kw)
-    mp.setattr(ws.WeaponSystem, "StartFiring", counting_start)
-    scene.k1_systems = 0
-    k1_system = nc.k1_system
-
-    def counting_k1_system(system, dt, _orig=k1_system):
-        scene.k1_systems += 1
-        return _orig(system, dt)
-    mp.setattr(nc, "k1_system", counting_k1_system)
+    # scene.starts / scene.k1_systems count from here, natively (Stage 5b):
+    # StartFiring is a C descriptor and fire::update calls the start-firing
+    # body directly (spec B1), so a patch of StartFiring would see none of
+    # them.
+    scene._fire_counts0 = _h.fire_native_counts()
     _seed_every_rng(SEED)       # the AI draws on all of them
     return scene, loop
 
@@ -832,6 +819,7 @@ def _loop_arm(monkeypatch, env, ticks=LOOP_TICKS):
     astern."""
     with monkeypatch.context() as mp:
         scene, loop = _loop_setup(mp, env)
+        dmg_base = nc.damage_counts()       # the fight's damage only (Stage 7a)
         while scene.tick < ticks:
             scene.tick += 1
             loop.tick()
@@ -846,12 +834,10 @@ def _loop_arm(monkeypatch, env, ticks=LOOP_TICKS):
             sensor_contacts.tick(scene.player,
                                  App.g_kUtopiaModule.GetGameTime())
         if scene.native:
-            nc.audit_mirror()
-            scene.audit = list(nc.audit_failures())
             assert _h.combat_k1_depth() == 0
-        else:
-            scene.audit = []
         scene.counts = nc.counts()
+        end = nc.damage_counts()
+        scene.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}
         scene.effects = effect_queue.counts()
         return scene
 

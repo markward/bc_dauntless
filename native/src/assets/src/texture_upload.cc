@@ -3,7 +3,9 @@
 #include "gl_handle.h"
 
 #include <cstdio>
+#include <memory>
 #include <string>
+#include <utility>
 
 namespace assets {
 
@@ -38,9 +40,13 @@ void check_gl(const char* op) {
         std::string("GL error during ") + op + ": 0x" + buf, err);
 }
 
-}  // namespace
+bool wants_mipmaps(const Image& image, bool generate_mipmaps) {
+    return generate_mipmaps && image.width > 4 && image.height > 4;
+}
 
-Texture upload_image(const Image& image, bool generate_mipmaps) {
+/// The GL half of an upload: a new texture name holding `image`. Throws
+/// GlUploadError (the name freed) when GL reports an error.
+GLuint create_texture_gl(const Image& image, bool mipmaps) {
     detail::TextureHandle handle;
     GLuint id = 0;
     glGenTextures(1, &id);
@@ -58,7 +64,6 @@ Texture upload_image(const Image& image, bool generate_mipmaps) {
         GL_UNSIGNED_BYTE,
         image.pixels.data());
 
-    bool mipmaps = generate_mipmaps && image.width > 4 && image.height > 4;
     if (mipmaps) {
         glGenerateMipmap(GL_TEXTURE_2D);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
@@ -83,7 +88,25 @@ Texture upload_image(const Image& image, bool generate_mipmaps) {
     glBindTexture(GL_TEXTURE_2D, 0);
 
     check_gl("upload_image");
-    return Texture(handle.release(), image.width, image.height, mipmaps);
+    return handle.release();
+}
+
+}  // namespace
+
+Texture upload_image_now(const Image& image, bool generate_mipmaps) {
+    const bool mipmaps = wants_mipmaps(image, generate_mipmaps);
+    return Texture(create_texture_gl(image, mipmaps), image.width, image.height, mipmaps);
+}
+
+Texture upload_image(const Image& image, bool generate_mipmaps) {
+    const bool mipmaps = wants_mipmaps(image, generate_mipmaps);
+    auto names = std::make_shared<GpuNames>();
+    // The job owns a copy of the pixels: the caller's Image is usually a
+    // decode temporary. Names are written only by the job, read by draws.
+    detail::submit_gl_upload([names, image, mipmaps] {
+        names->tex = create_texture_gl(image, mipmaps);
+    });
+    return Texture(std::move(names), image.width, image.height, mipmaps);
 }
 
 void set_texture_max_level(const Texture& tex, int max_level) {

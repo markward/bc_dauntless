@@ -2,171 +2,140 @@
 
 A crippled cloak-capable AI ship breaks off, cloaks, and repairs in hiding, then
 re-engages once healed or is flushed out by reserve exhaustion (Part B). This is
-an engine behavior overlaid on the SDK AI (same pattern as collision_avoidance):
+an engine behavior overlaid on the SDK AI:
 while a ship is DEFENSIVE its SDK AI will be suppressed (tick_all_ai skips it,
 Task 3), so the SDK CloakShip/focus lifecycle never fights this controller for
 the cloak.
 
 Spec: docs/superpowers/specs/2026-07-07-cloak-survival-resource-design.md.
+
+THE DECISION IS NATIVE (native App layer Stage 4d Task 3, spec docs/
+superpowers/specs/2026-11-16-native-app-stage4d-main-design.md §2.3; our
+design): tick_defensive_cloak runs native/src/combat/src/defensive_cloak.cc
+over the Ships roster, the old `_update_ship` statement by statement. The
+per-ship state is the ship's mirror row (def_hiding, def_elapsed,
+def_cooldown; the old `_defensive` id set and `_elapsed` / `_cooldown`
+dicts); the AI roster reads def_hiding natively (aitree.cc). Where the old
+body called StartCloaking / StopCloaking the step writes the cloak's state
+and queues the rest (CLOAK_BEGIN / DECLOAK_BEGIN: the begin effects), and its
+dev trace as DEF_LOG; all are delivered at the end of the call's own
+effect-queue session, before gl.ai, by their native bodies (C runtime phase
+2 Task 10, native/src/host/subsystem_deliveries.h). The step reads the
+cloak's, the hull's and the plant's records directly: a subsystem class
+overriding (or a patch of) one of their methods changes Python callers
+only (programme spec §3.2); only the ship half of the stock gate stays
+(ShipClass's, until Task 13). Accepted (R1): every handler runs after the whole
+walk, and a ship already reads as hiding when its ET_CLOAK_BEGINNING handler
+runs. The deleted Python body's runs are recorded test vectors
+(tests/fixtures/environment_step_vectors.json.gz).
 """
-from engine.appc.ship_iter import iter_ships
 import engine.dev_mode as dev_mode
 
-# Hull-condition thresholds (fraction 0..1). Hysteresis gap prevents thrash.
-CLOAK_HULL_THRESHOLD: float = 0.35     # hide below this
-FIT_TO_FIGHT_THRESHOLD: float = 0.70   # re-engage at/above this
+# The native step and the rows (CLAUDE.md, Build layout: the engine needs
+# the host module; a missing one fails at the first call, never at import).
+try:
+    import _dauntless_host as _host
+except ImportError:  # pragma: no cover - the engine needs the host module
+    _host = None
 
-# Anti-thrash re-entry gate (fraction 0..1 of the backup reserve's limit). A
-# ship forced out of DEFENSIVE by reserve exhaustion (Part B) has a ~0 reserve;
-# without this gate it would immediately re-enter (still crippled, still
-# targeted) and re-fire StartCloaking every few frames -- an audible/visual
-# strobe that also defeats the "flushed out -> fight" behavior. Requiring the
-# reserve to rebuild past this fraction before re-cloaking forces the ship to
-# fight via its SDK AI while its reactor recovers: a weak reactor rebuilds
-# slowly and stays out longer, a healthy one can hide again sooner.
-CLOAK_REENTRY_RESERVE_FRACTION: float = 0.5
-
-# Max seconds a ship may stay defensively cloaked in one episode. AI ships were
-# hiding indefinitely; a hard cap forces them back out to fight. After a timeout
-# the ship is held out of DEFENSIVE for DEFENSIVE_CLOAK_COOLDOWN_S so a healthy
-# ship (reserve still full) can't just re-cloak on the next frame, which would
-# make the timeout meaningless. Both tunable by eye.
-DEFENSIVE_CLOAK_TIMEOUT_S: float = 60.0
-DEFENSIVE_CLOAK_COOLDOWN_S: float = 60.0
-
-# Per-ship mode: ships present in this set are DEFENSIVE (hiding). Absent == NORMAL.
-_defensive: set = set()
-# id(ship) -> seconds spent in the current DEFENSIVE episode (timeout accrual).
-_elapsed: dict = {}
-# id(ship) -> seconds remaining before a timed-out ship may re-enter DEFENSIVE.
-_cooldown: dict = {}
+# The five tunables (hull thresholds, re-entry reserve fraction, timeout,
+# cooldown) are the native step's: native/src/combat/include/dauntless/
+# combat/defensive_cloak.h (kCloakHullThreshold ...), with their rationale.
 
 
 def reset_defensive_cloak_state() -> None:
-    """Clear all per-ship state. For test isolation / mission swap (mirrors
-    collision_avoidance.reset_avoidance_state)."""
-    _defensive.clear()
-    _elapsed.clear()
-    _cooldown.clear()
+    """Clear all per-ship state (every row's). For test isolation / mission
+    swap. Takes no
+    native entry: callable on an unconfigured mirror (the test-only
+    `_unconfigure()`)."""
+    if _host is not None:
+        _host.combat_defensive_cloak_reset()
 
 
-def _forget(sid: int, cooldown: float = 0.0) -> None:
-    """Release a ship from DEFENSIVE: drop its mode + timeout accrual, and
-    optionally start a re-hide cooldown."""
-    _defensive.discard(sid)
-    _elapsed.pop(sid, None)
-    if cooldown > 0.0:
-        _cooldown[sid] = cooldown
+def _slot(ship):
+    return _host.handle_of(ship)
+
+
+def state_of(ship) -> tuple:
+    """(hiding, elapsed or None, cooldown or None): the ship's controller
+    state, read from its row (elapsed only while hiding, as the old
+    `_elapsed`). A ship with no row has none."""
+    h = _slot(ship)
+    st = None if h is None or _host is None else \
+        _host.combat_defensive_cloak_state(h)
+    if st is None:
+        return (False, None, None)
+    hiding, elapsed, cooldown = st
+    return (hiding, elapsed if hiding else None, cooldown)
 
 
 def is_defensive(ship) -> bool:
     """True while this ship is hiding-to-repair. tick_all_ai skips the SDK AI of
-    such ships so the two cloak drivers never conflict."""
-    return id(ship) in _defensive
+    such ships so the two cloak drivers never conflict (natively: the row's
+    def_hiding, aitree.cc)."""
+    return state_of(ship)[0]
 
 
-def _functional_cloak(ship):
-    """The ship's cloaking subsystem if present and usable, else None."""
-    get = getattr(ship, "GetCloakingSubsystem", None)
-    cloak = get() if callable(get) else None
-    if cloak is None:
-        return None
-    if cloak.IsDisabled() or cloak.IsDestroyed():
-        return None
-    return cloak
+#: What each refusal means (defensive_cloak.h THE REFUSALS), for its line.
+_REFUSAL_TEXT = {
+    "rowless_ship": "a ship with no mirror row is not decided (R4)",
+    "not_stock": "a ship's cloak or power slot holds a subsystem of "
+                 "another kind (%s): its ships are refused",
+    "cloak_ref": "a ship's cloak has no mirror row: that ship is not decided",
+    "hull": "a ship's hull has no mirror row, or its max condition cannot "
+            "be read: that ship is not decided",
+    "power": "a ship's power plant has no mirror row, or its PowerProperty "
+             "values are not mirrored: that ship is not decided",
+}
+_counts = {k: 0 for k in _REFUSAL_TEXT}
 
 
-def _hull_pct(ship):
-    hull = ship.GetHull() if hasattr(ship, "GetHull") else None
-    if hull is None:
-        return None
-    return hull.GetConditionPercentage()
+def counts() -> dict:
+    """The refusals since the last reset_module(), every reason present."""
+    return dict(_counts)
 
 
-def _dev_log(ship, verb: str) -> None:
-    if not dev_mode.is_enabled():
-        return
-    name = ship.GetName() if hasattr(ship, "GetName") else "<ship>"
-    print("[cloak] %s -> %s" % (name, verb))
+def reset_module() -> None:
+    """Test isolation (native_combat.reset() calls it): the counts zeroed."""
+    for k in _counts:
+        _counts[k] = 0
+
+
+def _log_once(why, name=None) -> None:
+    from engine.appc import native_combat
+    text = _REFUSAL_TEXT[why]
+    if name is not None:
+        text = text % name
+    native_combat._log_once(("defensive_cloak", why, name),
+                            "defensive cloak: " + text)
+
+
+def _log_not_stock(handle) -> None:
+    """The NOT_STOCK line, once per class of the offending subsystem."""
+    from engine.appc import native_combat
+    obj = native_combat.row_object(handle)
+    _log_once("not_stock", type(obj).__name__ if obj is not None else "?")
 
 
 def tick_defensive_cloak(dt: float) -> None:
     """Per-frame controller. Runs BEFORE tick_all_ai each frame; ships it marks
-    DEFENSIVE have their SDK AI suppressed by tick_all_ai this frame."""
-    ships = list(iter_ships())
-    for ship in ships:
-        _update_ship(ship, dt)
+    DEFENSIVE have their SDK AI suppressed by tick_all_ai this frame.
 
-    # Drop state for ships that left play so the dicts can't grow unbounded
-    # (mirrors collision_avoidance.tick_collision_avoidance).
-    live = {id(s) for s in ships}
-    _defensive.intersection_update(live)
-    for d in (_elapsed, _cooldown):
-        for sid in [k for k in d if k not in live]:
-            del d[sid]
-
-
-def _update_ship(ship, dt) -> None:
-    sid = id(ship)
-    ai = ship.GetAI() if hasattr(ship, "GetAI") else None
-    if ai is None:                       # never the player
-        _forget(sid)
-        return
-    cloak = _functional_cloak(ship)
-    if cloak is None:                    # cloak lost / no cloak -> leave DEFENSIVE
-        _forget(sid)
-        return
-    hull_pct = _hull_pct(ship)
-    if hull_pct is None:
-        return
-
-    if sid in _defensive:
-        elapsed = _elapsed.get(sid, 0.0) + float(dt)
-        _elapsed[sid] = elapsed
-        # Exit conditions (forced-out / healed / timed-out).
-        if not cloak.IsTryingToCloak():             # forced out (reserve dry) or lost
-            _forget(sid)
-            _dev_log(ship, "re-engaging (forced out)")
-            return
-        if hull_pct >= FIT_TO_FIGHT_THRESHOLD:      # healed
-            cloak.StopCloaking()
-            _forget(sid)
-            _dev_log(ship, "re-engaging (repaired %d%%)" % int(hull_pct * 100))
-            return
-        if elapsed >= DEFENSIVE_CLOAK_TIMEOUT_S:     # hidden too long -> come out and fight
-            cloak.StopCloaking()
-            _forget(sid, cooldown=DEFENSIVE_CLOAK_COOLDOWN_S)
-            _dev_log(ship, "re-engaging (timeout)")
-        return
-
-    # NORMAL: run down any post-timeout re-hide cooldown.
-    if sid in _cooldown:
-        _cooldown[sid] -= float(dt)
-        if _cooldown[sid] <= 0.0:
-            _cooldown.pop(sid, None)
-
-    # Enter: crippled + in combat (has a target), reserve recovered, not cooling down.
-    target = ship.GetTarget() if hasattr(ship, "GetTarget") else None
-    if hull_pct < CLOAK_HULL_THRESHOLD and target is not None:
-        if sid in _cooldown:                         # still fighting off a recent timeout
-            return
-        if not _reserve_recovered(ship):
-            return
-        cloak.StartCloaking()
-        _defensive.add(sid)
-        _elapsed[sid] = 0.0
-        _dev_log(ship, "defensive hide (hull %d%%)" % int(hull_pct * 100))
-
-
-def _reserve_recovered(ship) -> bool:
-    """Anti-thrash gate for entering DEFENSIVE (see CLOAK_REENTRY_RESERVE_FRACTION).
-    No PowerSubsystem / no usable backup limit -> ungated (existing behavior)."""
-    get_power = getattr(ship, "GetPowerSubsystem", None)
-    power = get_power() if callable(get_power) else None
-    if power is None:
-        return True
-    limit = power.GetBackupBatteryLimit() if hasattr(power, "GetBackupBatteryLimit") else None
-    if not limit:                        # None or 0/unavailable -> ungated
-        return True
-    reserve = power.GetBackupBatteryPower() if hasattr(power, "GetBackupBatteryPower") else 0.0
-    return reserve >= CLOAK_REENTRY_RESERVE_FRACTION * limit
+    One native step over the whole Ships roster (multiplicity kept), then
+    its entries delivered at the end of this call's own effect-queue
+    session (see the module docstring). Refusals are counted and logged
+    once; the step never falls back to Python (R4, R5)."""
+    from engine.appc import effect_queue, native_combat
+    with effect_queue.session():
+        try:
+            refused, not_stock = _host.combat_defensive_cloak_step(
+                float(dt), dev_mode.is_enabled())
+        finally:
+            native_combat.site_compute_taken(native_combat.TIMER_CLOAK)
+        for why, n in refused.items():
+            if n:
+                _counts[why] += n
+                if why != "not_stock":
+                    _log_once(why)
+        for oh in not_stock:
+            _log_not_stock(oh)

@@ -55,6 +55,20 @@ TEST(FarField, DensityFallsOffAboveThePlane) {
     EXPECT_NEAR(far::density_a(s, {0.0, rho, -2.0 * H}), 0.5f * std::exp(-2.0f), 1e-4f);
 }
 
+TEST(FarField, ZeroScaleHeightIsAFlatBelt) {
+    // H * H == 0 (both scale-height dials at 0): the twin of density.evaluate,
+    // the table's a on the plane and 0 off it; never NaN.
+    auto s = vesuvi_like();
+    s.scale_height_frac = 0.0f;
+    s.scale_height_min_gu = 0.0f;
+    const double rho = 278000.0;
+    EXPECT_EQ(far::density_a(s, {rho, 0.0, 0.0}), far::table_a(s, static_cast<float>(rho)));
+    EXPECT_EQ(far::density_a(s, {rho, 0.0, 1.0}), 0.0f);
+    EXPECT_EQ(far::density_a(s, {0.0, 0.0, 0.0}), 0.05f);
+    EXPECT_EQ(far::a_bound(s, {rho, 0.0, 0.0}, 10.0), 0.5f);
+    EXPECT_EQ(far::a_bound(s, {rho, 0.0, 100.0}, 10.0), 0.0f);
+}
+
 // Far tier spec §1-3: FarField::build — per-camera tiers for flagged rocks.
 
 namespace {
@@ -665,4 +679,36 @@ TEST(FarImpostor, FadeAlphaIsTheDitherCoverage) {
     EXPECT_FLOAT_EQ(far::impostor_fade_alpha(0.3f), 0.7f);
     EXPECT_EQ(far::impostor_fade_alpha(-1.0f), 1.0f);
     EXPECT_EQ(far::impostor_fade_alpha(1.0f), 0.0f);
+}
+
+// Render thread (spec 6.3): the draw builds from a DrawState
+// copy, never the field main keeps writing. Same output as the field's own
+// build; a drop on the copy leaves the field's catalogue as it was.
+TEST(FarFieldBuild, DrawStateBuildsExactlyAsTheField) {
+    far::FarField f = field_with_catalogue();
+    f.set_rocks({{42, 7, 57.142857f}});
+    auto in = camera_at({0, 0, 0}, {0, 1, 0});
+    in.world_of = [](std::uint64_t, glm::mat4& w) {
+        w = glm::translate(glm::mat4(1.0f), glm::vec3(0, 1000, 0))
+          * glm::scale(glm::mat4(1.0f), glm::vec3(0.035f));   // impostor band
+        return true;
+    };
+    far::FarOutput a, b;
+    f.build(in, a);
+    far::FarField::DrawState ds = f.draw_state();
+    far::FarField::build(ds, in, b);
+    ASSERT_EQ(a.impostors.size(), 1u);
+    ASSERT_EQ(b.impostors.size(), a.impostors.size());
+    EXPECT_EQ(b.impostors[0].rock, a.impostors[0].rock);
+    EXPECT_EQ(b.impostors[0].items.size(), a.impostors[0].items.size());
+    EXPECT_EQ(b.fades, a.fades);
+    EXPECT_EQ(b.specks.size(), a.specks.size());
+    EXPECT_EQ(ds.anchor, f.anchor());
+
+    ds.drop_impostor(7);
+    far::FarField::build(ds, in, b);
+    EXPECT_TRUE(b.impostors.empty());
+    EXPECT_EQ(b.fades[0].second, 0.0f);
+    f.build(in, a);
+    EXPECT_EQ(a.impostors.size(), 1u) << "the field's catalogue is untouched";
 }

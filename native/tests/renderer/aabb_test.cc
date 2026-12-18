@@ -194,7 +194,7 @@ TEST(ComputeModelBounds, SplitsASingleMeshSpanningTheWholeModel) {
 
 TEST(ComputeModelBounds, LeavesACompactMeshWhole) {
     // Subdivision is not free -- every leaf is another sphere the Python
-    // narrow phase and collision_avoidance iterate each tick. A blob with
+    // narrow phase and the native collision step iterate each tick. A blob with
     // nothing to separate must not be shredded into dozens of them.
     assets::Model m = one_node_model();
     add_triangle_cluster(m, {0.0f, 0.0f, 0.0f}, 8);

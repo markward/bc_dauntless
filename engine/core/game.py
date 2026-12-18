@@ -1,7 +1,19 @@
+import _dauntless_host as _h
+
 from engine.core.ids import TGObject
 from engine.appc.events import TGEventHandlerObject
 
 _current_game: "Game | None" = None
+
+
+def _require_main(what: str) -> None:
+    """The player and the current game are the native mirror's inputs
+    (native_combat.push_player, which refuses off the main thread): their
+    writers refuse there FIRST, before any Python state changes (T20 slice
+    20-F1 fix round 1, Ruling CPA-84; no off-main caller exists)."""
+    if not _h.is_main_thread():
+        raise RuntimeError(
+            "%s: off the main thread; nothing was written" % what)
 
 
 def Game_GetCurrentGame() -> "Game | None":
@@ -10,7 +22,16 @@ def Game_GetCurrentGame() -> "Game | None":
 
 def _set_current_game(game: "Game | None") -> None:
     global _current_game
+    _require_main("the current game's switch")
     _current_game = game
+    _push_player()
+
+
+def _push_player() -> None:
+    """The current game's player into the native mirror (native App layer
+    Stage 3c Task 11: articulation's player rule reads it there)."""
+    from engine.appc import native_combat
+    native_combat.push_player()
 
 
 class Mission(TGEventHandlerObject):
@@ -389,7 +410,10 @@ class Game(TGObject):
         return self._player
 
     def SetPlayer(self, player) -> None:
+        _require_main("Game.SetPlayer")
         self._player = player
+        if self is _current_game:
+            _push_player()
         from engine.appc import contact_refresh
         contact_refresh.mark_dirty("set_player")
         # Camera.MakePlayerCamera_PlayerChanged's table (Camera.py:685-703):
@@ -568,5 +592,8 @@ def Game_SetCurrentPlayer(player) -> None:
     # dropped — otherwise Game_GetCurrentPlayer() would return None and the
     # warp executor's player lookup would no-op.
     if _current_game is None:
+        # The switch's rule FIRST, before the Game is built (an id-registry
+        # entry): T20 slice 20-Xa, 20-F1 re-review O-3.
+        _require_main("the current game's switch")
         _set_current_game(Game())
     _current_game.SetCurrentPlayer(player)

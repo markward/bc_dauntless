@@ -531,7 +531,7 @@ TEST_F(FrameTest, DecalUploadPipelineRunsWithoutGLError) {
 
     // Seed a scorch decal at center. The shader now reads it — just verify no
     // GL errors and the draw completes without crashing.
-    world.get(iid)->decals.add(glm::vec3(0, 0, 0), glm::vec3(0, 0, 1),
+    world.get(iid)->decals.mutate().add(glm::vec3(0, 0, 0), glm::vec3(0, 0, 1),
                                /*radius=*/200.0f, /*intensity=*/1.0f,
                                scenegraph::WeaponClass::Scorch, /*now=*/0.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -1527,7 +1527,7 @@ void render_seeds(const assets::Model& model, renderer::Pipeline& pipeline,
     world.set_world_transform(iid, world_xform);
     for (const Seed& seed : seeds) {
         if (!seed.active) continue;
-        world.get(iid)->decals.add(seed.point, seed.normal, seed.radius,
+        world.get(iid)->decals.mutate().add(seed.point, seed.normal, seed.radius,
                                    seed.intensity, seed.cls, 0.0f, seed.tangent,
                                    seed.dent);
     }
@@ -2128,7 +2128,7 @@ TEST_F(FrameTest, ScorchDecalDarkensHullAndDoesNotMirror) {
     // mis-baselined for a while in tests/known_failures.txt as a headless-GL
     // artifact.)
     // radius 120 GU — covers most of the right sample block.
-    w1.get(i1)->decals.add(glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
+    w1.get(i1)->decals.mutate().add(glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
                            /*radius=*/120.0f, /*intensity=*/1.0f,
                            scenegraph::WeaponClass::Scorch, 0.0f);
     // Sample at decal_time = 65 s: past the transient glow-flicker window
@@ -2164,7 +2164,7 @@ TEST_F(FrameTest, LazyScuffMapLoadDoesNotClobberTheBaseTexture) {
     scenegraph::World w;
     auto iid = w.create_instance(reinterpret_cast<scenegraph::ModelHandle>(model_h.get()));
     w.set_world_transform(iid, glm::mat4(1.0f));
-    w.get(iid)->decals.add(glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
+    w.get(iid)->decals.mutate().add(glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
                            120.0f, 1.0f, scenegraph::WeaponClass::Scorch, 0.0f);
 
     const std::string saved_root = renderer::project_asset_root();
@@ -2208,7 +2208,7 @@ TEST_F(FrameTest, ScorchDecalDarkensHullVersusNoDecalAtAll) {
     ASSERT_EQ(glGetError(), GL_NO_ERROR);
     const double R_clean = block_mean(130, 100, 25, 50);
 
-    w.get(iid)->decals.add(glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
+    w.get(iid)->decals.mutate().add(glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
                            120.0f, 1.0f, scenegraph::WeaponClass::Scorch, 0.0f);
     // decal_time = 65 s isolates the permanent soot deposit from the transient
     // flicker (randomised, up to 60 s) + ember (~10 s), so the scorched frame
@@ -2230,7 +2230,7 @@ TEST_F(FrameTest, ScorchEmberIsBrightWhenFreshAndCoolsWithGameTime) {
     auto iid = w.create_instance(reinterpret_cast<scenegraph::ModelHandle>(model_h.get()));
     w.set_world_transform(iid, glm::mat4(1.0f));
     // birth_time = 0; ember keyed on (u_decal_time - birth_time).
-    w.get(iid)->decals.add(glm::vec3(60, 0, 20), glm::vec3(0, 0, 1),
+    w.get(iid)->decals.mutate().add(glm::vec3(60, 0, 20), glm::vec3(0, 0, 1),
                            120.0f, 1.0f, scenegraph::WeaponClass::Scorch, 0.0f);
 
     render_galaxy(w, *p, lut, /*decal_time=*/0.2f);   // fresh: hot ember
@@ -2262,7 +2262,7 @@ TEST_F(FrameTest, PhaserHeatGlowIsTransientAndLeavesNoScar) {
     scenegraph::World w;
     auto iid = w.create_instance(reinterpret_cast<scenegraph::ModelHandle>(model_h.get()));
     w.set_world_transform(iid, glm::mat4(1.0f));
-    w.get(iid)->decals.add(glm::vec3(60, 0, 20), glm::vec3(0, 0, 1),
+    w.get(iid)->decals.mutate().add(glm::vec3(60, 0, 20), glm::vec3(0, 0, 1),
                            120.0f, 1.0f, scenegraph::WeaponClass::HeatGlow, 0.0f);
 
     render_galaxy(w, *p, lut, /*decal_time=*/0.1f);   // fresh glow
@@ -2485,7 +2485,7 @@ TEST_F(FrameTest, ScorchGlowOscillatesWithinFlickerWindow) {
     scenegraph::World w1;
     auto i1 = w1.create_instance(reinterpret_cast<scenegraph::ModelHandle>(model_h.get()));
     w1.set_world_transform(i1, glm::mat4(1.0f));
-    w1.get(i1)->decals.add(glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
+    w1.get(i1)->decals.mutate().add(glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
                             /*radius=*/120.0f, /*intensity=*/0.25f,
                             scenegraph::WeaponClass::Scorch, /*birth_time=*/0.0f);
 
@@ -2568,7 +2568,7 @@ TEST_F(FrameTest, ScorchFlickerBlacksOutThenRestoresForLongDurations) {
             reinterpret_cast<scenegraph::ModelHandle>(model_h.get()));
         w.set_world_transform(iid, glm::mat4(1.0f));
         if (with_decal) {
-            w.get(iid)->decals.add(glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
+            w.get(iid)->decals.mutate().add(glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
                                    120.0f, 0.25f, scenegraph::WeaponClass::Scorch, birth);
         }
         render_galaxy_zero_ambient(w, *p, lut, decal_time);
@@ -2626,7 +2626,7 @@ TEST_F(FrameTest, ScorchBlackoutSkipsLightVolumes) {
         if (with_decal) {
             // Centred on the volume's inner face (x = 10) and wide enough to
             // cover both sample blocks.
-            w.get(iid)->decals.add(glm::vec3(10.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
+            w.get(iid)->decals.mutate().add(glm::vec3(10.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
                                    200.0f, 0.25f, scenegraph::WeaponClass::Scorch, birth);
         }
         if (with_volume) w.get(iid)->glow_regions[0] = vol;
@@ -2691,7 +2691,7 @@ TEST_F(FrameTest, PhaserHeatGlowGlowIsMonotonicWithinFlickerWindow) {
     scenegraph::World w;
     auto iid = w.create_instance(reinterpret_cast<scenegraph::ModelHandle>(model_h.get()));
     w.set_world_transform(iid, glm::mat4(1.0f));
-    w.get(iid)->decals.add(glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
+    w.get(iid)->decals.mutate().add(glm::vec3(60.0f, 0.0f, 20.0f), glm::vec3(0, 0, 1),
                             /*radius=*/120.0f, /*intensity=*/0.25f,
                             scenegraph::WeaponClass::HeatGlow, /*birth_time=*/0.0f);
 

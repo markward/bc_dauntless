@@ -13,3 +13,16 @@
 // rejects the definition as a redefinition (C2375). PyMODINIT_FUNC carries
 // extern "C" plus the correct attribute on every platform.
 PyMODINIT_FUNC PyInit__dauntless_host();
+
+namespace dauntless::host::fire_sync {
+// ai_driver._sync_fire_script_target_subsystem's C body (Stage 5b Task 7;
+// the binding `fire_sync_target_subsystem` IS that global): 0, or -1 with
+// the error set. The AI walk calls it directly (Ruling OVR-1 slice 3e: a
+// patched `ai_driver._sync_fire_script_target_subsystem` is not
+// consulted). With the TEST-ONLY observer set
+// (`_dauntless_host.fire_sync_set_observer`, the ensure_select seam's
+// shape) every call, native or Python, is handed to observer(inst, body)
+// in place of the body; unset, one null check.
+int sync_target_subsystem(PyObject* inst);
+}  // namespace dauntless::host::fire_sync
+

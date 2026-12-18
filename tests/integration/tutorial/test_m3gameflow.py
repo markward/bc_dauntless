@@ -28,12 +28,12 @@ def game_context():
     _set_current_game(game)
     App.g_kTimerManager._time = 0.0
     App.g_kTimerManager._timers.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
     yield game, episode, mission
     _set_current_game(None)
     App.g_kTimerManager._time = 0.0
     App.g_kTimerManager._timers.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(methods=False)
     for key in [k for k in sys.modules if k.startswith(_M3_PREFIXES)]:
         del sys.modules[key]
 
@@ -48,7 +48,7 @@ def test_broadcast_handlers_registered(game_context):
     _, _, mission = game_context
     import Custom.Tutorial.Episode.M3Gameflow.M3Gameflow as M3
     M3.SetupEventHandlers(mission)
-    handlers = App.g_kEventManager._broadcast_handlers
+    handlers = App.g_kEventManager.GetBroadcastHandlers()
     assert App.ET_ENTERED_SET in handlers
     assert App.ET_OBJECT_EXPLODING in handlers
 
@@ -71,20 +71,25 @@ def test_start_briefing_sequence_does_not_raise(game_context):
 
 
 def test_end_action_completes_subtitle_via_object_ptr(game_context):
-    """EndAction looks up a SubtitleAction by ID and calls Completed() on it."""
+    """EndAction looks up a SubtitleAction by ID and calls Completed() on it
+    while the line is still up; once the line has finished its id no longer
+    resolves (a finished action leaves the registry, as in
+    engine/appc/actions.py TGAction.Completed) and EndAction's own
+    `if pAction:` guard makes it a no-op."""
     import App
+    import Custom.Tutorial.Episode.M3Gameflow.M3Gameflow as M3
     from engine.appc.actions import SubtitleAction_Create
     subtitle = SubtitleAction_Create(None, "TestLine")
     obj_id = subtitle.GetObjID()
-    subtitle.Play()  # marks playing=True
-    assert not subtitle.IsPlaying()  # Play() calls Completed() synchronously
 
-    # Verify TGObject_GetTGObjectPtr round-trips the ID back to the same object
-    assert App.TGObject_GetTGObjectPtr(obj_id) is subtitle
-
-    # EndAction pattern: cast + Completed
+    # A line not yet down: the EndAction pattern (cast + Completed) finds it.
     looked_up = App.TGAction_Cast(App.TGObject_GetTGObjectPtr(obj_id))
     assert looked_up is subtitle
+
+    subtitle.Play()
+    assert not subtitle.IsPlaying()  # Play() calls Completed() synchronously
+    assert App.TGObject_GetTGObjectPtr(obj_id) is None
+    assert M3.EndAction(None, obj_id) == 0       # finished line: no-op
 
 
 def test_timer_with_game_time_offset_fires_on_schedule(game_context):

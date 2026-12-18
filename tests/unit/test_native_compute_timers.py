@@ -36,6 +36,11 @@ pytestmark = pytest.mark.skipif(
 
 HOME = {0: "sim.weapons", 1: "cb.held_weapons", 2: "cb.phasers",
         3: "cb.projectiles", 4: "cb.eligibility"}
+# The accumulators: K0-K4, kernel M (5), the subsystem stage's walk (6).
+# 0-4 K0-K4, 5 kernel M, 6 the subsystem walk, 7-13 the Stage 11+12 sites
+# (compute_release.h compute_kernel; frame_profiler.COMPUTE_ROWS).
+KERNELS = 14
+SUBSYSTEMS = 6
 
 
 @pytest.fixture(autouse=True)
@@ -70,26 +75,39 @@ def test_a_compute_call_is_timed_and_take_resets(k):
 
 def test_k4_eligible_is_timed_and_take_resets():
     _h.combat_compute_take(4)
-    _h.combat_step_reset()          # nothing representable: k4 says None
-    assert _h.combat_k4_eligible(-1, 4, 1.0, 1.0) is None
+    # An empty scan: the step scan reads the Ships roster (native App layer
+    # Stage 11+12 Task B2), so no set in the manager while it is read.
+    others = dict(App.g_kSetManager._sets)
+    App.g_kSetManager._sets.clear()
+    try:
+        _h.combat_step_roster()
+        _h.combat_step_scan(nc._kind("Object"), nc._KIND_SHIFT)
+    finally:
+        App.g_kSetManager._sets.update(others)
+    try:
+        assert _h.combat_k4_eligible(-1, 4, 1.0, 1.0) == ([], None)
+    finally:
+        _h.combat_step_reset()
     ms, n = _h.combat_compute_take(4)
     assert n == 1 and ms >= 0.0
     assert _h.combat_compute_take(4) == (0.0, 0)
 
 
 def test_each_kernel_has_its_own_accumulator():
-    for k in range(6):
+    for k in range(KERNELS):
         _h.combat_compute_take(k)
     with pytest.raises(Exception):
         _h.combat_k2_next()
-    # Kernel M (5, native motion phase 2) has its own accumulator too.
-    assert [_h.combat_compute_take(k)[1] for k in range(6)] == \
-        [0, 0, 1, 0, 0, 0]
+    # Kernel M (5, native motion phase 2), the subsystem stage's walk (6,
+    # Stage 3d Task 5) and the Stage 11+12 sites (7-13) have their own
+    # accumulators too.
+    assert [_h.combat_compute_take(k)[1] for k in range(KERNELS)] == \
+        [0, 0, 1] + [0] * (KERNELS - 3)
 
 
 def test_take_rejects_an_unknown_kernel():
     with pytest.raises(ValueError):
-        _h.combat_compute_take(6)
+        _h.combat_compute_take(KERNELS)
     with pytest.raises(ValueError):
         _h.combat_compute_take(-1)
 
@@ -111,23 +129,25 @@ def test_a_nested_k1_session_reports_only_its_own_compute(monkeypatch):
     takes = iter([(1.0, 2),     # the outer session's, banked at nesting
                   (0.5, 1),     # the inner session's own, at its end
                   (0.25, 1)])   # the outer's after the inner returned
-    monkeypatch.setattr(_h, "combat_compute_take", lambda k: next(takes))
     fp.set_enabled(True, native=False)
     fp.begin_frame()
     fp.mark("sim")
     with fp.scope("cb.held_weapons"):
-        nc._k1_compute_enter()
+        # THE K1 COMPUTE STACK is C (kernel_session.h; T20 slice 20-Z): each
+        # take stood in for by the next of `takes` (the first enter takes
+        # nothing: no session encloses it).
+        _h.test_k1_compute(True)
         with fp.scope("fx"):
-            nc._k1_compute_enter()
-            nc._k1_compute_exit()
-        nc._k1_compute_exit()
+            _h.test_k1_compute(True, next(takes))
+            _h.test_k1_compute(False, next(takes))
+        _h.test_k1_compute(False, next(takes))
     fp.end_frame()
     assert fp._last_raw["k1.compute"] == pytest.approx(1.25)
     assert fp.calls()["k1.compute"] == 3
     assert fp.parents()["k1.compute"] == "cb.held_weapons"
     assert fp._last_raw["k1.compute@fx"] == pytest.approx(0.5)
     assert fp.parents()["k1.compute@fx"] == "fx"
-    assert nc._k1_compute == []
+    assert _h.test_k1_compute_stack() == []
 
 
 # ── The profiler rows, in a headless fight ──────────────────────────────────
@@ -155,7 +175,8 @@ def _fight(monkeypatch, env):
                     scene.op(rng, k1d.OPS)
             for _ in range(TICKS_PER_FRAME):
                 App.g_kTimerManager._time += TICK_DELTA
-                game_loop._update_ship_subsystems()
+                with fp.scope("gl.subsystems"):
+                    game_loop._update_ship_subsystems()
                 ships = list(iter_ships())
                 with host_loop._combat_effect_scope():
                     with fp.scope("sim.weapons"):
@@ -181,8 +202,7 @@ def _assets(monkeypatch, tmp_path):
     monkeypatch.setenv("DAUNTLESS_MODS_DIR", str(tmp_path / "empty_mods"))
 
 
-def test_compute_rows_nest_under_their_parents_with_the_switch_on(
-        monkeypatch, _assets):
+def test_compute_rows_nest_under_their_parents(monkeypatch, _assets):
     from tests.helpers import k1_fight as k1d
     frames = _fight(monkeypatch, k1d.ON)
     seen = set()
@@ -200,20 +220,41 @@ def test_compute_rows_nest_under_their_parents_with_the_switch_on(
     assert {"k%d.compute" % k for k in range(5)} <= seen, sorted(seen)
     # ...and the AI-started K1 sessions (StartFiring in gl.ai) are apart.
     assert "k1.compute@gl.ai" in seen, sorted(seen)
+    # The subsystem stage's walk (Stage 3d Task 5), under its stage's row
+    # and never more than it, every frame.
+    for raw, parents in frames:
+        assert parents["subsystems.kernel"] == "gl.subsystems", parents
+        assert raw["subsystems.kernel"] <= raw["gl.subsystems"], raw
     # Every session drained its kernel's accumulator into the profiler.
-    assert [_h.combat_compute_take(k) for k in range(6)] == [(0.0, 0)] * 6
+    assert [_h.combat_compute_take(k) for k in range(KERNELS)] == \
+        [(0.0, 0)] * KERNELS
 
 
-def test_only_k1_compute_rows_with_the_switch_off(monkeypatch, _assets):
-    """With DAUNTLESS_NATIVE_COMBAT=0 K0, K2, K3 and K4 run in Python, so
-    they record no compute row; fire control is native whatever the switch
-    (fire control native only, M9), so K1's rows still appear."""
-    from tests.helpers import k1_fight as k1d
-    frames = _fight(monkeypatch, k1d.OFF)
-    seen = set()
-    for raw, _ in frames:
-        seen |= _compute_rows(raw)
-    assert frames and seen, seen
-    assert all(name.partition("@")[0] == "k1.compute" for name in seen), \
-        sorted(seen)
-    assert [_h.combat_compute_take(k) for k in range(6)] == [(0.0, 0)] * 6
+def test_a_session_whose_kernel_never_computed_records_no_row():
+    """A row is recorded by a kernel that computed, only: a K1 session that
+    took nothing (0 calls) leaves no `k1.compute` row, while one that took
+    a call leaves its row. (Hygiene slice 2.3: the claim the deleted
+    oracle-arm test made with K0, K2, K3 and K4 never run.)"""
+    fp.set_enabled(True, native=False)
+    fp.begin_frame()
+    fp.mark("sim")
+    with fp.scope("cb.held_weapons"):
+        _h.test_k1_compute(True)
+        _h.test_k1_compute(False, (0.0, 0))
+    with fp.scope("cb.phasers"):
+        _h.test_k1_compute(True)
+        _h.test_k1_compute(False, (0.25, 1))
+    fp.end_frame()
+    assert "k1.compute" not in fp._last_raw, fp._last_raw
+    assert fp._last_raw["k1.compute@cb.phasers"] == pytest.approx(0.25)
+    assert _h.test_k1_compute_stack() == []
+
+
+def test_the_c_compute_rows_are_the_profilers_rows():
+    """THE K1 COMPUTE STACK's C tables (kernel_session.cc: 14 timers, the
+    environment sites 7-13) agree with frame_profiler.COMPUTE_ROWS: timer
+    13 is taken, 14 is refused (T20 slice 20-Z fix round 1, review X)."""
+    assert len(fp.COMPUTE_ROWS) == 14
+    _h.combat_site_compute_taken(13)
+    with pytest.raises(ValueError, match="timer 0-13"):
+        _h.combat_site_compute_taken(14)

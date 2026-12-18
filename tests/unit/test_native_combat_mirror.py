@@ -6,6 +6,8 @@ write into the C++ mirror row of its object, so the mirror can never lag the
 Python. These tests write each field through its PUBLIC API and read the row
 back with combat_dump. Floats are compared by float.hex(): no tolerance.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import gc
 import importlib
 import math
@@ -14,6 +16,7 @@ import sys
 import pytest
 
 import App
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -26,8 +29,7 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import native_combat as nc  # noqa: E402
 from tests.helpers.subsystem_stage import tick_subsystem
-
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+from tests.helpers.rowless import forget_row  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +60,7 @@ def _warbird(name="Warbird", reload=True):
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _dump(obj):
@@ -75,16 +77,28 @@ def _expected(value):
         return value.hex()
     if isinstance(value, int):
         return value
-    if isinstance(value, set):
+    if isinstance(value, (set, frozenset)):     # an owned set: frozenset
         return sorted(value)
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):        # an owned list: tuple
         return list(value)
     # A referenced object: its handle, or -2 when the mirror cannot name it.
-    return getattr(value, "__dict__", {}).get("_nslot", -2)
+    h = handle_of(value)
+    return -2 if h is None else h
 
 
 def _assert_mirrored(obj, field):
-    value = obj.__dict__[field]
+    # A field the row owns (Stage 3a, native_combat.OwnedField) has no
+    # __dict__ entry: its attribute read is the row's value (so the check is
+    # that the write reached the row and reads back).
+    d = obj.__dict__
+    from tests.helpers import obj_members
+    from engine.appc.objects import ObjectClass
+    if field == "_containing_set" and isinstance(obj, ObjectClass):
+        value = obj.GetContainingSet()   # the native record's (Task 8)
+    elif field in d:
+        value = d[field]
+    else:
+        value = obj_members.get(obj, field)
     got = _dump(obj)[field]
     if isinstance(value, float):
         got = float(got).hex()
@@ -93,21 +107,20 @@ def _assert_mirrored(obj, field):
 
 
 def test_every_sensor_field_writes_through():
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._h.combat_live()
     ship = _warbird()
     other = _warbird("Other", reload=False)
     sensors = ship.GetSensorSubsystem()
     cloak = ship.GetCloakingSubsystem()
     assert sensors is not None and cloak is not None
 
-    # The class flags the Python probes with implements / isinstance.
+    # The class facts (isinstance, Stage 3e).
     row = _dump(ship)
-    assert row["has_sensor_getter"] == 1
-    assert row["has_cloak_getter"] == 1
+    assert row["is_ship_class"] == 1 and row["is_damageable"] == 1
     assert row["is_rock"] == 0 and row["is_meta_nebula"] == 0
     assert row["obj_id"] == ship.GetObjID()
-    assert _dump(sensors)["has_parent_ship_getter"] == 1
+    assert _dump(sensors)["power_kind"] == 0      # a PoweredSubsystem
 
     # Object references and the property row (registered lazily).
     for field in ("_sensor_subsystem", "_cloaking_subsystem", "_hull"):
@@ -146,7 +159,7 @@ def test_every_sensor_field_writes_through():
     # Damage, repair, max condition, disable threshold, destroyed.
     sensors.SetCondition(sensors.GetMaxCondition() * 0.375)
     _assert_mirrored(sensors, "_condition")
-    sensors.SetMaxCondition(sensors._max_condition * 2.0)
+    sensors.SetMaxCondition(_sm.get(sensors, '_max_condition') * 2.0)
     _assert_mirrored(sensors, "_max_condition")
     _assert_mirrored(sensors, "_condition")
     sensors.Repair(10.0)
@@ -170,11 +183,11 @@ def test_every_sensor_field_writes_through():
             return a
 
     drv = RadiationDriver(sample_for=lambda s: None, rng=_Rng())
-    drv._maybe_start_outage(ship, 1.0e9, 1.0)
-    assert sensors._radiation_out is True
+    drv.apply_chunk(ship, 1.0, 1.0)     # the roll draws 0.0: out
+    assert _sm.get(sensors, "_radiation_out") is True
     _assert_mirrored(sensors, "_radiation_out")
     drv.reset()
-    assert sensors._radiation_out is False
+    assert _sm.get(sensors, "_radiation_out") is False
     _assert_mirrored(sensors, "_radiation_out")
 
     # A power-plant draw rewrites _power_factor.
@@ -191,25 +204,21 @@ def test_every_sensor_field_writes_through():
 
     # Known objects: add, remove, and the player-left-the-set clear.
     sensors.AddKnownObject(other)
-    _assert_mirrored(sensors, "_known_objects")
     assert _dump(sensors)["_known_objects"] == [other.GetObjID()]
     sensors.RemoveKnownObject(other)
-    _assert_mirrored(sensors, "_known_objects")
     assert _dump(sensors)["_known_objects"] == []
 
     # Probes: appended in place, then pruned (rebound) on read.
     sensors.AddProbe(other.GetObjID())
     sensors.AddProbe(987654321)                # resolves to nothing
-    _assert_mirrored(sensors, "_probe_ids")
     assert _dump(sensors)["_probe_ids"] == [other.GetObjID(), 987654321]
     sensors.probes()
-    _assert_mirrored(sensors, "_probe_ids")
     assert _dump(sensors)["_probe_ids"] == [other.GetObjID()]
 
     # Cloak, driven to cloaked.
     cloak.StartCloaking()
     _assert_mirrored(cloak, "_cloak_state")
-    for _ in range(int(cloak._transition_duration / TICK_DELTA) + 2):
+    for _ in range(int(_sm.get(cloak, '_transition_duration') / TICK_DELTA) + 2):
         tick_subsystem(cloak, TICK_DELTA)
     assert cloak.IsCloaked()
     _assert_mirrored(cloak, "_cloak_state")
@@ -220,21 +229,23 @@ def test_every_sensor_field_writes_through():
 
 
 def test_known_objects_clear_when_player_leaves_set(monkeypatch):
-    nc.configure(ON)
+    nc.configure({})
     from engine.appc import sensor_contacts
     ship = _warbird()
     other = _warbird("Other", reload=False)
     sensors = ship.GetSensorSubsystem()
     sensors.AddKnownObject(other)
     assert _dump(sensors)["_known_objects"] == [other.GetObjID()]
-    monkeypatch.setattr(sensor_contacts, "current_player", lambda: ship)
+    from engine.core.game import Game, _set_current_game
+    game = Game()                    # the C entry reads the game's player
+    game.SetPlayer(ship)
+    _set_current_game(game)
     sensor_contacts.on_exited_set(None, ship)
-    assert sensors._known_objects == set()
     assert _dump(sensors)["_known_objects"] == []
 
 
 def test_property_max_condition_shared_template():
-    nc.configure(ON)
+    nc.configure({})
     from engine.appc.properties import SensorProperty
     from engine.appc.subsystems import SensorSubsystem
     prop = SensorProperty("Sensor Array")
@@ -250,13 +261,13 @@ def test_property_max_condition_shared_template():
         assert sub.GetMaxCondition() == 300.0
 
 
-def test_rock_reclassify_pushes():
-    nc.configure(ON)
-    from engine.rocks.rock import maybe_become_rock, RockClass_Create
+def test_the_rock_flag_reaches_the_row():
+    nc.configure({})
+    from engine.rocks.rock import RockClass_Create
     ship = App.ShipClass_Create("Rock 1")
     assert _dump(ship)["is_rock"] == 0
     ship.SetGenus(App.GENUS_ASTEROID)
-    assert maybe_become_rock(ship)
+    assert _h.ship_maybe_become_rock(ship)
     assert _dump(ship)["is_rock"] == 1
     rock = RockClass_Create(2.0, name="Rock 2")
     assert _dump(rock)["is_rock"] == 1
@@ -282,70 +293,42 @@ def test_finalize_unregisters():
 
 
 def test_stale_handle_after_clear_unregisters_silently():
-    """R2: after a test's combat_clear() every handle is stale. A push or the
-    finalizer's unregister must drop the object's slot, never raise."""
-    nc.configure(ON)
+    """R2: after a test's combat_clear() every handle is stale. The
+    finalizer's unregister fails quietly (at the drain); a push RAISES the
+    binding's ValueError and keeps the handle (Stage 3e Task 4: a stale
+    handle is the test's bug, never a reason to drop the row), so a test
+    calls forget_rows first, as the conftest does."""
+    nc.configure({})
     from engine.appc.subsystems import SensorSubsystem
     from engine.core import ids
     sub = SensorSubsystem("Stale")
+    # The owned condition scalars (Stage 3d) live only in the row: a clear
+    # without forget_rows would lose them, so the stale-push half of this
+    # test is the object forget_rows released (its contract, our design).
+    nc.forget_rows()
     _h.combat_clear()
     sub.SetCondition(0.5)                       # must not raise
-    assert "_nslot" not in sub.__dict__
+    assert handle_of(sub) is None
     sub.SetBaseSensorRange(10.0)                # no slot: no push at all
     other = SensorSubsystem("Stale 2")
+    h = handle_of(other)
     _h.combat_clear()
+    with pytest.raises(ValueError):
+        other.SetBaseSensorRange(10.0)
+    assert handle_of(other) == h        # no drop
     ids.unregister(other.GetObjID())
     del other
     gc.collect()                                # finalizer records it
     nc.drain()                                  # the drain swallows it
 
 
-def test_unconfigured_pushes_nothing_then_resync_catches_up():
-    """Before configure() (a fresh process; here, after reset()) objects
-    register but nothing is pushed; configure() resyncs every row. The
-    switch no longer stops the pushes: fire control reads the mirror
-    whatever it says (fire control native only, M9)."""
-    from engine.appc.subsystems import SensorSubsystem
-    assert not nc._enabled                      # reset(): the mirror is off
-    sub = SensorSubsystem("Off")
-    assert "_nslot" in sub.__dict__             # registered even when off
-    sub.SetBaseSensorRange(777.25)
-    sub.SetCondition(0.5)
-    row = _dump(sub)
-    assert row["_base_sensor_range"] != 777.25
-    assert row["_condition"] != 0.5
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
-    assert nc.fire_control_native() and not nc.enabled()
-    row = _dump(sub)
-    assert row["_base_sensor_range"] == 777.25
-    assert row["_condition"] == 0.5
-    assert row["has_parent_ship_getter"] == 1
-    sub.SetBaseSensorRange(555.5)               # =0 still pushes
-    assert _dump(sub)["_base_sensor_range"] == 555.5
-
-
-def test_configure_switch_values():
-    nc.configure({})
-    assert nc.enabled() and not nc.audit_enabled()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
-    assert not nc.enabled()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
-    assert nc.enabled() and not nc.audit_enabled()
-    nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert nc.enabled() and nc.audit_enabled()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0",
-                  "DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert nc.enabled() and nc.audit_enabled()      # the audit implies on
-
-
-def test_game_loop_reads_the_switch(monkeypatch):
+def test_game_loop_makes_the_mirror_live():
     from engine.core.loop import GameLoop
-    monkeypatch.setenv("DAUNTLESS_NATIVE_COMBAT", "0")
+    nc._unconfigure()
+    assert not nc._h.combat_live()
     GameLoop()
-    assert not nc.enabled() and nc.fire_control_native()
-    monkeypatch.delenv("DAUNTLESS_NATIVE_COMBAT")
-    GameLoop()
-    assert nc.enabled() and nc.fire_control_native()
+    assert nc._h.combat_live()
+    nc._require_live()
 
 
 def test_self_check_passes_on_this_interpreter():
@@ -356,70 +339,38 @@ def test_self_check_names_the_mismatch(monkeypatch):
     real = math.dist
     monkeypatch.setattr(math, "dist",
                         lambda a, b: math.nextafter(real(a, b), math.inf))
+    nc._unconfigure()
     with pytest.raises(RuntimeError, match="dist3"):
-        nc.configure(ON)
-    assert not nc.enabled() and not nc._enabled
+        nc.configure({})
+    assert not nc._h.combat_live()
     reason = nc._self_check()
     assert reason is not None and "dist3" in reason
 
 
-def test_failed_self_check_leaves_the_audit_off(monkeypatch):
-    """DAUNTLESS_NATIVE_AUDIT=1 on an interpreter whose math.dist differs:
-    configure raises and the audit stays off -- else GameLoop.tick audits
-    never-pushed rows every tick and records every field as a failure."""
-    real = math.dist
-    monkeypatch.setattr(math, "dist",
-                        lambda a, b: math.nextafter(real(a, b), math.inf))
-    with pytest.raises(RuntimeError, match="self-check"):
-        nc.configure({"DAUNTLESS_NATIVE_AUDIT": "1"})
-    assert not nc.enabled()
-    assert not nc.audit_enabled()
-
-
-def test_audit_mirror_flags_a_bypassed_write():
-    nc.configure(ON)
-    from engine.appc.subsystems import SensorSubsystem
-    sub = SensorSubsystem("Bypassed")
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-    sub.__dict__["_condition"] = 0.123
-    nc.audit_mirror()
-    assert ("SensorSubsystem", "_condition") in nc.audit_failures()
-
-
-def test_game_loop_tick_audits_the_mirror_under_the_audit(monkeypatch):
-    """Under DAUNTLESS_NATIVE_AUDIT=1 every GameLoop.tick ends with
-    audit_mirror(); with the switch on but no audit, it does not."""
-    from engine.appc.subsystems import SensorSubsystem
-    from engine.core.loop import GameLoop
-    sub = SensorSubsystem("Bypassed")
-    monkeypatch.setenv("DAUNTLESS_NATIVE_COMBAT", "1")
-    loop = GameLoop()
-    sub.__dict__["_condition"] = 0.123
-    loop.tick()
-    assert nc.audit_failures() == []
-    monkeypatch.setenv("DAUNTLESS_NATIVE_AUDIT", "1")
-    loop = GameLoop()
-    loop.tick()
-    assert ("SensorSubsystem", "_condition") in nc.audit_failures()
-
-
-def test_unencodable_value_unregisters_the_object():
-    """A value the mirror cannot hold must not leave a registered row with
-    the previous value: the object is unregistered (Python path)."""
-    nc.configure(ON)
+def test_unencodable_value_raises_and_keeps_the_row():
+    """A value the mirror cannot hold raises TypeError at the setter and
+    changes nothing: the row keeps the previous value and the object its
+    row (Stage 3e; before it the object was unregistered)."""
+    nc.configure({})
     from engine.appc.subsystems import SensorSubsystem
     sub = SensorSubsystem("Unencodable")
     h = _slot(sub)
-    sub._condition = "not a float"
-    assert "_nslot" not in sub.__dict__
+    # (C runtime phase 2 Task 9: the record's setter converts with float(),
+    # whose ValueError the deleted descriptor re-raised as TypeError.)
+    sub.SetBaseSensorRange(0.25)
     with pytest.raises(ValueError):
-        _h.combat_dump(h)
-    sub._condition = 0.5                        # no slot: nothing to push
+        sub.SetBaseSensorRange("not a float")
+    assert _slot(sub) == h
+    assert sub.GetBaseSensorRange() == 0.25
+    assert _dump(sub)["_base_sensor_range"] == 0.25
+    sub.SetBaseSensorRange(0.5)
+    assert _dump(sub)["_base_sensor_range"] == 0.5
 
 
-def test_unencodable_property_max_condition_unregisters_the_property():
-    nc.configure(ON)
+def test_unencodable_property_max_condition_keeps_the_row_not_ok():
+    """Stage 3e spec §2.4: the row is kept, the value stored neutral with
+    MaxCondition_ok 0 (its readers refuse: test_stage3e_property_ok.py)."""
+    nc.configure({})
     from engine.appc.properties import SensorProperty
     from engine.appc.subsystems import SensorSubsystem
     prop = SensorProperty("Sensor Array")
@@ -427,9 +378,10 @@ def test_unencodable_property_max_condition_unregisters_the_property():
     sub.SetProperty(prop)
     h = _slot(prop)
     prop.SetMaxCondition("not a float")
-    assert "_nslot" not in prop.__dict__
-    with pytest.raises(ValueError):
-        _h.combat_dump(h)
+    assert handle_of(prop) == h
+    row = _h.combat_dump(h)
+    assert (row["MaxCondition_ok"], row["MaxCondition_set"],
+            row["MaxCondition"]) == (0, 0, 0.0)
 
 
 class _FakeSensors:
@@ -439,23 +391,23 @@ class _FakeSensors:
 def test_unregistered_referent_is_unrepresentable_not_none():
     """R6: a non-None referent the mirror cannot name pushes -2, never -1
     (None): a ship whose sensors are a fake must not read as sensorless."""
-    nc.configure(ON)
+    nc.configure({})
     ship = App.ShipClass_Create("Faked")
-    ship._sensor_subsystem = _FakeSensors()
+    ship_members.put(ship, _sensor_subsystem=_FakeSensors())
     assert _dump(ship)["_sensor_subsystem"] == -2
-    ship._sensor_subsystem = object()           # no __dict__ at all
+    ship_members.put(ship, _sensor_subsystem=object())  # no __dict__ at all
     assert _dump(ship)["_sensor_subsystem"] == -2
-    ship._sensor_subsystem = None
+    ship_members.put(ship, _sensor_subsystem=None)
     assert _dump(ship)["_sensor_subsystem"] == -1
-    ship._cloaking_subsystem = _FakeSensors()
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+    ship_members.put(ship, _cloaking_subsystem=_FakeSensors())
+    assert _dump(ship)["_cloaking_subsystem"] == -2
 
 
 def test_containing_set_is_the_set_or_unrepresentable():
     """Sets register at SetClass init (Task 4), so an object in a set names
-    its row; a set whose row was dropped reads -2 on its members."""
-    nc.configure(ON)
+    its row; a set with no row (row-less via forget_rows) reads -2 on its
+    members."""
+    nc.configure({})
     ship = App.ShipClass_Create("InSet")
     assert _dump(ship)["_containing_set"] == -1
     pSet = App.SetClass_Create()
@@ -463,27 +415,32 @@ def test_containing_set_is_the_set_or_unrepresentable():
     try:
         pSet.AddObjectToSet(ship, "InSet")
         assert _dump(ship)["_containing_set"] == _slot(pSet)
-        nc._drop(pSet)
+        forget_row(pSet)
         assert _dump(ship)["_containing_set"] == -2
     finally:
         App.g_kSetManager.DeleteSet("native_mirror_set_2")
 
 
 def test_wrong_kind_referent_is_unrepresentable():
-    nc.configure(ON)
+    nc.configure({})
     ship = App.ShipClass_Create("WrongKind")
     other = App.ShipClass_Create("AnObject")
-    ship._sensor_subsystem = other              # an Object, not a Subsystem
+    ship_members.put(ship, _sensor_subsystem=other)  # an Object, not a Subsystem
     assert _dump(ship)["_sensor_subsystem"] == -2
 
 
-# ── A mirrored field hidden by a subclass (final review, Important 2) ────────
+# ── A Torpedo takes no row ───────────────────────────────────────────────────
 #
-# A subclass that redefines a mirrored attribute (Torpedo's _containing_set
-# and _radius are properties) hides the Native descriptor: its writes never
-# reach the row. The mirror must then never read as a valid value natively.
+# (Registration once refused a class HIDING a mirrored field behind its own
+# attribute, and a guard here walked every registered class to prove the
+# mechanism caught each hider. Both went with the descriptors in T20 slice
+# 20-G1, decision G1-5: no descriptor is left to hide; a subclass attribute
+# of a record member's name is never read.)
 
 def _registered_bases():
+    """The base class of each registered kind, every engine module that
+    could subclass one imported (tests/unit/test_stage3e_class_facts.py
+    walks them)."""
     import pkgutil
 
     import engine.appc
@@ -513,117 +470,63 @@ def _all_subclasses(base):
     return out
 
 
-def _is_native(attr):
-    # NativeWrapped: the frozen / wake / thaw descriptors that also push.
-    return isinstance(attr, (nc.NativeField, nc.NativeWrapped))
+# (The ref-field hider -- a WarpEngineSubsystem subclass hiding
+# `_placement` refused at registration -- left with T20 slice 20-WE: the
+# placement is the engine's kind record's member, no descriptor is left to
+# hide, and a subclass's `_placement` property is never read: tests/unit/
+# test_warp_engine_native.py test_a_subclass_placement_property_is_never_
+# called.)
 
 
-def _hidden_by_lookup(cls):
-    """Mirrored names (a Native descriptor somewhere in the MRO) that
-    attribute lookup on `cls` resolves to something else -- computed with
-    inspect.getattr_static, independently of native_combat's own walk."""
-    import inspect
-    names = {name for klass in cls.__mro__
-             for name, attr in vars(klass).items() if _is_native(attr)}
-    return {name for name in names
-            if not _is_native(inspect.getattr_static(cls, name))}
-
-
-def test_every_hidden_mirrored_field_is_caught():
-    """Guard: every class of every registered kind that hides a mirrored
-    field is one the mechanism catches (its plan names the field). A new
-    override the mechanism would miss fails here."""
-    seen_torpedo = False
-    for base in _registered_bases():
-        for cls in _all_subclasses(base):
-            hidden = _hidden_by_lookup(cls)
-            refs, scalars = nc._hidden_fields(cls)
-            caught = {name for name, _ in refs} | set(scalars)
-            assert hidden == caught, (
-                f"{cls.__module__}.{cls.__qualname__} hides {sorted(hidden)}"
-                f" but the mirror catches {sorted(caught)}")
-            if cls.__name__ == "Torpedo":
-                seen_torpedo = True
-                assert caught == {"_containing_set", "_radius"}
-    assert seen_torpedo        # the walk reached the real projectile class
-
-
-def _ref_hider():
-    from engine.appc.ships import ShipClass
-
-    class RefHider(ShipClass):
-        """Hides ONLY a ref field: its row stays, the field reads -2."""
-        @property
-        def _containing_set(self):
-            return self.__dict__.get("_cs")
-
-        @_containing_set.setter
-        def _containing_set(self, value):
-            self.__dict__["_cs"] = value
-    return RefHider
-
-
-def test_hidden_ref_field_reads_unrepresentable():
-    nc.configure(ON)
-    ship = _ref_hider()()
-    assert _dump(ship)["_containing_set"] == nc.REF_UNREPRESENTABLE
-    pSet = App.SetClass_Create()
-    pSet.AddObjectToSet(ship, "RefHider")
-    assert ship.GetContainingSet() is pSet
-    assert _dump(ship)["_containing_set"] == nc.REF_UNREPRESENTABLE
-    nc.audit_mirror()
-    assert nc.audit_failures() == []           # -2 is right: no false failure
-    _h.combat_set_ref(_slot(ship), nc._fid("_containing_set"), _slot(pSet))
-    nc.audit_mirror()                          # a real handle: no false pass
-    assert ("RefHider", "_containing_set") in nc.audit_failures()
-
-
-def test_hidden_ref_field_reads_unrepresentable_after_resync():
-    ship = _ref_hider()()                      # registered while off
-    nc.configure(ON)
-    assert _dump(ship)["_containing_set"] == nc.REF_UNREPRESENTABLE
-
-
-def test_hidden_scalar_field_takes_no_row():
-    """A hidden scalar has no "cannot name" value: like an unencodable value
-    (NativeField._push), the object gets no row and takes the Python path."""
+def test_hidden_scalar_field_takes_no_row_for_a_torpedo_only():
+    """Torpedo is row-less by design (its own table mirrors it)."""
     from engine.appc.projectiles import Torpedo
-    for env in ({}, ON):
-        nc.configure(env)
-        torp = Torpedo()
-        assert "_nslot" not in torp.__dict__
-        assert nc.slot(torp) is None
-        nc.reset()
+    nc.configure({})
+    torp = Torpedo()
+    assert handle_of(torp) is None
+    assert nc._h.handle_of(torp) is None
 
 
 def test_forget_rows_drops_every_stale_handle_at_once():
-    """After combat_clear() every handle is stale: forget_rows() strips them
-    all, so the next switch-on's resync pushes no stale row (one stale push
-    at a time was a quadratic drop/re-push cascade: the gate hung on it)."""
+    """A combat_clear() makes every handle stale: forget_rows(), called just
+    before it (so an owned field's value is read back from its live row
+    first), strips them all, so the next switch-on's resync pushes no stale
+    row (one stale push at a time was a quadratic drop/re-push cascade: the
+    gate hung on it)."""
     ships = [_warbird("Stale %d" % i, reload=(i == 0)) for i in range(3)]
-    assert all("_nslot" in s.__dict__ for s in ships)
-    _h.combat_clear()
+    assert all(handle_of(s) is not None for s in ships)
     nc.forget_rows()
-    assert not any("_nslot" in s.__dict__ for s in ships)
-    assert len(nc._registry) == 0
-    nc.configure(ON)
-    assert nc.enabled()
+    _h.combat_clear()
+    assert not any(handle_of(s) is not None for s in ships)
+    # A property template's (C runtime phase 2 Task 7) and an AI node's or
+    # condition's (Task 17) record is a native object, no mirror row: it
+    # outlives the wipe while its object lives, by design. Those alone are
+    # left, each still bound to its object. (A LIVE one here from an
+    # earlier test is that test's leak: Task 17 fix round 1 found the
+    # placement waypoint registry pinning a whole AI world, now cleared
+    # per test; test_conftest_leak_resets g8/h8.)
+    native = {nc._kind(k) for k in ("Property", "AiNode", "Condition")}
+    left = nc.row_objects()
+    assert all((h >> nc._KIND_SHIFT) in native and handle_of(o) == h
+               for h, o in left)
+    nc.configure({})
+    assert nc._h.combat_live()
 
 
 def test_self_check_runs_once_per_set_of_compared_objects(monkeypatch):
     """The verdict is cached for the exact objects it compared: a repeat
-    configure after reset() (the per-test reset's) skips it, and swapping
-    one of them (math.dist here) runs it again."""
-    nc.configure(ON)                      # passes, and caches the verdict
+    configure from the unconfigured state skips it, and swapping one of
+    them (math.dist here) runs it again."""
+    nc.configure({})                      # passes, and caches the verdict
     ran = []
     real_check = nc._self_check
     monkeypatch.setattr(nc, "_self_check",
                         lambda: ran.append(1) or real_check())
-    nc.reset()
-    nc.configure(ON)
+    nc._unconfigure()
+    nc.configure({})
     assert ran == []
     real = math.dist
     monkeypatch.setattr(math, "dist", lambda a, b: real(a, b))
-    nc.reset()
-    nc.configure(ON)
+    nc._unconfigure()
+    nc.configure({})
     assert ran == [1]

@@ -13,6 +13,7 @@ Scenario:
   - After spawn the torpedo's _damage_radius_factor must be 0.20 (launcher),
     not 0.13 (payload).
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -22,6 +23,7 @@ from engine.appc import projectiles
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import TorpedoTube
+from tests.helpers import ship_members
 
 
 def _find_torpedo_tube(ship):
@@ -29,7 +31,7 @@ def _find_torpedo_tube(ship):
     for sub in ship.GetSubsystems():
         if isinstance(sub, TorpedoTube):
             return sub
-        for child in getattr(sub, "_children", []) or []:
+        for child in _sm.get(sub, '_children', []) or []:
             if isinstance(child, TorpedoTube):
                 return child
     return None
@@ -66,9 +68,9 @@ def test_launcher_drf_overrides_payload_drf_on_spawn(galaxy_red):
     target = ShipClass_Create("Target")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(100000.0)
-    target._hull = hull
+    ship_members.put(target, _hull=hull)
     target.SetWorldLocation(TGPoint3(0, 200, 0))
-    ship._target = target
+    _sm.put(ship, _target=target)
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=target, offset=None)
@@ -78,9 +80,9 @@ def test_launcher_drf_overrides_payload_drf_on_spawn(galaxy_red):
     )
     torp = projectiles._active[0]
 
-    assert torp._damage_radius_factor == pytest.approx(0.20), (
+    assert _sm.get(torp, '_damage_radius_factor') == pytest.approx(0.20), (
         f"torpedo._damage_radius_factor should be launcher DRF 0.20, "
-        f"not payload DRF 0.13; got {torp._damage_radius_factor}"
+        f"not payload DRF 0.13; got {_sm.get(torp, '_damage_radius_factor')}"
     )
 
 
@@ -108,9 +110,9 @@ def test_payload_drf_used_when_launcher_drf_is_zero(galaxy_red):
     target = ShipClass_Create("Target")
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(100000.0)
-    target._hull = hull
+    ship_members.put(target, _hull=hull)
     target.SetWorldLocation(TGPoint3(0, 200, 0))
-    ship._target = target
+    _sm.put(ship, _target=target)
 
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         tube.Fire(target=target, offset=None)
@@ -121,7 +123,7 @@ def test_payload_drf_used_when_launcher_drf_is_zero(galaxy_red):
     torp = projectiles._active[0]
 
     # Payload DRF from PhotonTorpedo.py:48 is 0.13.
-    assert torp._damage_radius_factor == pytest.approx(0.13), (
+    assert _sm.get(torp, '_damage_radius_factor') == pytest.approx(0.13), (
         f"when launcher DRF is 0, torpedo should keep payload DRF 0.13; "
-        f"got {torp._damage_radius_factor}"
+        f"got {_sm.get(torp, '_damage_radius_factor')}"
     )

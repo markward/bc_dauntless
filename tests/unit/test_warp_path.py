@@ -1,8 +1,15 @@
 # tests/unit/test_warp_path.py
-"""The in-system warp planner (spec §1: Path, Speed policy, Body drop-out)."""
+"""The in-system warp planner (spec §1: Path, Speed policy, Body drop-out).
+
+The planner is native since C runtime phase 2 Task 15 (native/src/combat
+warp_path.h): these tests drive the C through tests/helpers/
+warp_planner_native.py, the deleted module's surface over its bindings.
+The two fallbacks below the smooth curve are reached by geometries the C
+plans that way, no patch (the frozen Python's answers to both are held bit
+for bit by tests/unit/test_warp_path_native.py's fixed geometries)."""
 import math
 import pytest
-from engine.systems import warp_path as wp
+from tests.helpers import warp_planner_native as wp
 
 
 def _dist(a, b):
@@ -479,22 +486,31 @@ def test_seeded_3d_fuzz_smooth_curves_never_enter_and_keep_comfort():
     assert smooth > 150
 
 
-def test_no_comfortable_curve_falls_back_to_a_curve_at_the_hard_clearance(monkeypatch):
-    real = wp._smooth_curve
-    monkeypatch.setattr(wp, "_smooth_curve", lambda s, e, spheres, comfort, **kw: (
-        None if comfort else real(s, e, spheres, comfort, **kw)))
-    sun = wp.Obstacle("Sun", (50000.0, 1000.0, 0.0), 10000.0)
-    p = wp.plan_path((0, 0, 0), (100000, 0, 0), [sun])
+def test_no_comfortable_curve_falls_back_to_a_curve_at_the_hard_clearance():
+    # A crowd no curve clears with the comfort margin (found by search over
+    # the C planner): the smooth curve at the hard clearance.
+    bodies = [wp.Obstacle("B0", (1621.082676963781, 49430.341639084436, 0.0), 8000.0),
+              wp.Obstacle("B1", (-7074.203216704473, 69242.86644830492, 0.0), 3000.0),
+              wp.Obstacle("B2", (3270.885870112694, 64312.87018046922, 0.0), 8000.0),
+              wp.Obstacle("B3", (2383.7260076979337, 83666.9633415476, 0.0), 8000.0)]
+    p = wp.plan_path((0, 0, 0), (0, 100000, 0), bodies)
     assert p.smooth and not p.comfort_kept and p.clearance_kept
-    _assert_safe(p, (0, 0, 0), (100000, 0, 0), [sun])
+    _assert_safe(p, (0, 0, 0), (0, 100000, 0), bodies)
 
 
-def test_no_smooth_curve_at_all_falls_back_to_the_routed_path(monkeypatch):
-    monkeypatch.setattr(wp, "_smooth_curve", lambda s, e, spheres, comfort, **kw: None)
-    sun = wp.Obstacle("Sun", (50000.0, 1000.0, 0.0), 10000.0)
-    p = wp.plan_path((0, 0, 0), (100000, 0, 0), [sun])
+def test_no_smooth_curve_at_all_falls_back_to_the_routed_path():
+    # Two bodies either side of the line, each poking past it, no smooth
+    # curve clears at either margin (found by search over the C planner),
+    # and no arrival direction: the routed planner's tangents and arcs.
+    bodies = [wp.Obstacle("A", (33000.0, 22000.0, 0.0), 24000.0),
+              wp.Obstacle("B", (70000.0, -7000.0, 0.0), 29000.0)]
+    assert not wp.line_clear((0, 0, 0), (100000, 0, 0), bodies, comfort=False)
+    p = wp.plan_path((0, 0, 0), (100000, 0, 0), bodies)
     assert not p.smooth and not p.comfort_kept and p.clearance_kept
-    _assert_safe(p, (0, 0, 0), (100000, 0, 0), [sun])
+    # No arrival direction asked: the routed planner reports it honoured.
+    assert p.end_dir_honoured
+    assert len(_joins(p)) >= 1                         # pieces, not one line
+    _assert_safe(p, (0, 0, 0), (100000, 0, 0), bodies)
 
 
 # --- start_dir: a re-plan continues the heading already flown ----------------

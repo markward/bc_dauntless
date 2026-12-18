@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from typing import List, Optional, Tuple
 
-from engine.appc.subsystems import subsystem_world_position
+from _dauntless_host import subsystem_world_position
 
 Vec3 = Tuple[float, float, float]
 

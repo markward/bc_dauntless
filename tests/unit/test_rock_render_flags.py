@@ -2,35 +2,35 @@
 import App
 from tests.unit.test_rock_class import _make
 
-from engine.appc import hull_hit_smoke, particles
+from engine.appc import hull_hit_smoke
 from engine.appc.math import TGPoint3
 
 
-class _RNG:
-    """Deterministic App.g_kSystemWrapper.GetRandomNumber stand-in that
-    always passes the probability roll, so the ONLY thing that can suppress
-    an emit is the rock check."""
-    def __init__(self, values, default=0):
-        self._values = list(values)
-        self._default = default
-
-    def GetRandomNumber(self, n):
-        return self._values.pop(0) if self._values else self._default
+class _Script:
+    """P's test-only script: every roll passes, so the ONLY thing that can
+    suppress an emit is the rock check."""
+    values = (0,)
 
 
 def test_hull_smoke_skips_rocks(monkeypatch):
-    monkeypatch.setattr(particles, "EffectController_GetEffectLevel",
-                        lambda: particles.EffectController.HIGH)
-    monkeypatch.setattr(hull_hit_smoke.host_io, "world_to_body",
-                        lambda iid, p, n: ((0.1, 0.2, 0.3), (0.0, 0.0, 1.0)))
-    monkeypatch.setattr(hull_hit_smoke.presentation_rng, "rand",
-                        _RNG([0]).GetRandomNumber)
-    emits = []
+    """HIT_PRESENT's native smoke gates (Stage 9+10 Task D5): a rock (its
+    row's is_rock) never smokes, before the roll."""
+    import _dauntless_host as _h
+    from engine.appc import hit_feedback
+    from tests.helpers import contract_vectors as cv
+    from tests.helpers.hit_present_spy import present
+    draws, emits = [], []
+    cv.install_p_log(monkeypatch, draws, _Script())
     monkeypatch.setattr(hull_hit_smoke, "_emit_smoke",
                         lambda *a: emits.append(a))
-
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
     rock = _make(App.GENUS_ASTEROID)
-    hull_hit_smoke.maybe_emit(rock, TGPoint3(0, 0, 0), TGPoint3(0, 0, 1),
-                              "torpedo", ship_instances={rock: 7})
-
+    iid = _h.create_instance(0)
+    try:
+        present(ship=rock, source=None, point=TGPoint3(0, 0, 0),
+                normal=TGPoint3(0, 0, 1), damage=50.0, absorbed_hull=50.0,
+                weapon_type="torpedo", ship_instances={rock: iid})
+    finally:
+        _h.destroy_instance(iid)
     assert emits == []
+    assert draws == [], "the rock check comes before the roll"

@@ -15,8 +15,9 @@ float.hex(), on seeded scenes covering every factor (Review Focus 3: shields
 off / absent / max 0, a ship with no weapons); FindGoodTarget's pick with the
 sensor gate installed and uninstalled, the gate's own fallback included
 (Review Focus 2); that registering SelectTarget changes nothing else about the
-node; a candidate class overriding GetWorldLocation taking the SDK path
-(Review Focus 1); a missing damage ledger raising as the SDK does."""
+node; a candidate class overriding GetWorldLocation read from the engine's
+state since Stage 4b (spec 2026-11-15 §2.5: no App method is checked for a
+Python override); a missing damage ledger raising as the SDK does."""
 import math
 import random
 
@@ -35,6 +36,8 @@ from engine.appc.objects import ObjectGroup
 from engine.appc.planet import Planet_Create
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import HullSubsystem, ShieldSubsystem
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 try:
     import _dauntless_host as _h
@@ -46,8 +49,7 @@ pytestmark = pytest.mark.skipif(_h is None, reason="native host not built")
 
 def _reset_app_state():
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 @pytest.fixture(autouse=True)
@@ -80,7 +82,7 @@ def _armed(name):
     hull.SetMaxCondition(1000.0)
     s.SetHull(hull)
     for slot in _WEAPON_SLOTS:
-        getattr(s, slot).SetMaxCondition(400.0)
+        ship_members.get(s, slot).SetMaxCondition(400.0)
     # Working sensors, so the sensor gate (when installed) sees the scene.
     sen = s.GetSensorSubsystem()
     sen.SetMaxCondition(100.0)
@@ -147,11 +149,11 @@ class _Scene:
         # station: hull and shields only.
         for s in self.ships[8:]:
             for slot in _WEAPON_SLOTS:
-                setattr(s, slot, None)
+                ship_members.put(s, **{slot: None})
         # Shields absent: the SDK's GetShields().GetShieldPercentage()
         # raises AttributeError on None, and so must the native call.
         self.shieldless = _armed("Shieldless")
-        self.shieldless._shield_subsystem = None
+        ship_members.put(self.shieldless, _shield_subsystem=None)
         self.pSet.AddObjectToSet(self.shieldless, "Shieldless")
         self.planet = Planet_Create(170.0, "")
         self.pSet.AddObjectToSet(self.planet, "Planet")
@@ -195,7 +197,7 @@ class _Scene:
             hull.SetCondition(rng.choice((1000.0, rng.uniform(0.0, 1000.0),
                                           0.0)))
             for slot in _WEAPON_SLOTS:
-                w = getattr(s, slot)
+                w = ship_members.get(s, slot)
                 if w is not None:
                     w.SetCondition(rng.choice((400.0, rng.uniform(0.0, 400.0))))
             sh = s.GetShields()
@@ -203,7 +205,7 @@ class _Scene:
                 mode = rng.random()
                 if mode < 0.15:                      # max 0: 1.0
                     sh = ShieldSubsystem("Shield Generator")
-                    s._shield_subsystem = sh
+                    ship_members.put(s, _shield_subsystem=sh)
                 else:
                     for f in range(6):
                         sh.SetMaxShields(f, 100.0)
@@ -299,7 +301,7 @@ def test_every_factor_moves_the_native_rating():
         lambda: ours.SetAngleAxisRotation(1.0, TGPoint3(0.0, 0.0, 1.0)),
         lambda: setattr(inst, "sCurrentTarget", "Them"),      # is target
         lambda: them.GetShields().SetCurrentShields(0, 10.0),  # shields
-        lambda: them._phaser_system.SetCondition(100.0),       # weapons
+        lambda: them.GetPhaserSystem().SetCondition(100.0),       # weapons
         lambda: them.GetHull().SetCondition(300.0),            # hull
         lambda: inst.dDamageReceived.__setitem__(them.GetObjID(), 0.25),
         lambda: info.__setitem__("Them", {"Priority": 2.0}),   # priority
@@ -455,15 +457,15 @@ def test_select_target_registration_keeps_driver_init_and_events():
 
         # ... and TargetEnteredSet: a new member forces a reselect.
         group.AddName("Late")
-        node._next_update_time = 99.0
+        ai_fields.set(node, "_next_update_time", 99.0)
         late = _armed("Late")
         pSet.AddObjectToSet(late, "Late")
-        assert node._next_update_time == 0.0
+        assert ai_fields.attr(node, "_next_update_time") == 0.0
     finally:
         ai_sensor_gate.uninstall_ai_sensor_gate()
 
 
-# ── The SDK path, per call (Review Focus 1) ──────────────────────────────────
+# ── Overrides and patches of App getters (Stage 4b Task 7) ──────────────────
 
 def _pair():
     pSet = _set()
@@ -477,7 +479,11 @@ def _pair():
     return pSet, ours, them, _node(ours, group)
 
 
-def test_a_candidate_class_overriding_getworldlocation_takes_the_python_path():
+def test_a_candidate_class_overriding_getworldlocation_is_read_from_the_store():
+    """The new rule (spec 2026-11-15 §2.5; programme §3.2): the native
+    rating reads the engine's state. A candidate whose class overrides
+    GetWorldLocation (an App method) is rated from the transform store,
+    natively: what the SDK gives once the override is put back."""
     class Decoy(ShipClass):
         def GetWorldLocation(self):
             return TGPoint3(0.0, 5.0, 0.0)
@@ -491,99 +497,120 @@ def test_a_candidate_class_overriding_getworldlocation_takes_the_python_path():
     pSet.AddObjectToSet(decoy, "Decoy")
 
     r = inst.GetTargetRating(decoy)
-    assert r.hex() == _sdk(inst, decoy).hex()
-    s = ai_native.stats()["select"]
-    assert (s["native"], s["python"]) == (0, 1), s
-    assert s["reasons"] == {"surface": 1}, s
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    assert ai_native.stats()["select"]["native"] == 1    # `them`: native
-
-    # The store says 400 GU, the override 5: a native read of the store
-    # would have answered differently (fDistanceGood 0.075, not 1.0). Put
-    # the engine's own body back and the next call is native again.
+    overridden = _sdk(inst, decoy)
     Decoy.GetWorldLocation = ShipClass.GetWorldLocation
-    stored = inst.GetTargetRating(decoy)
-    assert stored.hex() == _sdk(inst, decoy).hex()
-    assert abs((r - stored) - (1.0 - 30.0 / 400.0)) < 1e-12, (r, stored)
-    assert ai_native.stats()["select"]["native"] == 2
-
-    # The same, for an instance attribute on an ordinary ship.
-    them.__dict__["GetWorldLocation"] = lambda: TGPoint3(0.0, 1.0, 0.0)
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    assert ai_native.stats()["select"]["reasons"] == {"surface": 2}
+    assert r.hex() == _sdk(inst, decoy).hex()
+    # The override (5 GU, not 400) would have answered differently.
+    assert abs((overridden - r) - (1.0 - 30.0 / 400.0)) < 1e-12, (r,
+                                                                  overridden)
+    s = ai_native.stats()["select"]
+    assert (s["native"], s["python"]) == (1, 0), s
 
 
-def test_a_ship_in_the_set_overriding_gettarget_takes_the_python_path():
-    """The popularity factor stands in for GetTarget / GetObjID on every
-    ship in the set: a ship whose class overrides one is not stock."""
-    class Liar(ShipClass):
-        def GetTarget(self):
-            return None
+class _Liar(ShipClass):
+    def GetTarget(self):
+        return None
 
+
+@pytest.mark.parametrize("added_first", [True, False],
+                         ids=["set-target-in-the-set", "added-targeting"])
+def test_a_ship_in_the_set_overriding_gettarget_is_counted_by_the_index(
+        added_first):
+    """The popularity factor is the set index's count of the ships whose
+    target is the candidate: a ship whose class overrides GetTarget is
+    counted by what the index holds, its native record's target, natively
+    (Ruling OVR-1, Mark's option A: native code ignores the override; the
+    SDK's Python loop, a Python caller, still sees it). Both index feeds:
+    SetTarget's C index write (ships_native.cc index_target) and the add door's
+    (set_index.record_args)."""
     pSet, ours, them, inst = _pair()
-    liar = Liar()
-    pSet.AddObjectToSet(liar, "Liar")
-    liar.SetTarget(them)                       # the index counts this
+    liar = _Liar()
+    if added_first:
+        pSet.AddObjectToSet(liar, "Liar")
+        liar.SetTarget(them)                   # the index counts this
+    else:
+        liar.SetTarget(them)
+        pSet.AddObjectToSet(liar, "Liar")      # the door counts it
+    assert liar.GetTarget() is None            # a Python caller: the override
     r = inst.GetTargetRating(them)
+    lied = _sdk(inst, them)
+    liar.__class__ = ShipClass
     assert r.hex() == _sdk(inst, them).hex()
-    assert ai_native.stats()["select"]["reasons"] == {"surface": 1}
+    assert r != lied
+    s = ai_native.stats()["select"]
+    assert (s["native"], s["python"]) == (1, 0), s
 
 
-def test_a_ship_in_the_set_with_an_instance_gettarget_takes_the_python_path():
-    """The same for an instance attribute, on a ship whose class is stock
-    (so its type is already remembered and the walk is the fast one)."""
+def test_a_class_patched_after_a_native_call_is_not_seen(monkeypatch):
+    """The new rule: a patch of an App getter the rating reads
+    (GetWorldForwardTG, GetTarget) does not move the native rating."""
     pSet, ours, them, inst = _pair()
     other = _armed("Other")
     pSet.AddObjectToSet(other, "Other")
     other.SetTarget(them)
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    assert ai_native.stats()["select"]["native"] == 1
-    other.__dict__["GetTarget"] = lambda: None   # the SDK loop sees no target
-    r = inst.GetTargetRating(them)
-    assert r.hex() == _sdk(inst, them).hex()
-    assert ai_native.stats()["select"]["reasons"] == {"surface": 1}
-    del other.__dict__["GetTarget"]
-    assert inst.GetTargetRating(them) != r            # counted again
-    assert ai_native.stats()["select"]["native"] == 2
-
-
-def test_a_class_patched_after_a_native_call_is_seen_on_the_next(
-        monkeypatch):
-    """Review Focus 5: the remembered verdict of a type is dropped when the
-    type (or a base) changes, so a patch made after the first native call
-    sends the next one to the SDK."""
-    pSet, ours, them, inst = _pair()
-    other = _armed("Other")
-    pSet.AddObjectToSet(other, "Other")
-    other.SetTarget(them)
-    inst.GetTargetRating(them)
-    assert ai_native.stats()["select"]["native"] == 1
+    want = inst.GetTargetRating(them)
+    assert want.hex() == _sdk(inst, them).hex()
     from engine.appc.objects import ObjectClass
     monkeypatch.setattr(ObjectClass, "GetWorldForwardTG",
                         lambda self: TGPoint3(0.0, -1.0, 0.0))
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    monkeypatch.undo()
     monkeypatch.setattr(ShipClass, "GetTarget", lambda self: None)
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    monkeypatch.undo()
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
+    assert _sdk(inst, them) != want
+    assert inst.GetTargetRating(them).hex() == want.hex()
     s = ai_native.stats()["select"]
-    assert (s["native"], s["reasons"]) == (2, {"surface": 2}), s
+    assert (s["native"], s["python"]) == (2, 0), s
 
 
-def test_a_shield_class_overriding_getshieldpercentage_is_honoured():
-    """The shield, weapon and hull factors are the Python methods' own
-    answers, so an override is honoured on the native path itself."""
+def test_a_patched_getname_or_getcontainingset_is_not_seen(monkeypatch):
+    """The rating's GetName (the current-target and priority factors) and
+    GetContainingSet (the popularity factor) are the method table's C
+    functions (method_table.h THE RULE; 18-4): a class patch of either
+    moves the SDK body's answer, a Python caller's, and not the native
+    rating's."""
+    pSet, ours, them, inst = _pair()
+    other = _armed("Other")
+    pSet.AddObjectToSet(other, "Other")
+    other.SetTarget(them)                       # popularity: 1
+    inst.bSetShipTarget = 0
+    inst.sCurrentTarget = "Them"                # the current-target factor
+    want = inst.GetTargetRating(them)
+    assert want.hex() == _sdk(inst, them).hex()
+
+    with monkeypatch.context() as m:
+        m.setattr(ShipClass, "GetName", lambda self: "Nobody")
+        assert them.GetName() == "Nobody"       # a Python caller: the patch
+        by_name = _sdk(inst, them)
+        assert by_name != want
+        assert inst.GetTargetRating(them).hex() == want.hex()
+
+    with monkeypatch.context() as m:
+        m.setattr(ShipClass, "GetContainingSet", lambda self: None)
+        assert ours.GetContainingSet() is None
+        by_set = _sdk(inst, them)
+        assert by_set != want and by_set != by_name
+        assert inst.GetTargetRating(them).hex() == want.hex()
+
+        m.setattr(ShipClass, "GetName", lambda self: "Nobody")
+        assert _sdk(inst, them) not in (want, by_name, by_set)
+        assert inst.GetTargetRating(them).hex() == want.hex()
+    s = ai_native.stats()["select"]
+    assert (s["native"], s["python"]) == (4, 0), s
+
+
+def test_a_shield_class_overriding_getshieldpercentage_is_not_seen():
+    """The shield, weapon and hull factors are the method table's C
+    functions' answers (C runtime phase 2 Task 18; method_table.h THE
+    RULE): a shield class's Python override reaches Python callers (the SDK
+    body) only, not the native rating."""
     class Fixed(ShieldSubsystem):
         def GetShieldPercentage(self):
             return 0.125
 
     pSet, ours, them, inst = _pair()
-    them._shield_subsystem = Fixed("Shield")
+    stock = inst.GetTargetRating(them)
+    ship_members.put(them, _shield_subsystem=Fixed("Shield"))
     r = inst.GetTargetRating(them)
-    assert r.hex() == _sdk(inst, them).hex()
-    them._shield_subsystem = ShieldSubsystem("Shield")
-    assert inst.GetTargetRating(them) != r          # 1.0 vs 0.125
+    assert r.hex() == stock.hex()
+    assert _sdk(inst, them) != r                    # 0.125 vs 1.0
     s = ai_native.stats()["select"]
     assert s == dict(s, native=2, python=0), s
 
@@ -625,17 +652,6 @@ def test_force_python_and_patch_send_the_call_to_the_sdk(monkeypatch):
     assert s["reasons"] == {"not_stock": 2}, s
 
 
-def test_a_candidate_with_a_non_dict___dict___takes_the_python_path():
-    """The one shadow rule (ai_native.object_reads_are_stock, the host's
-    dict_shadows): a `__dict__` that is not a dict shadows."""
-    from tests.unit.test_ai_native_gate import mapping_dict
-    pSet, ours, them, inst = _pair()
-    with mapping_dict(them):
-        assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    s = ai_native.stats()["select"]
-    assert (s["native"], s["reasons"]) == (0, {"surface": 1}), s
-
-
 def test_the_rating_reads_app_from_the_caller():
     """The binding holds no App of its own: it calls the App it is handed
     (the gated SDK function's ``__globals__["App"]``), as the SDK body reads
@@ -657,27 +673,8 @@ def test_the_rating_reads_app_from_the_caller():
     assert got != real
 
 
-def test_the_set_index_audit_runs_the_sdk_rating(monkeypatch):
-    """DAUNTLESS_SET_INDEX_AUDIT=1 (read at use) checks the set index against
-    a scan in GetClassObjectList. The native popularity reads the index
-    directly, so with the audit on the call is the SDK's, counted "audit":
-    an index that drifted from its set raises there, as it does without the
-    native rating."""
-    pSet, ours, them, inst = _pair()
-    monkeypatch.setenv("DAUNTLESS_SET_INDEX_AUDIT", "1")
-    assert inst.GetTargetRating(them).hex() == _sdk(inst, them).hex()
-    s = ai_native.stats()["select"]
-    assert (s["native"], s["python"], s["reasons"]) == (0, 1, {"audit": 1}), s
-    # A pop behind the doors' backs: the audit sees it on the SDK path.
-    saved = dict(pSet._objects)
-    key = next(k for k, v in saved.items() if v is them)
-    pSet._objects.pop(key)
-    try:
-        with pytest.raises(AssertionError, match="set index drift"):
-            inst.GetTargetRating(them)
-    finally:
-        pSet._objects.clear()
-        pSet._objects.update(saved)          # in its order, as the index has it
-    monkeypatch.delenv("DAUNTLESS_SET_INDEX_AUDIT")
-    inst.GetTargetRating(them)
-    assert ai_native.stats()["select"]["native"] == 1
+def test_no_reason_names_the_deleted_set_index_audit():
+    """Stage 7d deleted the set index audit switch (spec 2026-11-18 section
+    2.6): the set index is written with its dict by one native door, so the
+    native popularity has nothing to hand back to the SDK for."""
+    assert ai_native.REASONS == ("not_stock", "no_mirror")

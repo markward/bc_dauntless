@@ -5,9 +5,12 @@
 #include "cef_client.h"
 #include "cef_composite_pass.h"
 #include "cef_dirty_rects.h"
+#include "cef_paint_buffers.h"
 #include "cef_upload_policy.h"
 
 #include "platform/exe_path.h"
+#include <renderer/gpu_queue.h>
+#include <renderer/thread_role.h>
 
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
@@ -17,6 +20,7 @@
 #include "include/wrapper/cef_library_loader.h"
 #endif
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -38,8 +42,17 @@ std::unique_ptr<CefScopedLibraryLoader>   g_library_loader;
 CefRefPtr<DauntlessCefApp>                g_app;
 CefRefPtr<DauntlessCefClient>             g_client;
 std::unique_ptr<CefCompositePass>         g_composite;
-bool                                      g_initialized = false;
+// Written on main (initialize, shutdown), read by the render side's
+// composite as well: atomic.
+std::atomic<bool>                         g_initialized{false};
 std::function<void()>                     g_capture_reset;
+
+// The composite pass, made by the first composite (the draw path, GL
+// current) rather than by initialize() (main, which may hold no context).
+void ensure_composite_pass() {
+    DAUNTLESS_ASSERT_RENDER();
+    if (!g_composite) g_composite = std::make_unique<CefCompositePass>();
+}
 
 // Overlay upload policy (perf-register A-1, P-10). DAUNTLESS_CEF_UPLOAD picks
 // the mode at init; unset means `on_paint`: upload only a frame CEF repainted,
@@ -299,7 +312,8 @@ bool initialize(int view_width, int view_height,
     CefBrowserHost::CreateBrowser(window_info, g_client, url,
                                   browser_settings, nullptr, nullptr);
 
-    g_composite = std::make_unique<CefCompositePass>();
+    // No GL here: the composite pass is made by the first composite, on the
+    // thread that holds the context (render-thread spec §4).
     {
         const char* mode = std::getenv("DAUNTLESS_CEF_UPLOAD");
         g_upload_mode = parse_upload_mode(mode);
@@ -348,18 +362,49 @@ void pump() {
     // so panels still repaint on change without the blunt full-view force.
 }
 
-void composite_upload() {
-    if (!g_initialized || !g_client || !g_composite) return;
-    int w = 0, h = 0;
-    const std::uint8_t* pixels = g_client->latest_bitmap(&w, &h);
-    if (!pixels) return;
-    const std::uint64_t gen = g_client->paint_generation();
+renderer::CefFrameRef take_frame() {
+    if (!g_initialized || !g_client) return {};
+    const TakenPaint t = g_client->paints().take();
+    renderer::CefFrameRef f;
+    if (t.pixels == nullptr) return f;
+    f.pixels = t.pixels;
+    f.w = t.w;
+    f.h = t.h;
+    f.stride = t.w * 4;
+    f.dirty_full = t.dirty.full();
+    if (!f.dirty_full) {
+        f.dirty.reserve(t.dirty.rects().size());
+        for (const PixelRect& r : t.dirty.rects()) f.dirty.push_back({r.x, r.y, r.w, r.h});
+    }
+    f.generation = t.generation;
+    f.buffer = t.buffer;
+    return f;
+}
+
+void release_frame(int buffer) {
+    // The client outlives every packet that names its buffers: cef_shutdown
+    // waits for the render side first (host_bindings.cc).
+    if (g_client) g_client->paints().release(buffer);
+}
+
+void composite_upload(const renderer::CefFrameRef& frame) {
+    if (!frame.pixels) return;   // no CEF, or nothing painted yet
+    ensure_composite_pass();
+    const int w = frame.w, h = frame.h;
+    const std::uint8_t* pixels = frame.pixels;
+    const std::uint64_t gen = frame.generation;
     const bool allocated = g_composite->allocated();
     const bool differs = g_composite->size_differs(w, h);
     if (should_upload(g_upload_mode, allocated, differs, gen, g_uploaded_gen)) {
-        // The rects every paint since the last upload copied into the bitmap;
-        // the rest of the texture already matches it (cef_dirty_rects.h).
-        const DirtyRegion dirty = g_client->take_dirty();
+        // The rects every paint since the previous packet's take copied into
+        // the bitmap; the rest of the texture already matches it
+        // (cef_dirty_rects.h, cef_paint_buffers.h).
+        DirtyRegion dirty;
+        if (frame.dirty_full) {
+            dirty.mark_full();
+        } else {
+            for (const auto& r : frame.dirty) dirty.add(PixelRect{r[0], r[1], r[2], r[3]}, w, h);
+        }
         if (upload_needs_full(g_upload_mode, allocated, differs, dirty)) {
             g_composite->upload(pixels, w, h);
         } else {
@@ -404,13 +449,15 @@ void composite_upload() {
 }
 
 void composite_draw() {
-    if (!g_initialized || !g_composite) return;
+    if (!g_initialized) return;
+    ensure_composite_pass();
     g_composite->draw();
 }
 
-void composite() {
-    composite_upload();
+void composite(const renderer::CefFrameRef& frame) {
+    composite_upload(frame);
     composite_draw();
+    release_frame(frame.buffer);
 }
 
 void toggle_devtools() {
@@ -554,12 +601,20 @@ void fire_capture_reset() {
 }
 
 void shutdown() {
-    if (!g_initialized) return;
-    g_composite.reset();  // releases GL handles while GL context is alive
+    // First, before anything is torn down: the render side's composite reads
+    // it, and from here on it composites nothing and makes no pass. The host
+    // has drained the render side already (cef_shutdown calls
+    // wait_for_render), so no packet holds a buffer or draws g_composite.
+    if (!g_initialized.exchange(false)) return;
+    // Its GL handles are deleted on the GL thread: the GPU queue's next
+    // drain (the host's shutdown drains it while the context is current).
+    if (g_composite) {
+        std::shared_ptr<CefCompositePass> pass(g_composite.release());
+        renderer::gpu_queue().defer_free([pass]() mutable { pass.reset(); });
+    }
     g_client = nullptr;
     CefShutdown();
     g_app = nullptr;
-    g_initialized = false;
 #ifdef __APPLE__
     cef_unload_library();
 #endif

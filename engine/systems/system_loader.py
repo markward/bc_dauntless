@@ -7,7 +7,7 @@ module -- Systems.<System>.<Region>.Initialize() -- so Plan 1's wrap applies
 the map before anything realizes it. Sets that already exist (a mission made
 them, or we did earlier) are adopted, never re-created. Nothing is unloaded
 until the mission changes: that is BC's own bound (the mission-swap
-_sets.clear()), and leaving a system is not a lifetime event.
+DeleteAllSets()), and leaving a system is not a lifetime event.
 
 One broken region module must not strand the player or stop its siblings
 loading: its failure is printed loudly and the loop continues.

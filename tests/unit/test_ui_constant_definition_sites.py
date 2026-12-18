@@ -42,7 +42,8 @@ def test_effect_controller_levels_are_the_measured_values_and_ordered():
     for name in ("LOW", "MEDIUM", "HIGH"):
         assert getattr(EffectController, name) == measured[name], name
     # EffectController_GetEffectLevel always returns HIGH and
-    # hull_hit_smoke.maybe_emit gates on `level < MEDIUM` -- ordering must
+    # HIT_PRESENT's native smoke gate (native/src/host/hit_present.h, the
+    # level pushed at hit_feedback's import) is `level < MEDIUM` -- ordering must
     # survive the correction (it does: 1 < 2 < 3, same as the old 0 < 1 < 2).
     assert EffectController.LOW < EffectController.MEDIUM < EffectController.HIGH
 

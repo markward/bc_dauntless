@@ -17,9 +17,9 @@
 //
 // Each function is a line-for-line port of the Python function named in its
 // comment in projectile_geometry.cc, reading the Mirror, its TransformStore
-// and the step's frame table. Floats are Python's: double, the same operand
-// order, py_min / py_max in Python's argument order, `** 0.5` as py_pow,
-// Length as std::sqrt, math.sin as py_sin, math.acos as libm acos after the
+// and the Set rows' frames (frames_table.h). Floats are Python's: double,
+// the same operand order, py_min / py_max in Python's argument order,
+// `** 0.5` as py_pow, Length as std::sqrt, math.sin as py_sin, math.acos as libm acos after the
 // clamp, every NaN branch as Python's. Handles are Object rows for ships and
 // targets, Set rows for sets; -1 is Python's None.
 //
@@ -29,19 +29,20 @@
 // ref, an invalid transform, a posed target whose mount slot is not
 // current; steer_point_native answers posed mounts and picked spots
 // itself). guide_torpedo
-// never throws for that: it returns a status naming the question Python must
-// answer instead (GuideResult).
+// never throws for that: it returns a status naming what it could not
+// decide (GuideResult), which K3 refuses (k3_projectiles.h REFUSALS).
 
 namespace dauntless::combat {
 
-// combat.bubble_bound_radius (B1), world_radius's and _hull_box_for's rules
-// included. Throws for a ship with no live Object row (Python's unreadable
-// radius drops the row: the step scan hands such a step to Python), and for
+// bubble_bound_radius (B1; Python reference:
+// tests/helpers/combat_geometry_twins.py), world_radius's and _hull_box_for's
+// rules included. Throws for a ship with no live Object row (Python's unreadable
+// radius drops the row: the step scan leaves such a ship out), and for
 // a row that is not a ShipClass (world_radius's DebrisChunk rule and a stub
 // GetScale are not mirrored; the step scan admits only ShipClass rows).
 double bubble_bound_radius(const Mirror& m, int64_t ship);
 
-// combat.sphere_hit (A8): squared distance <= r * r (NaN -> false).
+// sphere_hit (A8; the same reference): squared distance <= r * r (NaN -> false).
 bool sphere_hit(const Vec3& p, const Vec3& c, double r);
 
 // update_all's advance (A1-A6) of one torpedo from `prev` (its GetTranslate)
@@ -78,7 +79,7 @@ Vec3 steer_point_native(const Mirror& m, int64_t target,
 
 // The two clocks can_detect reads (sensor_detect.h): `drift_now` the nebula
 // drift clock (native_combat.now()), `occ_now` the occlusion clock
-// (sensor_occlusion._now() / the weapons' Utopia game time).
+// (the occlusion clock / the weapons' Utopia game time).
 struct GuideClocks {
     double drift_now = 0.0;
     double occ_now = 0.0;
@@ -86,7 +87,7 @@ struct GuideClocks {
 
 // What _guide would write, in its write order: `_last_seen_target_pos`,
 // `_last_target_vel`, `_velocity` (each a fresh TGPoint3). `_mount_key` is
-// never here: only the steer-point ASK writes it, in Python.
+// never here: K3 logs it from GuideResult::attributed.
 enum class GuideField : int32_t { last_seen, last_tvel, velocity };
 
 struct GuideWrite {
@@ -103,13 +104,15 @@ struct GuideResume {
     Vec3 torp_pos{0.0, 0.0, 0.0};
 };
 
-// Why a steer point is Python's (GuideResult::steer_why of
-// need_steer_point). posed_target is retired (posed parts, Task 4): never
+// Why the steer point could not be computed (GuideResult::steer_why of
+// need_steer_point; K3's steer_point refusal). posed_target is retired (posed parts, Task 4): never
 // counted, kept for dashboards one release.
 //   unattributed          the shot's `_mount_key` is not this target/offset
 //                         and the mirror cannot attribute it
 //                         (authored_mount_subsystem's kMountUnknown; else
-//                         the kernel attributes it: GuideResult::attributed)
+//                         the kernel attributes it: GuideResult::attributed;
+//                         a non-ShipClass target's offset is a plain body
+//                         point, never attributed)
 //   mount_unrepresentable the attributed mount is a row the mirror can't name
 //   posed_target          (retired)
 //   mount_stale           a posed target, the mount's row is gone
@@ -132,21 +135,20 @@ struct GuideResult {
         // _guide's answer: `writes[0..n_writes)` in Python's write order
         // (possibly none: an early return).
         done,
-        // A set with no frame-table entry (`frame_set`): ASK frame(set),
-        // install it, and call guide_torpedo AGAIN from the start. Nothing
-        // has been decided or written (no can_detect has run).
+        // A set whose row frame is unresolved (`frame_set`; frame_of
+        // raised at its door). Nothing has been decided or written (no
+        // can_detect has run). A caller that gets the frame pushed can
+        // call guide_torpedo AGAIN.
         need_frame,
-        // _steer_point is Python's (a mount the shot has not attributed and
-        // the mirror cannot tell, or a posed target whose mount slot cannot
-        // carry the offset;
-        // steer_why says which): ASK steer_point(t), which also
-        // writes `_mount_key`, then call guide_torpedo_resume with the point
-        // and `resume`. can_detect HAS run: never start over.
+        // The steer point cannot be computed (a mount the shot has not
+        // attributed and the mirror cannot tell, or a posed target whose
+        // mount slot cannot carry the offset; steer_why says which).
+        // can_detect HAS run. A caller that gets the point elsewhere calls
+        // guide_torpedo_resume with it and `resume`.
         need_steer_point,
         // Something on the guide path the mirror cannot vouch for (a -2 or
-        // stale ref, a target without a real IsDead, an unrepresentable row
-        // field or visibility input, a can_detect that threw): ASK guide(t),
-        // Python's _guide whole. No writes are reported.
+        // stale ref, an unrepresentable visibility input, a
+        // can_detect that threw). No writes are reported.
         need_guide,
     };
     Status status = Status::done;
@@ -156,7 +158,7 @@ struct GuideResult {
     GuideResume resume{};      // need_steer_point
     // need_guide: a short reason, for counters.
     const char* why = nullptr;
-    // need_steer_point: why the steer point is Python's.
+    // need_steer_point: why the steer point could not be computed.
     SteerWhy steer_why = SteerWhy::kCount;
     // done: the steer point was a POSED target's offset (a mount, or a
     // picked spot's plain body point), computed natively.

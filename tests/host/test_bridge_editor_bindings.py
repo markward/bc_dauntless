@@ -141,11 +141,11 @@ def test_model_identity_meshes_report_maps(monkeypatch):
             return {"source": b"/x.nif", "content_hash": "ab", "meshes": [
                 {"mesh": 0, "block": 3, "name": b"floor", "node_chain": [],
                  "material": 0, "textures": [b"floor.tga"],
-                 "maps": {"roughness": True, "metalness": False, "normal": False}}]}
+                 "maps": {"roughness": True, "metalness": True, "normal": False}}]}
 
     monkeypatch.setattr(host_io, "_h", FakeHost)
     mesh = host_io.model_identity(0)["meshes"][0]
-    assert mesh["maps"] == {"roughness": True, "metalness": False, "normal": False}
+    assert mesh["maps"] == {"roughness": True, "metalness": True, "normal": False}
 
 
 # Bridge PBR (plan 2026-10-09-bridge-pbr Task 4): per-shape material
@@ -176,6 +176,51 @@ def test_host_io_pbr_wrappers_degrade_headless(monkeypatch):
     host_io.set_bridge_pbr_enabled(False)
 
 
+# Overhead shadow (spec 2026-12-16-bridge-overhead-shadow-design.md §5.4):
+# per-bridge strength and the meshes that cast no shadow. Production data,
+# NOT developer-gated; None or a stale id clears; never raises.
+
+def test_shadow_binding_exists(host_module):
+    assert hasattr(host_module, "set_bridge_shadow")
+
+
+def test_shadow_with_none_or_a_stale_id_never_raises(host_module):
+    host_module.set_bridge_shadow(None, 1.0, [])
+    host_module.set_bridge_shadow(host_module.InstanceId(), 0.5, [0, 3])
+    host_module.set_bridge_shadow("not an id", 0.5, [0])
+
+
+def test_shadow_on_a_live_bridge_never_raises(dbridge):
+    h, iid = dbridge
+    h.set_bridge_shadow(iid, 0.5, [0, 3])
+    h.set_bridge_shadow(iid, 1.0, [999999, -1])       # stale mesh indices
+    h.set_bridge_shadow(iid, float("nan"), [])
+    h.set_bridge_shadow(iid, float("inf"), [])
+    h.set_bridge_shadow(h.InstanceId(), 1.0, [0])         # stale id: clears
+    h.set_bridge_shadow(None, 1.0, [])
+    h.frame()                                            # the posts land
+
+
+def test_host_io_shadow_wrapper_forwards_plain_values(monkeypatch):
+    calls = []
+
+    class FakeHost:
+        @staticmethod
+        def set_bridge_shadow(iid, strength, excluded):
+            calls.append((iid, strength, excluded))
+
+    monkeypatch.setattr(host_io, "_h", FakeHost)
+    assert host_io.set_bridge_shadow("iid", 1, (3, 1)) is None
+    assert calls == [("iid", 1.0, [3, 1])]
+    assert isinstance(calls[0][1], float)
+
+
+def test_host_io_shadow_wrapper_degrades_headless(monkeypatch):
+    monkeypatch.setattr(host_io, "_h", None)
+    host_io.set_bridge_shadow(None, 1.0, [])
+    host_io.set_bridge_shadow(0, 0.5, [0])
+
+
 # Bridge reflection probes (plan 2026-10-09-bridge-pbr Task 6): production,
 # NOT developer-gated; no-ops before init (the values are stashed and applied
 # when the pass is created).
@@ -199,6 +244,7 @@ def restored_probe_stash(h):
     finally:
         h.set_bridge_probe_origin(before["origin"])
         h.set_bridge_probe_scales(before["scales"])
+        h.set_bridge_probe_tints(before["tints"])
         if h.bridge_probe_stash()["capture_pending"] and not before["capture_pending"]:
             os.environ["OPEN_STBC_HOST_HEADLESS"] = "1"
             try:
@@ -338,6 +384,7 @@ def test_probe_stash_is_at_defaults(host_module):
     st = host_module.bridge_probe_stash()
     assert st["origin"] == pytest.approx(_PROBE_STASH_DEFAULTS["origin"])
     assert st["scales"] == pytest.approx(_PROBE_STASH_DEFAULTS["scales"])
+    assert [tuple(t) for t in st["tints"]] == [(1.0, 1.0, 1.0)] * 5
     assert st["capture_pending"] is False
 
 
@@ -398,6 +445,90 @@ def test_host_io_set_bridge_spots_forwards(monkeypatch):
     assert host_io.set_bridge_spots([((1, 2, 3), (0, 0, -1), 20, 30, 100, (1, 0.5, 0), 2000)]) == 7
     assert calls == [[((1.0, 2.0, 3.0), (0.0, 0.0, -1.0), 20.0, 30.0, 100.0,
                        (1.0, 0.5, 0.0), 2000.0)]]
+
+
+def test_host_io_set_bridge_spots_sends_projections_in_the_same_call(monkeypatch):
+    from engine import host_io
+    calls = []
+
+    class FakeHost:
+        @staticmethod
+        def set_bridge_spots(*a):
+            calls.append(a)
+            return 0
+
+    monkeypatch.setattr(host_io, "_h", FakeHost)
+    spot = ((1, 2, 3), (0, 0, -1), 20, 30, 100, (1, 0.5, 0), 2000)
+    row = ((1.0, 2.0, 3.0), (0.0, 0.0, -1.0), 20.0, 30.0, 100.0, (1.0, 0.5, 0.0), 2000.0)
+    host_io.set_bridge_spots([spot], "iid", [(0, 4, 1, -45)])
+    assert calls == [([row], None, "iid", [(0, 4, 1.0, -45.0)])]
+    assert not hasattr(host_io, "set_bridge_spot_projections")
+    # No projections (or no instance to resolve them on): today's call exactly.
+    calls.clear()
+    host_io.set_bridge_spots([spot], "iid", [])
+    host_io.set_bridge_spots([spot], None, [(0, 4, 1, -45)])
+    host_io.set_bridge_spots([spot])
+    assert calls == [([row],)] * 3
+
+
+def test_set_bridge_spots_takes_projections_and_never_raises(host_module):
+    h = host_module
+    assert not hasattr(h, "set_bridge_spot_projections")
+    stale = h.InstanceId()
+    nan = float("nan")
+    assert h.set_bridge_spots([_SPOT], None, stale, [(0, 0, 0.3, 0.0)]) == 0
+    assert h.set_bridge_spots([_SPOT], None, None, [(0, 0, 0.3, 0.0)]) == 0
+    assert h.set_bridge_spots([_SPOT], None, stale, [(5, -1, nan, nan)]) == 0
+    assert h.set_bridge_spots([_SPOT], None, stale, "not rows") == 0
+    assert h.set_bridge_spots([_SPOT], instance_id="nope", projections=[(0, 0, 0.3, 0.0)]) == 0
+    assert h.set_bridge_spots([]) == 0
+
+
+def _textured_mesh(h, iid):
+    """A DBridge mesh the projection can resolve (it has triangles)."""
+    for m in h.model_identity(iid)["meshes"]:
+        if m["textures"] and h.bridge_mesh_geometry(iid, m["mesh"]):
+            return m["mesh"]
+    pytest.skip("no textured DBridge mesh with geometry")
+
+
+def test_a_projection_stays_with_its_own_row_when_another_is_dropped(probe_stash_guard, dbridge):
+    """Rows are named by their index in the call; a dropped (non-finite) row
+    before one must not move its projection onto a different light."""
+    h, iid = dbridge
+    mesh = _textured_mesh(h, iid)
+    nan = float("nan")
+    bad = ((nan, 0.0, 50.0), (0.0, 0.0, -1.0), 30.0, 60.0, 120.0, (1.0, 1.0, 1.0), 2000.0)
+    other = ((9.0, 0.0, 50.0), (0.0, 0.0, -1.0), 30.0, 60.0, 120.0, (1.0, 1.0, 1.0), 2000.0)
+
+    def sigs(spots, projections=None):
+        h.set_bridge_spots(spots, None, iid, projections)
+        return h.bridge_probe_signatures()
+
+    plain = sigs([_SPOT, other])
+    first = sigs([_SPOT, other], [(0, mesh, 0.3, 0.0)])
+    second = sigs([_SPOT, other], [(1, mesh, 0.3, 0.0)])
+    assert len({tuple(plain), tuple(first), tuple(second)}) == 3
+    # The same lights with a bad row in front: one dropped, same projection.
+    assert h.set_bridge_spots([bad, _SPOT, other], None, iid, [(2, mesh, 0.3, 0.0)]) == 1
+    assert h.bridge_probe_signatures() == second
+    assert sigs([bad, _SPOT, other], [(1, mesh, 0.3, 0.0)]) == first
+    # A projection naming the dropped row projects nothing at all.
+    assert sigs([bad, _SPOT, other], [(0, mesh, 0.3, 0.0)]) == plain
+    # Out-of-range rows and meshes, and non-finite values: plain too.
+    assert sigs([_SPOT, other], [(7, mesh, 0.3, 0.0), (-1, mesh, 0.3, 0.0)]) == plain
+    assert sigs([_SPOT, other], [(0, 10 ** 6, 0.3, 0.0)]) == plain
+    assert sigs([_SPOT, other], [(0, mesh, nan, 0.0)]) == plain
+    assert sigs([_SPOT, other], [(0, mesh, 0.3, nan)]) == plain
+    # Clamped as the lighting document validates: roll -90..90, soft 0..1.
+    assert sigs([_SPOT, other], [(0, mesh, 0.3, 400.0)]) == sigs(
+        [_SPOT, other], [(0, mesh, 0.3, 90.0)])
+    assert sigs([_SPOT, other], [(0, mesh, 5.0, 0.0)]) == sigs(
+        [_SPOT, other], [(0, mesh, 1.0, 0.0)])
+    # An identical push changes nothing; a plain push drops the projection.
+    assert sigs([_SPOT, other], [(0, mesh, 0.3, 0.0)]) == first
+    assert sigs([_SPOT, other]) == plain
+    h.set_bridge_spots([])
 
 
 def test_set_bridge_spots_drops_and_counts_non_finite_lights(host_module):
@@ -748,6 +879,61 @@ def test_probe_scales_must_be_five_values(host_module):
         host_module.set_bridge_probe_scales([1.0, 1.0])
 
 
+# Ambient colour per status (spec 2026-12-16-bridge-ambient-colour): the tint
+# twins of set_bridge_ambient_scale / set_bridge_probe_scales.
+_WHITE5 = ((1.0, 1.0, 1.0),) * 5
+
+
+def test_probe_tints_must_be_five_triples(host_module):
+    with pytest.raises(ValueError):
+        host_module.set_bridge_probe_tints([(1.0, 1.0, 1.0)] * 4)
+
+
+def test_probe_tints_are_stashed_and_default_white(probe_stash_guard, host_module):
+    h = host_module
+    assert [tuple(t) for t in h.bridge_probe_stash()["tints"]] == [
+        pytest.approx(t) for t in _WHITE5]
+    tints = [(1.0, 1.0, 1.0)] * 3 + [(1.0, 0.1, 0.1), (1.0, 1.0, 1.0)]
+    h.set_bridge_probe_tints(tints)
+    got = h.bridge_probe_stash()["tints"]
+    assert tuple(got[3]) == pytest.approx((1.0, 0.1, 0.1))
+    assert tuple(got[0]) == pytest.approx((1.0, 1.0, 1.0))
+
+
+def test_ambient_tint_is_accepted_before_init(host_module):
+    host_module.set_bridge_ambient_tint(1.0, 0.0, 0.0)
+    host_module.set_bridge_ambient_tint(1.0, 1.0, 1.0)
+
+
+def test_ambient_tint_reaches_the_pass_and_resets_white(probe_stash_guard, dbridge):
+    h, _iid = dbridge
+    assert h.bridge_probe_state()["alert_ambient_tint"] == pytest.approx((1.0, 1.0, 1.0))
+    h.set_bridge_ambient_tint(1.0, 0.0, 0.0)
+    assert h.bridge_probe_state()["alert_ambient_tint"] == pytest.approx((1.0, 0.0, 0.0))
+    h.set_bridge_probe_tints([(0.5, 0.5, 1.0)] + [(1.0, 1.0, 1.0)] * 4)
+    assert tuple(h.bridge_probe_state()["tints"][0]) == pytest.approx((0.5, 0.5, 1.0))
+    h.set_bridge_ambient_tint(1.0, 1.0, 1.0)
+
+
+def test_python_tint_wrappers_forward_and_degrade(monkeypatch):
+    from engine import host_io, renderer
+    calls = []
+
+    class FakeHost:
+        @staticmethod
+        def set_bridge_probe_tints(t): calls.append(("tints", t))
+        @staticmethod
+        def set_bridge_ambient_tint(r, g, b): calls.append(("tint", r, g, b))
+
+    monkeypatch.setattr(host_io, "_h", FakeHost)
+    monkeypatch.setattr(renderer, "_h", FakeHost)
+    host_io.set_bridge_probe_tints([(1, 0, 0)] * 5)
+    renderer.set_bridge_ambient_tint((1, 0.5, 0))
+    assert calls == [("tints", [(1.0, 0.0, 0.0)] * 5), ("tint", 1.0, 0.5, 0.0)]
+    monkeypatch.setattr(host_io, "_h", None)
+    host_io.set_bridge_probe_tints([(1, 0, 0)] * 5)   # no-op headless
+
+
 def test_glow_captures_never_raise(host_module):
     host_module.set_bridge_glow_captures(None, [])
     host_module.set_bridge_glow_captures(host_module.InstanceId(), [(0, 0, [], [], [])])
@@ -783,3 +969,122 @@ def test_probe_state_holds_without_a_valid_base(probe_stash_guard, dbridge):
     h, _iid = dbridge
     h.set_bridge_probe_state(2, 1.0)
     assert h.bridge_probe_state()["base_weights"] == (0.0,) * 5
+
+
+# ── Refresh: reload_bridge_model (spec 2026-12-14-bridge-editor-refresh) ────
+# The bridge model is built again from disk and swapped in under the SAME
+# model handle and instance. Uses the committed cube fixture in a temp
+# directory, so it needs no BC install.
+
+def _write_tga(path, width):
+    """A valid `width`x1 24-bit uncompressed TGA."""
+    path.write_bytes(bytes([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, width, 0, 1, 0, 24, 0])
+                     + bytes([0x80]) * (3 * width))
+
+
+@pytest.fixture
+def cube_bridge(tmp_path):
+    """Headless host with the cube loaded as an interior from a temp mod
+    directory; yields (module, InstanceId, mod_dir, load) where load() runs
+    the same load_model call again."""
+    import pathlib
+    import shutil
+    cube = (pathlib.Path(__file__).resolve().parents[2] / "native" / "tests"
+            / "assets" / "fixtures" / "animate_test_cube")
+    mod, stock = tmp_path / "mod", tmp_path / "stock"
+    mod.mkdir()
+    stock.mkdir()
+    shutil.copy(cube / "AnimateTest.nif", mod / "AnimateTest.nif")
+    for i in range(1, 5):
+        _write_tga(mod / f"00{i}_glow.tga", 2)
+    os.environ["OPEN_STBC_HOST_HEADLESS"] = "1"
+    import _dauntless_host
+    try:
+        _dauntless_host.init(256, 256, "bridge-editor-refresh-tests")
+    except RuntimeError as e:
+        os.environ.pop("OPEN_STBC_HOST_HEADLESS", None)
+        pytest.skip(f"no GL context: {e}")
+    try:
+        def load():
+            return _dauntless_host.load_model(str(mod / "AnimateTest.nif"),
+                                              [str(mod), str(stock)], interior=True)
+        yield _dauntless_host, _dauntless_host.create_bridge_instance(load()), mod, load
+    finally:
+        _dauntless_host.shutdown()
+        os.environ.pop("OPEN_STBC_HOST_HEADLESS", None)
+
+
+def _maps(h, iid):
+    info = h.model_identity(iid)
+    return [m["maps"] for m in info["meshes"] if m["textures"]]
+
+
+def test_reload_bridge_model_binding_exists(host_module):
+    assert hasattr(host_module, "reload_bridge_model")
+
+
+def test_reload_bridge_model_of_a_stale_id_is_none(host_module):
+    assert host_module.reload_bridge_model(host_module.InstanceId()) is None
+    assert host_module.reload_bridge_model(None) is None
+
+
+def test_reload_bridge_model_finds_new_maps_and_drops_deleted_ones(cube_bridge):
+    h, iid, mod, load = cube_bridge
+    _write_tga(mod / "001_emissive.tga", 3)
+    assert h.reload_bridge_model(iid)["failed"] == []
+    before = _maps(h, iid)
+    assert before and all(m["emissive"] and not m["roughness"] for m in before)
+
+    _write_tga(mod / "001_orm.tga", 4)          # created since the load
+    (mod / "001_emissive.tga").unlink()         # deleted since the load
+    handle = h.instance_model(iid)
+    result = h.reload_bridge_model(iid)
+
+    assert result["failed"] == []
+    assert result["textures"] >= 5              # four frames and the new map
+    after = _maps(h, iid)
+    assert all(m["roughness"] and m["metalness"] and not m["emissive"] for m in after)
+    # Same instance, same handle: everything keyed by them stays valid, and a
+    # later load of the bridge gets the refreshed model, not a second one.
+    assert h.instance_model(iid) == handle
+    assert load() == handle
+
+
+def test_reload_bridge_model_reports_a_file_that_does_not_decode(cube_bridge):
+    h, iid, mod, _load = cube_bridge
+    _write_tga(mod / "001_orm.tga", 4)
+    assert h.reload_bridge_model(iid)["failed"] == []
+    (mod / "001_orm.tga").write_bytes(b"\xde\xad\xbe\xef\x01\x02")   # half-written
+    (mod / "002_glow.tga").write_bytes(b"\xde\xad\xbe\xef\x01\x02")
+    result = h.reload_bridge_model(iid)
+    assert sorted(result["failed"]) == [b"001_orm.tga", b"002_glow.tga"]
+    # The map the file last decoded to is kept.
+    assert all(m["roughness"] for m in _maps(h, iid))
+
+
+def test_reload_bridge_model_requests_a_probe_capture(probe_stash_guard, cube_bridge):
+    h, iid, _mod, _load = cube_bridge
+    assert h.bridge_probe_state()["capture_pending"] is False
+    h.reload_bridge_model(iid)
+    assert h.bridge_probe_state()["capture_pending"] is True
+
+
+def test_reload_bridge_model_refuses_a_model_that_is_not_an_interior(cube_bridge):
+    h, _iid, mod, _load = cube_bridge
+    plain = h.load_model(str(mod / "AnimateTest.nif"), [str(mod)])
+    other = h.create_bridge_instance(plain)
+    assert h.reload_bridge_model(other) is None
+
+
+def test_host_io_reload_bridge_model_degrades_and_forwards(monkeypatch):
+    monkeypatch.setattr(host_io, "_h", None)
+    assert host_io.reload_bridge_model(0) is None
+
+    class H:
+        @staticmethod
+        def reload_bridge_model(iid):
+            return {"textures": 7, "failed": [b"Map\xa03_orm.tga"], "error": ""}
+
+    monkeypatch.setattr(host_io, "_h", H)
+    assert host_io.reload_bridge_model("i") == {
+        "textures": 7, "failed": ["Map�3_orm.tga"], "error": ""}

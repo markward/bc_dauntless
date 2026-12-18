@@ -3,6 +3,7 @@ import pytest
 import App
 from engine.appc.sets import SetClass, SetManager, SetClass_Create
 from engine.appc.ships import ShipClass_Create
+from tests.helpers import obj_members  # noqa: E402
 
 
 def test_set_class_create_returns_set():
@@ -235,7 +236,8 @@ def test_add_backdrop_assigns_name_to_object():
 
 
 def test_set_unrelated_renderer_methods_still_stub():
-    """Regression: catch-all _RendererStub still handles non-light methods."""
+    """Regression: SetClass's BC stubs (a _RendererStub each, once a
+    catch-all) still handle non-light methods."""
     pSet = App.SetClass_Create()
     # SetBackgroundModel is now implemented — call succeeds and records state.
     pSet.SetBackgroundModel("data/Models/Sets/X.nif", 0, 0, 0)
@@ -425,8 +427,8 @@ def test_get_targetable_objects_keeps_objects_with_no_istargetable_at_all():
     """The property default is permissive (properties.py:260), and an object
     that cannot answer must not silently vanish from the list — the same
     treatment camera_modes._target_alive gives a missing IsDying. Asked via
-    engine.core.ids.implements: hasattr() cannot answer it, because
-    TGObject.__getattr__ vends a truthy _Stub for every unknown name."""
+    engine.core.ids.implements: hasattr() cannot answer it where the class
+    has the BC name as a stub (before Stage 4d, every unknown name)."""
     from engine.core.ids import TGObject
 
     class _Bare(TGObject):
@@ -439,13 +441,30 @@ def test_get_targetable_objects_keeps_objects_with_no_istargetable_at_all():
     assert s.GetTargetableObjects(None, 0) == [bare]
 
 
+def test_adding_and_removing_a_bare_tgobject_needs_no_catch_all(monkeypatch):
+    """Stage 4d (R1): a TGObject with no SetName / GetName of its own is
+    added and removed as before once TGObject's catch-all is gone: it is not
+    renamed and posts no group membership event (the catch-all used to
+    answer both with stubs: a no-op rename, and a name no group holds)."""
+    from engine.core.ids import TGObject
+
+    class _Bare(TGObject):
+        pass
+
+    s = SetClass_Create()
+    bare = _Bare()
+    s.AddObjectToSet(bare, "bare")
+    assert s.GetTargetableObjects(None, 0) == [bare]
+    s.RemoveObjectFromSet("bare")
+
+
 def test_get_targetable_objects_must_be_alive_flag_filters_dying_objects():
     """bMustBeAlive=1 drops a dying object; =0 (what CameraTarget passes, with
     the comment "Sources don't need to be alive...") keeps it."""
     s = SetClass_Create()
     alive = ShipClass_Create("Galaxy")
     dying = ShipClass_Create("Galaxy")
-    dying._dying = True
+    obj_members.put(dying, _dying=True)
     s.AddObjectToSet(alive, "alive")
     s.AddObjectToSet(dying, "dying")
 
@@ -532,9 +551,10 @@ def test_get_nav_points_excludes_placements_not_flagged():
 
 
 def test_get_nav_points_excludes_ships():
-    """A ShipClass does not implement IsNavPoint, so TGObject.__getattr__ vends
-    a truthy _Stub for it — a hasattr/getattr filter would bill every ship in
-    the set as a nav point. Must be asked via engine.core.ids.implements."""
+    """A ShipClass does not implement IsNavPoint, so a stub answers it (an
+    explicit BC stub, or before Stage 4d TGObject's catch-all) with a truthy
+    _Stub — a hasattr/getattr filter would bill every ship in the set as a
+    nav point. Must be asked via engine.core.ids.implements."""
     from engine.appc.placement import Waypoint
 
     s = SetClass_Create()

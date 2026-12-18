@@ -21,7 +21,7 @@ def _payload_opens(panel):
 
 def test_f1_toggles_helm_end_to_end():
     _fresh_world()
-    # _fresh_world clears _broadcast_handlers, which removes the
+    # _fresh_world clears the broadcast handlers, which removes the
     # ET_KEYBOARD_EVENT → KeyboardBinding.OnKeyboardEvent registration made
     # at App module-load time.  Re-register so OnKeyDown → BindKey → TALK_TO
     # fires correctly (same call App.py makes at startup).

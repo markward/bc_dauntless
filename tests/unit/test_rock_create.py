@@ -14,7 +14,8 @@ def test_rock_class_create_derives_stats_from_size():
     assert r.GetHull().IsCritical()
     assert abs(r.GetMass() - 3200.0) < 1e-6
     assert shields_block(r) is False
-    assert r._rock_family == "icy"
+    from tests.helpers import rock_members
+    assert rock_members.family(r) == "icy"
 
 
 def test_rock_class_create_explicit_hull_and_mass_win():
@@ -22,6 +23,18 @@ def test_rock_class_create_explicit_hull_and_mass_win():
     r = RockClass_Create(1.6, hull=123.0, mass=7.0, name="p")
     assert r.GetHull().GetMaxCondition() == 123.0
     assert r.GetMass() == 7.0
+
+
+def test_the_rocks_hull_is_written_by_the_exported_slot_constant():
+    """rock.py names the hull slot by the C constant, never a number."""
+    import ast
+    import inspect
+    from engine.rocks import rock
+    calls = [n for n in ast.walk(ast.parse(inspect.getsource(rock)))
+             if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "ship_set_slot"]
+    assert [ast.unparse(c.args[1]) for c in calls] == ["_h.SHIP_SLOT_HULL"]
 
 
 def test_rock_model_override_is_a_catalogue_fragment():
@@ -104,7 +117,8 @@ def test_catalogue_index_forces_that_model():
     want = catalogue.load()[i]
     rk = rockmod.RockClass_Create(4.37, name="Field Rock 0001", kind="major", catalogue_index=i)
     assert rk._model_override[0] == str(want.lod_paths[0])
-    assert rk._rock_family == want.family
+    from tests.helpers import rock_members
+    assert rock_members.family(rk) == want.family
 
 
 def test_exact_radius_scales_the_quantised_model():

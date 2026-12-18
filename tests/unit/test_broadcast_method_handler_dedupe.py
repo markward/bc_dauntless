@@ -22,9 +22,9 @@ class _Rec:
 
 @pytest.fixture(autouse=True)
 def clean():
-    App.g_kEventManager._method_handlers.pop(_ET, None)
+    App.g_kEventManager.RemoveAllBroadcastHandlers(_ET, funcs=False)
     yield
-    App.g_kEventManager._method_handlers.pop(_ET, None)
+    App.g_kEventManager.RemoveAllBroadcastHandlers(_ET, funcs=False)
 
 
 def _wrapper(rec):
@@ -48,7 +48,7 @@ def test_the_same_handler_registered_three_times_runs_once():
         App.g_kEventManager.AddBroadcastPythonMethodHandler(_ET, w, "Hit", target)
     _post(target)
     assert rec.n == 1
-    assert len(App.g_kEventManager._method_handlers[_ET]) == 1
+    assert len(App.g_kEventManager.GetBroadcastMethodHandlers()[_ET]) == 1
 
 
 def test_a_different_target_is_a_different_handler():

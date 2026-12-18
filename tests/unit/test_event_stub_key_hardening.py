@@ -73,8 +73,9 @@ def test_stub_event_type_is_recorded_for_instance_level_registrar(monkeypatch):
 
 
 def test_stub_event_type_guard_holds_for_core_ids_stub(monkeypatch):
-    """engine.core.ids._Stub is the OTHER stub hierarchy (vended by
-    TGObject.__getattr__ for any unimplemented Appc method, e.g. an event
+    """engine.core.ids._Stub is the OTHER stub hierarchy (vended by an
+    explicit BC stub, before Stage 4d by TGObject's catch-all __getattr__,
+    for an unimplemented Appc method, e.g. an event
     type read off a real engine object rather than an App.ET_* constant). It
     has NO `_name` attribute -- it stores its name at `_stub_name` -- so
     `getattr(event_type, "_name", None)` triggers `_Stub.__getattr__`, which
@@ -120,7 +121,7 @@ def test_stub_event_type_registration_is_not_refused(monkeypatch):
     mgr.AddBroadcastPythonFuncHandler(key, object(), "mod.Func")
 
     # Same-object lookup must still find it (that is the Cinematic pattern).
-    assert mgr._broadcast_handlers.get(key), "registration must not be refused"
+    assert mgr.GetBroadcastHandlers().get(key), "registration must not be refused"
 
 
 def test_undefined_event_type_registration_prints_nothing(monkeypatch, capsys):
@@ -204,10 +205,10 @@ def test_remove_broadcast_handler_removes_the_correct_handler():
 
     mgr.AddBroadcastPythonFuncHandler(key, dest_a, "Handler")
     mgr.AddBroadcastPythonFuncHandler(key, dest_b, "Handler")
-    assert len(mgr._broadcast_handlers[key]) == 2
+    assert len(mgr.GetBroadcastHandlers()[key]) == 2
 
     mgr.RemoveBroadcastHandler(key, dest_b, "Handler")
 
-    remaining = mgr._broadcast_handlers[key]
+    remaining = mgr.GetBroadcastHandlers()[key]
     assert len(remaining) == 1
     assert remaining[0][0] is dest_a, "removed the WRONG handler"

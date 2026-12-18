@@ -12,18 +12,13 @@ from engine.appc.math import TGPoint3
 from engine.appc.objects import ObjectClass
 from engine.appc.planet import ProximityManager
 from engine.appc.transform_store import get_store
+from tests.helpers.unstored_body import UnstoredBody
 
 
-class _OwnLocation(ObjectClass):
-    """An object that answers GetWorldLocation itself (as DebrisChunk,
-    subsystems and bridge objects do) -- never read from the store."""
-
-    def __init__(self, xyz):
-        super().__init__()
-        self._own = TGPoint3(*xyz)
-
-    def GetWorldLocation(self):
-        return TGPoint3(self._own.x, self._own.y, self._own.z)
+class _OwnLocation(UnstoredBody):
+    """An object that answers GetWorldLocation itself, as DebrisChunk,
+    subsystems and bridge objects do: NO ObjectClass, so never read from
+    the store (Ruling CPA-28: stored-ness is the type's)."""
 
 
 def _ship(pSet, name, xyz):
@@ -77,9 +72,12 @@ def test_store_backed_objects_are_tested_in_one_store_call(monkeypatch):
     got = list(pm.GetNearObjects(TGPoint3(0.0, 0.0, 0.0), 10.0))
     assert got == want
     assert singles == [] and flags == []
-    # One near_indices_sized call (BC's size rule, Task 7) over the packed
-    # (index, generation) pairs: 3 ships + registered.
-    assert len(bulks) == 1 and len(bulks[0]) == 2 * 4
+    # The cached query is one native prox_near call, whose one compare is the
+    # C++ store's near_indices_sized (BC's size rule, Task 7) over the packed
+    # (index, generation) pairs: no Python store method runs, and a patch of
+    # one does not divert the query (Stage 4b, spec 2026-11-15 §2.5).
+    assert bulks == []
+    assert len(pm._cand.packed) == 2 * 4         # 3 ships + registered
 
 
 def teardown_function(_):

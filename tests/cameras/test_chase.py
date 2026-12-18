@@ -45,11 +45,11 @@ def test_default_state_matches_bc_chase_framing():
     (0, -1, 0.1) is a DIRECTION (5.7 deg above astern), Distance 4.0 is the
     standoff in radii. The DEFAULT distance we ship is a documented
     widescreen deviation (CHASE_DISTANCE_RADII) and must stay inside BC's
-    authored [Min, Max] band; the authored value is kept as
-    BC_CHASE_DISTANCE_RADII so the deviation is visible, not silent."""
+    authored [Min, Max] band; BC's authored Distance (4.0) is restored by
+    setting it back, so it must sit in that band too."""
     from engine.cameras.chase import _ChaseCamera as _CameraControl
     from engine.cameras import (
-        CHASE_DEFAULT_POSITION, CHASE_DISTANCE_RADII, BC_CHASE_DISTANCE_RADII,
+        CHASE_DEFAULT_POSITION, CHASE_DISTANCE_RADII,
         CHASE_MIN_RADII, CHASE_MAX_RADII,
     )
 
@@ -58,8 +58,9 @@ def test_default_state_matches_bc_chase_framing():
     expected_pitch = math.atan2(pz, math.hypot(px, py))
 
     assert CHASE_DEFAULT_POSITION == (0.0, -1.0, 0.1)
-    assert BC_CHASE_DISTANCE_RADII == 4.0
     assert (CHASE_MIN_RADII, CHASE_MAX_RADII) == (2.0, 40.0)
+    # BC's authored Distance, 4.0 (CameraModes.Chase, CameraModes.py:12-32),
+    # lies inside that range.
     assert CHASE_MIN_RADII <= CHASE_DISTANCE_RADII <= CHASE_MAX_RADII
     assert cc.distance        == pytest.approx(CHASE_DISTANCE_RADII)
     assert cc.distance_min    == pytest.approx(2.0)

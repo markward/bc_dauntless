@@ -32,8 +32,9 @@ struct Material {
     /// Decal0..2 mirror the NIF NiTexturingProperty decal slots only; they
     /// are NOT project hull-name decals, which live on Model::decals.
     ///
-    /// Roughness/Metalness: `<stem>_rough` / `<stem>_metal` siblings, read
-    /// only by the bridge PBR path (spec 2026-10-08-bridge-emitters §9.2).
+    /// Orm: the `<stem>_orm` sibling, packed R occlusion (stored, not read
+    /// yet), G roughness, B metalness; read only by the bridge PBR path
+    /// (spec 2026-10-08-bridge-emitters §9.2).
     ///
     /// Emissive / EmissiveYellow / EmissiveRed / EmissiveSpecial:
     /// `<stem>_emissive`, `_emissive_y`, `_emissive_r`, `_emissive_s` siblings
@@ -42,7 +43,7 @@ struct Material {
     /// spec 2026-10-08-bridge-emitters §13.1).
     enum class StageSlot {
         Base = 0, Dark, Detail, Gloss, Glow, Bump, Decal0, Decal1, Decal2,
-        Roughness, Metalness,
+        Orm,
         Emissive, EmissiveYellow, EmissiveRed, EmissiveSpecial,
         Count
     };
@@ -57,14 +58,18 @@ struct Material {
 
     std::array<TextureStage, static_cast<std::size_t>(StageSlot::Count)> stages{};
 
-    // From NiAlphaProperty (decoded bitfield, values verbatim)
+    // From NiAlphaProperty (decoded bitfield, values verbatim). Factors use
+    // NetImmerse's table: 0 ONE, 1 ZERO, 2 SRC_COLOR, 3 ONE_MINUS_SRC_COLOR,
+    // 4 DST_COLOR, 5 ONE_MINUS_DST_COLOR, 6 SRC_ALPHA, 7 ONE_MINUS_SRC_ALPHA,
+    // 8 DST_ALPHA, 9 ONE_MINUS_DST_ALPHA, 10 SRC_ALPHA_SATURATE. The test
+    // func is NetImmerse's (not D3DCMP). Bit 13 is "no sorter".
     bool          blend_enabled = false;
     std::uint32_t blend_src_factor = 0;
     std::uint32_t blend_dst_factor = 0;
     bool          alpha_test_enabled = false;
     std::uint32_t alpha_test_func = 0;
     std::uint8_t  alpha_test_threshold = 0;
-    bool          zwrite_when_blended = false;
+    bool          no_sorter = false;  // flag bit 13: shape is not depth-sorted
 
     // From NiZBufferProperty
     bool          depth_test_enabled = true;

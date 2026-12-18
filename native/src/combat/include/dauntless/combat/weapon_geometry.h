@@ -72,13 +72,29 @@ Vec3 _resolve_bank_aim_world_at(Mirror& m, int64_t bank, const Vec3& target_pos,
 bool _emitter_in_arc(const Mirror& m, int64_t emitter, int64_t ship,
                      const Vec3& aim);
 
+// THE ONE IMPLEMENTATION over its inputs (C runtime phase 2 Task 11 fix
+// round 1): the kernels' _emitter_in_arc / _emitter_forward_world /
+// _target_within_range_gu above and below read their inputs from the
+// Mirror and call these; the SDK methods' C front-ends (weapons_native.cc:
+// CalculateRoughDirection, PhaserBank.CanHit, PhaserSystem._can_engage)
+// read the emitter's record and the ship's GetWorldRotation / the objects'
+// GetWorldLocation and call the same. The deleted Python copies
+// (weapon_subsystems._emitter_world_direction / _emitter_in_arc /
+// _target_within_range_gu / _same_set) are recorded in
+// tests/fixtures/weapon_geometry_vectors.json.gz. `rot` is a row-major 3x3, or
+// nullptr for no ship (the body direction un-rotated). No throw.
+Vec3 emitter_world_direction(const SubsystemRow& e, const double* rot);
+bool emitter_in_arc(const SubsystemRow& e, const double* rot, const Vec3& aim);
+bool within_range(const Vec3& sp, const Vec3& tp, double max_range_gu);
+
 // weapon_subsystems._emitter_forward_world with skew=False.
 Vec3 _emitter_forward_world(const Mirror& m, int64_t emitter, int64_t ship);
 
-// subsystems.target_offset_world (F11, posed-parts map P4; fire control
-// native only M5, M8.5): pos + R . (scale * P1/P2(offset)). `mount_sub` is
-// Python's `mount_sub` argument, the subsystem whose authored mount the
-// offset is (kNoMount = None). The pose applies BEFORE the scale. On a
+// The target-offset transform (F11, posed-parts map P4; fire control
+// native only M5, M8.5; the deleted Python subsystems.target_offset_world's
+// answers are tests/fixtures/subsystem_mount_vectors.json.gz): pos + R .
+// (scale * P1/P2(offset)). `mount_sub` is the subsystem whose authored
+// mount the offset is (kNoMount = None). The pose applies BEFORE the scale. On a
 // posed target the mount's part slot carries the offset only when the
 // offset IS the mount's `_position` (C `==` per axis). No mount, or an
 // offset off the mount, is a plain body point: body_point_world(offset).
@@ -87,7 +103,8 @@ Vec3 _emitter_forward_world(const Mirror& m, int64_t emitter, int64_t ship);
 Vec3 target_offset_world(const Mirror& m, int64_t target, const Vec3& offset,
                          int64_t mount_sub);
 
-// subsystems.body_point_world (P4's tail, no part pose): pos + R .
+// The body-point transform (P4's tail, no part pose; the deleted Python
+// subsystems.body_point_world's twin): pos + R .
 // (scale * point) for a body-frame point already carried by its part --
 // target_offset_world's own tail, and the whole of a picked spot's.
 Vec3 body_point_world(const Mirror& m, int64_t target, const Vec3& point);

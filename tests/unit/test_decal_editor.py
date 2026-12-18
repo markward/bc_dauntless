@@ -2,10 +2,10 @@ import math
 
 import pytest
 
+from tests.helpers.decal_chirality import chirality_ok
 from engine.ui.decal_editor import (
     Placement,
     centre,
-    chirality_ok,
     from_json_entry,
     mask_of,
     move_uv,

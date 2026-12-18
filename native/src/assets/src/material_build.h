@@ -63,15 +63,11 @@ struct MaterialInputs {
     const std::unordered_map<std::uint32_t, int>* sibling_normal_for_image = nullptr;
 
     /// NIF link_id of a non-derived NiImage -> Model::textures index of a
-    /// sibling `*_rough.tga` the asset loader probed for and found on disk.
-    /// Bound to StageSlot::Roughness in addition to the hull texture's
-    /// normal Base/Glow binding (bridge PBR; spec 2026-10-08-bridge-emitters
-    /// §9.2).
-    const std::unordered_map<std::uint32_t, int>* sibling_rough_for_image = nullptr;
-
-    /// Same as sibling_rough_for_image for `*_metal.tga`, bound to
-    /// StageSlot::Metalness.
-    const std::unordered_map<std::uint32_t, int>* sibling_metal_for_image = nullptr;
+    /// sibling `*_orm.tga` (R occlusion, G roughness, B metalness) the asset
+    /// loader probed for and found on disk. Bound to StageSlot::Orm in
+    /// addition to the hull texture's normal Base/Glow binding (bridge PBR;
+    /// spec 2026-10-08-bridge-emitters §9.2).
+    const std::unordered_map<std::uint32_t, int>* sibling_orm_for_image = nullptr;
 
     /// Same for the emissive siblings (task 17): `*_emissive.tga` ->
     /// StageSlot::Emissive, `*_emissive_y.tga` -> EmissiveYellow,

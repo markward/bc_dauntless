@@ -1,0 +1,134 @@
+// native/src/host/app_rows.h
+//
+// What a C reader of an App object's native state needs without running
+// Python: the object's combat-mirror row handle (the handle its native base
+// carries, native_base.h), the transform store's stale-handle error, and a fresh
+// TGMatrix3 to return. Shared by the native combat scans (kernel_bindings.cc,
+// where the handle readers were file-local until Stage 4b) and the C method
+// getters (method_getters.cc; native App layer Stage 4b, spec
+// docs/superpowers/specs/2026-11-15-native-app-stage4b-store-getters-design.md
+// §2.1). The instance-dict reads themselves are instance_dict.h. GIL held.
+#pragma once
+
+#include <Python.h>
+
+#include <cstdint>
+
+#include "dauntless/combat/mirror.h"
+#include "instance_dict.h"
+#include "native_base.h"
+
+namespace dauntless::host {
+
+// `o`'s row handle when it names a row of `kind`, else -1: the handle the
+// object carries in its native base (native_base.h; C runtime phase 2
+// Task 5: it replaced the instance dict's "_nslot"). Runs no Python, never
+// leaves an error set.
+inline std::int64_t row_handle(PyObject* o, std::int64_t kind) {
+    return native_base::handle_of(o, static_cast<dauntless::combat::Kind>(kind));
+}
+
+// native_combat._dmg_handle(o, kind): 1 with `*h` (-1 for None); 0 the
+// mirror cannot name it (None in Python: no row of `kind`, or `o` is no
+// NativeBase). The old -1 ("not decided here": no plain instance dict, a
+// non-int `_nslot`) cannot arise since the handle lives in the base; the
+// callers' -1 branches are kept for their own other reasons.
+inline int dmg_fast_handle(PyObject* o, dauntless::combat::Kind kind,
+                           std::int64_t* h) {
+    if (o == Py_None) {
+        *h = -1;
+        return 1;
+    }
+    const std::int64_t v = native_base::handle_of(o, kind);
+    if (v < 0) return 0;
+    *h = v;
+    return 1;
+}
+
+// engine.appc.transform_store.StaleHandleError, borrowed (held for good
+// once found), or nullptr with the import's error set (tried again next
+// time).
+inline PyObject* stale_handle_error() {
+    static PyObject* cls = nullptr;
+    if (cls == nullptr) {
+        PyObject* ts = PyImport_ImportModule("engine.appc.transform_store");
+        if (ts == nullptr) return nullptr;
+        cls = PyObject_GetAttrString(ts, "StaleHandleError");
+        Py_DECREF(ts);
+    }
+    return cls;
+}
+
+// The pending exception re-raised as StaleHandleError(str(exc)) from exc:
+// NativeTransformStore's `except (RuntimeError, TypeError) as exc: raise
+// StaleHandleError(str(exc)) from exc` (exc its __cause__ and __context__).
+// An error is always set on return: that one, or whatever failed building
+// it. Our design (the store wrapper's shape, read by every caller of it).
+inline void set_stale_from_pending() {
+    PyObject *type, *value, *tb;
+    PyErr_Fetch(&type, &value, &tb);
+    PyErr_NormalizeException(&type, &value, &tb);
+    if (tb != nullptr) PyException_SetTraceback(value, tb);
+    Py_XDECREF(type);
+    Py_XDECREF(tb);
+    PyObject* cls = stale_handle_error();
+    if (cls == nullptr) {
+        Py_DECREF(value);
+        return;
+    }
+    PyObject* msg = PyObject_Str(value);
+    if (msg == nullptr) {
+        Py_DECREF(value);
+        return;
+    }
+    PyObject* err = PyObject_CallOneArg(cls, msg);
+    Py_DECREF(msg);
+    if (err == nullptr) {
+        Py_DECREF(value);
+        return;
+    }
+    Py_INCREF(value);
+    PyException_SetContext(err, value);  // steals one reference
+    PyException_SetCause(err, value);    // steals the other
+    // PyErr_Restore, not PyErr_SetObject: SetObject re-chains the exception
+    // being handled by an enclosing `except` over the __context__ set above.
+    PyErr_Restore(Py_NewRef(cls), err, nullptr);
+}
+
+// StaleHandleError(what) from RuntimeError(what): the store's own stale
+// check, as the wrapper raises it. Returns nullptr (an error is set).
+inline PyObject* raise_stale(const char* what) {
+    PyErr_SetString(PyExc_RuntimeError, what);
+    set_stale_from_pending();
+    return nullptr;
+}
+
+}  // namespace dauntless::host
+
+// A fresh engine.appc.math.TGMatrix3 holding m[0..8] row-major (m00, m01,
+// m02, m10, ..., m22) as nine fresh floats, bit-identical to TGMatrix3() +
+// set_from_tuple(m); no __init__ runs. A new reference, or nullptr with an
+// error set (RuntimeError before engine.appc.math has called
+// matrix_register; MemoryError). Defined in geometry_type_bindings.cc beside
+// make_point, its TGPoint3 twin (which throws, for pybind callers; this one
+// is for raw C callers such as the C method getters).
+PyObject* make_matrix(const double m[9]);
+
+// A fresh engine.appc.math.TGPoint3 (x, y, z), bit-identical to
+// TGPoint3(x, y, z); no __init__ runs. make_point's C-way twin: a new
+// reference, or nullptr with an error set (RuntimeError before
+// engine.appc.math has called point_register; MemoryError), never a C++
+// exception. Defined in geometry_type_bindings.cc beside make_point, which
+// throws.
+PyObject* make_point_nothrow(double x, double y, double z);
+
+// The classes make_point_nothrow / make_matrix build (point_register /
+// matrix_register's), or nullptr before those ran. Borrowed references
+// (the registrations hold them). Defined in geometry_type_bindings.cc.
+PyTypeObject* registered_point_type();
+PyTypeObject* registered_matrix_type();
+
+// No float arithmetic belongs in this header: a getter's maths (a
+// negation, a product) stays file-local in method_getters.cc, which builds
+// with -ffp-contract=off, since an inline here could link host_bindings.cc's
+// contracted copy instead (our design; bit-exactness against Python).

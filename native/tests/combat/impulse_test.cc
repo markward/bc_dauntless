@@ -25,8 +25,8 @@ struct World {
 
     World() {
         ship = m.register_row(Kind::Object, -1, -1, 1);
-        m.set_i(ship, Field::has_real_is_dead, 1);
-        m.set_i(ship, Field::has_sensor_getter, 1);
+        m.set_i(ship, Field::is_damageable, 1);
+        m.set_i(ship, Field::is_ship_class, 1);
         m.set_f(ship, Field::_life_time, 1.0e9);
         ies = sub(true);
         m.set_f(ies, Field::_power_percentage_wanted, 1.0);
@@ -37,7 +37,6 @@ struct World {
         m.set_f(s, Field::_max_condition, 100.0);
         m.set_f(s, Field::_condition, 100.0);
         if (with_ship_getter) {
-            m.set_i(s, Field::has_parent_ship_getter, 1);
             m.set_ref(s, Field::_parent_ship, ship);
         }
         return s;
@@ -88,6 +87,21 @@ TEST(ImpulseFractions, DisabledPodForfeitsShare) {
     EXPECT_EQ(f.output, 0.5);  // (1.0 + nothing from b) / 2
 }
 
+// The threshold itself is disabled (IsDisabled's `<=`, as
+// subsystems_native.cc's): a pod at exactly half of its maximum, disabled
+// at half, forfeits its share. No recorded vector reaches the boundary
+// (C runtime phase 2 hygiene slice 2.8's mutant of the `<=`).
+TEST(ImpulseFractions, APodAtItsThresholdIsDisabled) {
+    World w;
+    int64_t a = w.pod(100.0), b = w.pod(100.0);
+    w.m.set_f(b, Field::_disabled_percentage, 0.5);
+    w.m.set_f(b, Field::_condition, 50.0);  // disabled: <= 50
+    w.kids({a, b});
+    const ImpulseFractions f = impulse_fractions(w.m, w.ies);
+    EXPECT_EQ(f.online, 0.5);
+    EXPECT_EQ(f.output, 0.5);
+}
+
 TEST(ImpulseFractions, SwitchedOffKeepsOnline) {
     World w;
     w.kids({w.pod(), w.pod()});
@@ -120,4 +134,25 @@ TEST(ImpulseFractions, UnrepresentableThrows) {
     EXPECT_THROW(impulse_fractions(w.m, w.ies), std::invalid_argument);
     EXPECT_THROW(impulse_fractions(w.m, kRefUnrepresentable),
                  std::invalid_argument);
+}
+
+// impulse_online_fraction (the helm's: subsystems.impulse_online_fraction,
+// C runtime phase 2 Task 14) asks each pod the WHOLE _is_offline, its own
+// radiation outage included, where the fused walk skips it (Q1).
+TEST(ImpulseOnlineFraction, APodsRadiationOutageCountsOffline) {
+    World w;
+    const int64_t a = w.pod(), b = w.pod();
+    w.kids({a, b});
+    w.m.set_i(b, Field::_radiation_out, 1);
+    EXPECT_EQ(impulse_online_fraction(w.m, w.ies), 0.5);
+    EXPECT_EQ(impulse_fractions(w.m, w.ies).online, 1.0);
+}
+
+TEST(ImpulseOnlineFraction, NoIesNoPodsAndAnOfflineMaster) {
+    World w;
+    EXPECT_EQ(impulse_online_fraction(w.m, -1), 1.0);
+    EXPECT_EQ(impulse_online_fraction(w.m, w.ies), 1.0);
+    w.kids({w.pod()});
+    w.m.set_i(w.ies, Field::_destroyed, 1);
+    EXPECT_EQ(impulse_online_fraction(w.m, w.ies), 0.0);
 }

@@ -14,6 +14,7 @@ The per-interval budget tick keeps its OWN internal view (rated capacity, not
 the battery-clamped getter) so the min-with-battery is not double-applied — see
 test_interval_budget_still_uses_raw_capacity.
 """
+from tests.helpers import sub_members as _sm
 from engine.appc.subsystems import PowerSubsystem
 from engine.appc.properties import PowerProperty
 from tests.helpers.subsystem_stage import tick_subsystem
@@ -87,8 +88,8 @@ def test_interval_budget_still_uses_raw_capacity():
     _bind(ps)
     tick_subsystem(ps, 1.0)                          # one interval fires
     # Full battery -> conduit budget = rated capacity * 1s (no shrink).
-    assert ps._main_conduit_current == 1200.0
-    assert ps._backup_conduit_current == 200.0
+    assert _sm.get(ps, '_main_conduit_current') == 1200.0
+    assert _sm.get(ps, '_backup_conduit_current') == 200.0
 
 
 def test_no_property_getters_return_zero():

@@ -89,7 +89,8 @@ def _ensure_handler(menu) -> None:
     ET_ALL_STOP handler later is re-overtaken on the next sync. The chain is
     only READ here, to skip the churn when we are already newest."""
     import App
-    chain = menu.__dict__.get("_handlers", {}).get(App.ET_ALL_STOP, [])
+    from engine.appc.events import instance_handlers
+    chain = instance_handlers(menu, App.ET_ALL_STOP)
     if chain and chain[-1] == _HANDLER:
         return
     menu.RemoveHandlerForInstance(App.ET_ALL_STOP, _HANDLER)
@@ -119,7 +120,8 @@ def _ensure_heading_entry(menu):
     entry = App.STButton_CreateW(WARP_ON_HEADING_LABEL, evt)
     menu.InsertChildAfter(entry, App.SortedRegionMenu_GetWarpButton())
     menu.__dict__["_heading_entry"] = entry
-    if _HEADING_HANDLER not in menu.__dict__.get("_handlers", {}).get(et, []):
+    from engine.appc.events import instance_handlers
+    if _HEADING_HANDLER not in instance_handlers(menu, et):
         menu.AddPythonFuncHandlerForInstance(et, _HEADING_HANDLER)
     return entry
 
@@ -127,7 +129,7 @@ def _ensure_heading_entry(menu):
 def _set_course_enabled(menu, entry_labels) -> bool:
     """Whether the Helm's "Set Course" entry is enabled (absent: True)."""
     label = entry_labels[_ENTRY_KEYS.index("Set Course")]
-    for child in menu.__dict__.get("_children", []):
+    for child in menu.__dict__.get("_children", []):  # owned-guard: UI widget, not a subsystem
         if hasattr(child, "GetLabel") and child.GetLabel() == label:
             return bool(child.IsEnabled())
     return True
@@ -154,7 +156,7 @@ def sync(player) -> None:
         # * an entry disabled at the press, or disabled by the SDK mid-dash,
         #   is never touched, so the drop-out leaves it as the SDK wants it.
         if dash.is_dashing(player):
-            for child in menu.__dict__.get("_children", []):
+            for child in menu.__dict__.get("_children", []):  # owned-guard: UI widget, not a subsystem
                 if (hasattr(child, "GetLabel")
                         and child.GetLabel() in entry_labels
                         and child.IsEnabled()

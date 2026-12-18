@@ -45,9 +45,7 @@ def test_load_bridge_load_callable():
         bridge = App.g_kSetManager.GetSet("bridge")
         assert bridge is not None
     finally:
-        App.g_kEventManager._broadcast_handlers.clear()
-        if hasattr(App.g_kEventManager, "_method_handlers"):
-            App.g_kEventManager._method_handlers.clear()
+        App.g_kEventManager.RemoveAllBroadcastHandlers()
         _set_current_game(None)
         TacticalControlWindow._instance = None
         st_widgets._reset_module_state()

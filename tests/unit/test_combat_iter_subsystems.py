@@ -1,4 +1,5 @@
 """Tests for combat._iter_subsystems — walks all leaf subsystems of a ship."""
+from tests.helpers import sub_members as _sm
 
 from engine.appc.combat import _iter_subsystems
 
@@ -7,7 +8,7 @@ class _FakeSub:
     def __init__(self, name, children=None):
         self.name = name
         if children is not None:
-            self._children = list(children)
+            _sm.put(self, _children=list(children))
 
 
 class _FakeHull(_FakeSub):

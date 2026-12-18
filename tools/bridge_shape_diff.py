@@ -1,24 +1,36 @@
 """Shape-geometry diff for BC set NIFs: export to OBJ for Blender, diff an
 edited export against an unaltered one, write ONLY the diff as a mesh fix.
 
-Spec: docs/superpowers/specs/2026-10-09-bridge-shape-diff-design.md
+Specs: docs/superpowers/specs/2026-10-09-bridge-shape-diff-design.md (§11 is
+the runbook), 2026-11-18-bridge-shape-diff-added-shapes-design.md (added shapes)
 
-    uv run python -m tools.bridge_shape_diff export --out <scratch dir>
-    uv run python -m tools.bridge_shape_diff diff <base.obj> <edit.obj> [--write]
+    uv run python -m tools.bridge_shape_diff export --out <scratch dir> [--nif <NIF path>]
+    uv run python -m tools.bridge_shape_diff diff <base.obj> <edit.obj> [--nif <NIF path>] [--write]
 
 OBJ files contain BC geometry: keep them OUT of the repo. Blender: import the
 OBJ into an EMPTY scene (delete Blender's default Cube/Camera/Light) with
 default settings; export base.obj before editing and edit.obj after, both
-with default settings. Don't join, split or rename objects. Accepted:
-vertex MOVES, UV0 EDITS, deleted faces/vertices, NEW vertices, added faces
-(n-gons are ear-clipped), and a new ALBEDO texture per object (map_Kd; the
-.tga must be in the replacements overlay or stock texture dir; a map_Kd of
-`<stem>_0.tga` with `<stem>_1.tga`, ... beside it becomes a looping flipbook
-at `--flipbook-fps`, default 5). Corner normals (`vn`, Blender's default)
-carry each object's hard/soft edges into the fix. A value equal
-to an original's (a snapped vertex, a shared UV) is stored as a reference.
-`--exclude BLOCK` (repeatable) leaves a block out of the fix; `--delete BLOCK`
-(repeatable) removes every triangle of a shape whose object was deleted."""
+with default settings. Each edit object is classified by name against the
+base: an exact base name is that stock shape; `<base name>.NNN` (Blender's
+duplicate/separate) is an ADDED COPY of it (same parent node and render
+settings); any other name is an ADDED PLAIN shape (under the scene root).
+Joining, splitting and new objects are fine; renaming a stock object makes
+it missing. A base object missing from the edit is refused (the message
+names where its vertices went) unless passed to `--delete BLOCK`
+(repeatable), which removes every triangle of that shape. An object with
+no faces is skipped with a note. Accepted on stock shapes: vertex MOVES, UV0
+EDITS, deleted faces/vertices, NEW vertices, added faces (n-gons are
+ear-clipped); on every object, a new ALBEDO texture (map_Kd; one per
+object; an added object must have one, and its faces with no material take
+it; the .tga must be in the
+replacements overlay or stock texture dir; a map_Kd of `<stem>_0.tga` with
+`<stem>_1.tga`, ... beside it becomes a looping flipbook at
+`--flipbook-fps`, default 5). Corner normals (`vn`, Blender's default)
+carry each object's hard/soft edges into the fix. A value equal to an
+original's (a snapped vertex, a shared UV) is stored as a reference; an
+added shape's position is always a reference to the nearest original, plus
+an offset. `--exclude BLOCK` (repeatable) leaves a stock block out of the
+fix; `--partial` leaves out what can't be stored yet, and lists it."""
 import argparse
 import json
 import math
@@ -48,6 +60,15 @@ def _shapes(rel: str):
     return shapes
 
 
+def _block_count(rel: str) -> int:
+    """Blocks in the unmodified NIF: added shape k lands at N + 2k + 1."""
+    import _dauntless_host
+    n = _dauntless_host.nif_block_count(str(_nif_path(rel)))
+    if n is None:
+        raise ShapeDiffError(f"cannot read {_nif_path(rel)}")
+    return n
+
+
 def _fix_dir() -> Path:
     return Path(__file__).resolve().parents[1] / "native" / "assets" / "mesh_fixes"
 
@@ -74,9 +95,14 @@ def _texture_dirs(rel: str) -> list:
     return [mods.replacements_root() / tex_rel, paths.game_root() / tex_rel]
 
 
+def _is_added(e: dict) -> bool:
+    """An added-shape record (match.diff_added), not a stock edit."""
+    return "kind" in e
+
+
 def _has_geometry(e: dict) -> bool:
-    return any(e.get(k) for k in ("moves", "uvs", "add_vertices",
-                                  "remove_triangles", "add_triangles"))
+    return not _is_added(e) and any(e.get(k) for k in ("moves", "uvs", "add_vertices",
+                                                       "remove_triangles", "add_triangles"))
 
 
 def _texture_entry(e: dict) -> dict:
@@ -87,13 +113,18 @@ def _texture_entry(e: dict) -> dict:
 
 
 def make_fix_dict(rel: str, edits: list, smoothing: str = None) -> dict:
-    """`smoothing`: the BSM1 payload (base64) of the authored edges, if any."""
+    """`edits`: stock edits and added-shape records (`build_fix` numbers
+    the latter; they are encoded in list order, which is their numbering).
+    `smoothing`: the BSM1 payload (base64) of the authored edges, if any."""
     geometry = [e for e in edits if _has_geometry(e)]
+    added = [e for e in edits if _is_added(e)]
     textures = sorted((_texture_entry(e) for e in edits if e.get("albedo")),
                       key=lambda t: t["block"])
     fix = {"format": 1, "source": rel, "generator": GENERATOR}
-    if geometry or not (textures or smoothing):
+    if geometry or not (textures or smoothing or added):
         fix["shape_edits"] = payload.encode_b64(geometry)
+    if added:
+        fix["added_shapes"] = payload.encode_added_b64(added)
     if textures:
         fix["textures"] = textures
     if smoothing:
@@ -107,7 +138,16 @@ def _by_ref(positions) -> str:
     return f" ({n} by reference)" if n else ""
 
 
+def _flipbook_text(e: dict) -> str:
+    fb = e.get("flipbook")
+    return f" (flipbook {len(fb['frames'])} frames @ {fb['fps']:g} fps)" if fb else ""
+
+
 def _summary(e: dict) -> str:
+    if _is_added(e):
+        source = f"copy of block {e['template']}" if e["kind"] == 1 else "plain"
+        return (f"added {e['name']}: {source}, {len(e['vertices'])} vertices, "
+                f"{len(e['triangles'])} triangles, texture {e['albedo']}{_flipbook_text(e)}")
     parts = []
     if _has_geometry(e):
         moves = e.get("moves", [])
@@ -118,9 +158,7 @@ def _summary(e: dict) -> str:
                      f"{len(e.get('add_triangles', []))} added, "
                      f"{len(addv)} vertices added{_by_ref(v['pos'] for v in addv)}")
     if e.get("albedo"):
-        fb = e.get("flipbook")
-        flip = (f" (flipbook {len(fb['frames'])} frames @ {fb['fps']:g} fps)" if fb else "")
-        parts.append(f"texture -> {e['albedo']}{flip}")
+        parts.append(f"texture -> {e['albedo']}{_flipbook_text(e)}")
     return f"block {e['block']}: " + ", ".join(parts)
 
 
@@ -176,7 +214,11 @@ def build_fix(rel: str, base_path: Path, edit_path: Path, partial: bool = False,
     `exclude`: block numbers left out of the fix entirely (as if unedited).
     `flipbook_fps`: playback rate of every numbered frame run (spec §5.3).
     `delete`: block numbers whose objects were deleted in Blender -- every
-    triangle of the shape is removed (match.with_deletions)."""
+    triangle of the shape is removed (match.with_deletions).
+    Returned `edits`: the stock edits, then the added-shape records in
+    match.diff's order, each with "block" = its NiTriShape (N + 2k + 1,
+    added-shapes spec §6); verify compares those against their objects and
+    their smoothing is recorded and checked like a stock block's."""
     if not (math.isfinite(flipbook_fps) and flipbook_fps > 0):
         raise ShapeDiffError(f"flipbook fps must be finite and > 0, got {flipbook_fps}")
     base_objs = obj_io.read_objects(base_path)
@@ -185,14 +227,21 @@ def build_fix(rel: str, base_path: Path, edit_path: Path, partial: bool = False,
     shapes = _shapes(rel)
     result = match.diff(shapes, base_objs, edit_objs, partial=partial,
                         texture_dirs=dirs, exclude=exclude, flipbook_fps=flipbook_fps)
-    edits, skipped = result if partial else (result, [])
+    stock_edits, added, skipped = result[0], result[1], (result[2] if partial else [])
+    if added:
+        # match.diff's order IS the fix order: record k is NiTriShape N + 2k + 1.
+        n_blocks = _block_count(rel)
+        added = [dict(r, block=n_blocks + 2 * k + 1) for k, r in enumerate(added)]
+    edits = stock_edits + added
     fix = make_fix_dict(rel, edits)
     recs = []
     if smoothing is None:
         smoothing = verify
-    names = {obj_io.block_of(n): n for n in edit_objs}
+    stock = match.classify(base_objs, edit_objs)[0]
+    names = {b: n for n, b in stock.items()}
+    names.update((e["block"], e["name"]) for e in added)
     if smoothing:
-        left_out = set(exclude) | set(delete) | {obj_io.block_of(n) for n, _ in skipped}
+        left_out = set(exclude) | set(delete) | {stock[n] for n, _ in skipped if n in stock}
         authored = {b: edit_objs[n] for b, n in names.items() if b not in left_out
                     and _smoothing.edge_flags(edit_objs[n]) is not None}
         if authored:
@@ -206,10 +255,13 @@ def build_fix(rel: str, base_path: Path, edit_path: Path, partial: bool = False,
         if recs:
             fix = make_fix_dict(rel, edits, payload.encode_smoothing_b64(recs))
     if verify:
-        edited = {e["block"]: (names[e["block"]], edit_objs[names[e["block"]]]) for e in edits}
+        def objects(records):
+            return {e["block"]: (names[e["block"]], edit_objs[names[e["block"]]])
+                    for e in records}
         albedos = {e["block"]: e["albedo"] for e in edits if e.get("albedo")}
-        added = {e["block"]: len(e.get("add_triangles", ())) for e in edits}
-        n = _verify.run(_nif_path(rel), fix_text(fix), shapes, edited, albedos, added)
+        appended = {e["block"]: len(e.get("add_triangles", ())) for e in stock_edits}
+        n = _verify.run(_nif_path(rel), fix_text(fix), shapes, objects(stock_edits), albedos,
+                        appended, objects(added))
         print(f"verified {n} objects")
         if recs:
             fix, n = _verify_smoothing(rel, fix, edits, recs, names, partial)
@@ -220,6 +272,13 @@ def build_fix(rel: str, base_path: Path, edit_path: Path, partial: bool = False,
             print(f"warning: block {e['block']}: {len(pairs)} survivor(s) paired with no "
                   "position agreement (edit -> base OBJ vertex): "
                   + ", ".join(f"{a}->{b}" for a, b in pairs))
+        if e.get("duplicates"):
+            dup = e["duplicates"]
+            n = len(e["triangles"])
+            print(f"warning: added {e['name']}: "
+                  + ", ".join(f"{c}/{n} triangles coincide with block {b}"
+                              for b, c in dup.items())
+                  + " (still drawn, so they draw twice); kept, as Blender shows it")
     if partial:
         return fix, edits, skipped
     return fix, edits

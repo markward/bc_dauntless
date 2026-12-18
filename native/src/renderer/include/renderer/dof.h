@@ -21,6 +21,7 @@ struct DofParams {
     float max_radius_frac = 0.0f; ///< max blur radius / screen height
     float near_sharp_gu   = 0.0f; ///< foreground ramp: sharp at/beyond this
     float near_full_gu    = 0.0f; ///< ...and full blur at/inside this
+    bool  near_bleed      = true; ///< blurred foreground covers adjacent sharp pixels
 };
 
 /// Convert a [0,1] depth-buffer value to a view distance in game units.

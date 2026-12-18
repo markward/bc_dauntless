@@ -3,7 +3,8 @@ docs/superpowers/specs/2026-10-08-bridge-emitters-spike-design.md §4, §13).
 
 A top-left bar is the editor's chrome -- its presence IS bridge editing mode:
 the five bridge-state squares (the preview state; the game is never changed),
-the preview clock, Undo / Revert / Save and ✕. The side panel appears only
+the preview clock, Undo / Revert / Refresh / Save and ✕ (Refresh reads the
+bridge's textures from disk again; the session survives it). The side panel appears only
 while an object (one NIF shape) is selected, with two tabs:
 
 - **Object**: the material it links to from the bridge's library (used-by
@@ -21,6 +22,7 @@ pause menu open-but-hidden (sim frozen) while it is open, calls handle_input(h)
 each frame, and draws the bridge from camera_pose()."""
 import copy
 import json
+import math
 import time
 from typing import Optional
 
@@ -34,14 +36,16 @@ from engine.bridge_editor.picking import PickCycle, identity_for, pick_hit, pick
 from engine.ui.panel import Panel
 
 DOCK_CSS_PX = 360          # width of the docked panel, CSS px (bridge_emitters.css)
-BAR_CSS_W = 560            # the top-left .be-top block, CSS px (bridge_emitters.css)
+BAR_CSS_W = 640            # the top-left .be-top block, CSS px (bridge_emitters.css)
 BAR_CSS_H = 120            # bar + hint + hover/status; .be-top's max-height
 # Bridge Settings (Mark 2026-10-12): a cog at the bottom right of the free
 # view (left of the dock when it shows) opens a panel above it. Must match
-# .be-settings / .be-cog in bridge_emitters.css.
+# .be-settings / .be-cog in bridge_emitters.css. The open panel's region is
+# sized for a status row's open colour wheel (spec 2026-12-16): a click on
+# the wheel must never fall through to the 3D view.
 COG_CSS_PX = 48
-SETTINGS_CSS_W = 300
-SETTINGS_CSS_H = 280
+SETTINGS_CSS_W = 360
+SETTINGS_CSS_H = 420
 CLICK_SLOP_PX = 4.0
 DEFAULT_ROUGHNESS = 1.0    # spec §9.2 source C
 DEFAULT_METALNESS = 0.0
@@ -51,9 +55,17 @@ HINT = ("Hold Shift: fly · WASD · Q/E · scroll: speed · click: select · "
         "Alt+click: surface behind · materials layer over the object's texture")
 # Actions that are not document edits and need no loaded document.
 _VIEW_ACTIONS = ("state:", "preview-toggle", "tab:", "expand:", "deselect", "settings-toggle")
-# Bridge-level edits: no selection needed.
-_ROOM_PREFIXES = ("room:", "room-clear:")
+# Bridge-level edits: no selection needed. Matched on the whole head (the
+# text before the first ":"), since the four share a prefix.
+_ROOM_HEADS = ("room", "room-clear", "room-colour", "room-colour-clear")
+# The overhead shadow (spec 2026-12-16-bridge-overhead-shadow §5.4): the
+# bridge's strength (no selection needed) and the selected object's
+# "Casts no shadow". Whole heads too: "shadow" prefixes "shadow-clear".
+_SHADOW_HEADS = ("shadow", "shadow-clear")
+_NO_SHADOW_HEAD = "no-shadow"
 _EDIT_PREFIXES = ("material", "light", "finish", "emission-source:", "mod")
+# The status line while "Aim at next click" waits for its click.
+_AIM_PROMPT = "Click the point this light should shine at"
 
 
 class BridgeEmittersPanel(Panel):
@@ -88,6 +100,7 @@ class BridgeEmittersPanel(Panel):
         self._undo = []
         self._selected = None          # ShapeIdentity
         self._last_hit = None          # (point, normal) from the last CLICK trace
+        self._aim_pending = None       # (object key, light index) awaiting a target click
         self._hover_mesh = -1
         self._cycle = PickCycle()
         self._status = ""
@@ -183,6 +196,7 @@ class BridgeEmittersPanel(Panel):
             # document. The old selection means nothing on the new model.
             self._attach(iid)
             self._selected = None
+            self._disarm_aim()
             self._cycle.reset()
 
         now = self._clock()
@@ -254,11 +268,11 @@ class BridgeEmittersPanel(Panel):
 
     @staticmethod
     def _dsf(h, fb):
-        try:
-            _w, win_h = h.window_size()
-            return float(fb[1]) / float(win_h) if win_h > 0 else 1.0
-        except (AttributeError, TypeError, ValueError, ZeroDivisionError):
-            return 1.0
+        """Framebuffer pixels per CSS pixel of the editor's CEF chrome: the
+        dsf CEF really rasterises at (engine/ui/ui_scale.py), which is NOT
+        framebuffer / window once the desktop's scale is applied (#46)."""
+        from engine.ui import ui_scale
+        return ui_scale.cef_px_per_css(h, fb)
 
     def _attach(self, iid):
         self._attached_iid = iid
@@ -288,6 +302,41 @@ class BridgeEmittersPanel(Panel):
         # leaves the right one behind.
         captured = {}
 
+        # An armed "Aim at next click" (spec
+        # 2026-12-14-bridge-spot-texture-projection) takes this click as the
+        # light's target and leaves the selection alone. It is armed for one
+        # light of one object; whatever could make (key, index) name another
+        # light disarms it first (_disarm_aim), and the key is checked again
+        # here.
+        if self._aim_pending is not None:
+            key, i = self._aim_pending
+            self._disarm_aim()
+            lights = []
+            if self._selected is not None and self._selected.key == key:
+                lights = (self._object() or {}).get("lights", [])
+            hit = pick_hit(trace, xy, fb, pose, ())
+            if (hit is None or not 0 <= i < len(lights)
+                    or lights[i].get("shape", "spot") != "spot"
+                    or "position" not in lights[i]):
+                self._status = "Aim cancelled: nothing under that click"
+                self._last_pushed = None
+                return
+            light = lights[i]
+            d = [float(t) - float(p0) for t, p0 in zip(hit[0], light["position"])]
+            n = sum(c * c for c in d) ** 0.5
+            if n < 1e-6:
+                self._status = "Aim cancelled: the target is the light's own position"
+                self._last_pushed = None
+                return
+            aim = [c / n for c in d]
+            self._edit(lambda: light.__setitem__("direction", aim))
+            self._status = ""
+            # An edit made by a click, not a page event: do what
+            # dispatch_event does after one.
+            self._after_change()
+            self._last_pushed = None
+            return
+
         def _pick(exclude):
             hit = pick_hit(trace, xy, fb, pose, exclude)
             if hit is not None:
@@ -306,6 +355,17 @@ class BridgeEmittersPanel(Panel):
             point, normal = captured["hit"][0], captured["hit"][1]
             self._last_hit = (tuple(point), tuple(normal))
 
+    def _disarm_aim(self):
+        """Drop an armed "Aim at next click" and its prompt. Called wherever
+        the armed (object, light index) could stop meaning the light the
+        owner pressed the button on: the selection going away, a bridge
+        swap, undo, revert, a light removed. close() and open() reset the
+        whole session."""
+        if self._aim_pending is not None:
+            self._aim_pending = None
+            if self._status == _AIM_PROMPT:
+                self._status = ""
+
     def _push_highlight(self, iid):
         sel = self._selected.mesh if self._selected else -1
         state = (iid, sel, self._hover_mesh)
@@ -323,19 +383,32 @@ class BridgeEmittersPanel(Panel):
             self._last_pushed = None
             return True
         if self._doc is None:
-            return (action in ("save", "revert", "undo")
-                    or action.startswith(_EDIT_PREFIXES + _ROOM_PREFIXES))
+            return (action in ("save", "revert", "undo", "refresh")
+                    or action.startswith(_EDIT_PREFIXES)
+                    or action.partition(":")[0] in _ROOM_HEADS + _SHADOW_HEADS
+                    + (_NO_SHADOW_HEAD,))
         if action == "save":
             self._save()
+        elif action == "refresh":
+            self._refresh()
         elif action == "revert":
+            self._disarm_aim()
             self._attach_reload()
         elif action == "undo":
+            self._disarm_aim()
             if self._undo:
                 self._doc = self._undo.pop()
             self._after_change()
-        elif action.startswith(_ROOM_PREFIXES):
+        elif action.partition(":")[0] in _ROOM_HEADS:
             self._room_action(action)
             self._after_change()
+        elif action.partition(":")[0] in _SHADOW_HEADS:
+            self._shadow_action(action)
+            self._after_change()
+        elif action.partition(":")[0] == _NO_SHADOW_HEAD:
+            if self._selected is not None:
+                self._no_shadow_action(action.partition(":")[2])
+                self._after_change()
         elif action.startswith(_EDIT_PREFIXES):
             if self._selected is not None:
                 self._edit_action(action)
@@ -360,18 +433,53 @@ class BridgeEmittersPanel(Panel):
         elif action == "deselect":
             self._selected = None
             self._last_hit = None
+            self._disarm_aim()
         elif action == "settings-toggle":
             self._settings_open = not self._settings_open
 
     def _room_action(self, action):
         """room:<state>:<level> / room-clear:<state> -- the bridge's room
-        light per state (Mark 2026-10-12), one undo step each."""
+        light per state (Mark 2026-10-12); room-colour:<state>:<r>,<g>,<b> /
+        room-colour-clear:<state> -- its colour (spec 2026-12-16). One undo
+        step each; a bad state or value changes nothing and adds none."""
         head, _, rest = action.partition(":")
+        state, _, raw = rest.partition(":")
         if head == "room":
-            state, _, raw = rest.partition(":")
             self._edit(lambda: editing.set_room_light(self._doc, state, raw))
-        else:
+        elif head == "room-clear":
             self._edit(lambda: editing.clear_room_light(self._doc, rest))
+        elif head == "room-colour":
+            self._edit(lambda: editing.set_room_colour(self._doc, state, raw))
+        elif head == "room-colour-clear":
+            self._edit(lambda: editing.clear_room_colour(self._doc, rest))
+
+    def _shadow_action(self, action):
+        """shadow:<strength> / shadow-clear -- the bridge's overhead shadow
+        strength. One undo step each. A value that is not a finite number in
+        0..MAX_SHADOW changes nothing: the edit itself would clamp it, and a
+        typed 9 is a mistake, not a request for 2."""
+        head, _, raw = action.partition(":")
+        if head == "shadow-clear":
+            if not raw:
+                self._edit(lambda: editing.clear_shadow_strength(self._doc))
+            return
+        try:
+            v = float(raw)
+        except ValueError:
+            return
+        if not math.isfinite(v) or not 0.0 <= v <= ld.MAX_SHADOW:
+            return
+        self._edit(lambda: editing.set_shadow_strength(self._doc, raw))
+
+    def _no_shadow_action(self, raw):
+        """no-shadow:<0|1> -- whether the selected object is left out of the
+        overhead shadow. One undo step; anything but 0 or 1 changes nothing.
+        The object entry a first tick makes reaches the runtime through
+        _after_change, which matches the shapes again for every push."""
+        if raw not in ("0", "1"):
+            return
+        b, n = self._selected.block, self._selected.name
+        self._edit(lambda: editing.set_no_shadow(self._doc, b, n, raw == "1"))
 
     def _over_settings(self, x, y, fb, dsf):
         """The cog, or the Bridge Settings panel when open: bottom right of
@@ -392,9 +500,17 @@ class BridgeEmittersPanel(Panel):
             if v is None:
                 v = bridge_lighting.ambient_scale_for_alert(behaviour.state_index(state))
             rows.append({"state": state, "value": float(v), "source": "default"})
+        for row in rows:               # the colour is independent of the level
+            rgb = (ld.room_colour(self._doc, row["state"])
+                   if self._doc is not None else None)
+            row["colour"] = list(rgb) if rgb is not None else [1.0, 1.0, 1.0]
+            row["colour_source"] = "bridge" if rgb is not None else "default"
         return {"open": self._settings_open,
                 "has_lights": bool(self._doc is not None and ld.has_lights(self._doc)),
-                "room_light": rows}
+                "room_light": rows,
+                "shadow": (ld.shadow_strength(self._doc) if self._doc is not None
+                           else ld.DEFAULT_SHADOW),
+                "shadow_set": bool(self._doc is not None and "shadow" in self._doc)}
 
     def _edit(self, fn):
         """Run one document edit as one undo step: snapshot, mutate, and keep
@@ -468,7 +584,8 @@ class BridgeEmittersPanel(Panel):
             elif shape in ld.LIGHT_SHAPES:
                 anchor = self._last_hit[0] if self._last_hit is not None else None
                 self._edit(lambda: editing.add_area_light(self._doc, b, n, shape, anchor))
-        elif head in ("light-remove", "light-place", "light-aim", "light-snap", "light-unsnap", "light"):
+        elif head in ("light-remove", "light-place", "light-aim-click",
+                      "light-snap", "light-unsnap", "light"):
             self._light_action(head, rest)
         elif head == "mod-add":
             def add():
@@ -488,9 +605,10 @@ class BridgeEmittersPanel(Panel):
         if not 0 <= i < len(lights):
             return
         light = lights[i]
-        if head in ("light-place", "light-aim") and light.get("shape", "spot") != "spot":
+        if head in ("light-place", "light-aim-click") and light.get("shape", "spot") != "spot":
             return                     # a strip / panel is placed by its object (spec §16.2)
         if head == "light-remove":
+            self._disarm_aim()         # the indices after `i` all move
             b, n = self._selected.block, self._selected.name
             self._edit(lambda: editing.remove_light(self._doc, b, n, i))
         elif head == "light-snap":
@@ -504,10 +622,9 @@ class BridgeEmittersPanel(Panel):
             if self._last_hit is not None:
                 pos = list(self._last_hit[0])
                 self._edit(lambda: light.__setitem__("position", pos))
-        elif head == "light-aim":
-            if self._camera is not None:
-                fwd = list(self._camera.forward())
-                self._edit(lambda: light.__setitem__("direction", fwd))
+        elif head == "light-aim-click":
+            self._aim_pending = (self._selected.key, i)
+            self._status = _AIM_PROMPT
         else:
             field, _, raw = tail.partition(":")
             self._edit(lambda: editing.set_light(light, field, raw))
@@ -583,6 +700,9 @@ class BridgeEmittersPanel(Panel):
             self._status = "Save refused: " + (self._load.error if self._load else "no document")
             return
         path = lw.target_path(self._load.path, self._info["content_hash"])
+        ld.renumber_added(self._doc, self._info["meshes"])
+        if self._selected is not None:
+            self._selected = identity_for(self._info, self._selected.mesh)
         try:
             lw.save(self._doc, path)
         except (OSError, ld.BridgeLightingError) as e:
@@ -605,6 +725,46 @@ class BridgeEmittersPanel(Panel):
         self._info = None
         self._attach(iid)
         self._selected = sel
+
+    def _refresh(self):
+        """Read the bridge's files from disk again (spec
+        2026-12-14-bridge-editor-refresh): the renderer builds the model anew
+        under the same instance -- every texture and sibling map, maps created
+        or deleted since the load included. The session is kept: the document
+        with its unsaved edits and undo steps, the selection (found again by
+        block + name), the tab, the camera. Nothing is written.
+
+        Only the bridge the editor is attached to is reloaded: with none, or
+        with another one about to be attached by handle_input, it does
+        nothing."""
+        iid = self._iid()
+        if iid is None or not self._info or iid != self._attached_iid:
+            return
+        result = self._io.reload_bridge_model(iid)
+        if result is None:
+            self._status = "Refresh: this bridge cannot be reloaded"
+            return
+        if result["error"]:
+            self._status = f"Refresh failed, bridge unchanged: {result['error']}"
+            return
+        self._info = self._io.model_identity(iid) or self._info
+        if self._selected is not None:
+            key = self._selected.key
+            self._selected = next(
+                (ident for ident in (identity_for(self._info, m["mesh"])
+                                     for m in self._info.get("meshes", ()))
+                 if ident is not None and ident.key == key), None)
+            if self._selected is None:
+                self._last_hit = None
+                self._disarm_aim()
+        self._cycle.reset()
+        if self._runtime is not None:
+            self._runtime.model_reloaded()
+        self._after_change()
+        self._status = f"Refreshed {result['textures']} textures"
+        if result["failed"]:
+            self._status += ("; could not read (kept as they were): "
+                             + ", ".join(result["failed"]))
 
     # ── payload ──────────────────────────────────────────────────────────
     def _selected_mesh_info(self):
@@ -695,6 +855,7 @@ class BridgeEmittersPanel(Panel):
                             for m in sorted(self._doc["materials"])
                             if ld.fits(self._doc, m, self._selected_mesh_info() or {})],
                 "lights": copy.deepcopy(obj.get("lights", [])),
+                "no_shadow": bool(obj.get("no_shadow")),
                 "material_data": self._material_payload(counts, unlinked)}
 
     def render_payload(self) -> Optional[str]:

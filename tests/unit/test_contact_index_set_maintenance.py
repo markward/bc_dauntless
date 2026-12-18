@@ -1,4 +1,5 @@
 """SetClass keeps the ContactIndex in step with real set membership."""
+import _dauntless_host as _h
 from engine.appc import contact_index
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
@@ -17,7 +18,7 @@ def test_add_object_to_set_indexes_the_ship():
 
     pSet.AddObjectToSet(ship, "Dauntless")
 
-    assert contact_index.ships_in(pSet) == (ship,)
+    assert _h.set_index_ships(pSet) == (ship,)
 
 
 def test_remove_object_from_set_deindexes_the_ship():
@@ -28,7 +29,7 @@ def test_remove_object_from_set_deindexes_the_ship():
 
     pSet.RemoveObjectFromSet("Dauntless")
 
-    assert contact_index.ships_in(pSet) == ()
+    assert _h.set_index_ships(pSet) == ()
 
 
 def test_delete_object_from_set_deindexes_the_ship():
@@ -39,7 +40,7 @@ def test_delete_object_from_set_deindexes_the_ship():
 
     pSet.DeleteObjectFromSet("Dauntless")
 
-    assert contact_index.ships_in(pSet) == ()
+    assert _h.set_index_ships(pSet) == ()
 
 
 def test_moving_a_ship_between_sets_moves_its_bucket_entry():
@@ -54,8 +55,8 @@ def test_moving_a_ship_between_sets_moves_its_bucket_entry():
     deep_space.RemoveObjectFromSet("Dauntless")
     vesuvi.AddObjectToSet(ship, "Dauntless")
 
-    assert contact_index.ships_in(deep_space) == ()
-    assert contact_index.ships_in(vesuvi) == (ship,)
+    assert _h.set_index_ships(deep_space) == ()
+    assert _h.set_index_ships(vesuvi) == (ship,)
 
 
 def test_non_ship_set_members_are_not_indexed():
@@ -65,4 +66,4 @@ def test_non_ship_set_members_are_not_indexed():
 
     pSet.AddObjectToSet(ObjectClass(), "waypoint1")
 
-    assert contact_index.ships_in(pSet) == ()
+    assert _h.set_index_ships(pSet) == ()

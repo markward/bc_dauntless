@@ -40,15 +40,17 @@ _IN_FLIGHT = IN_FLIGHT
 
 
 def clear_in_flight() -> None:
-    """Drop everything a previous load left in flight (see _IN_FLIGHT) and
-    the explosion lights. Call before load() when one test loads twice."""
+    """Drop everything a previous load left in flight (see _IN_FLIGHT and
+    IN_FLIGHT_RESETS). Call before load() when one test loads twice."""
     for mod_name, attr in _IN_FLIGHT:
         mod = sys.modules.get(mod_name)
         if mod is not None:
             getattr(mod, attr).clear()
-    lights = sys.modules.get("engine.appc.explosion_lights")
-    if lights is not None:
-        lights.reset()
+    from tests.helpers.in_flight import IN_FLIGHT_RESETS
+    for mod_name, fn in IN_FLIGHT_RESETS:
+        mod = sys.modules.get(mod_name)
+        if mod is not None:
+            getattr(mod, fn)()
     # Effects held for the tick boundary (a write zeroing a hull: its death
     # check) would be delivered into the next load.
     queue = sys.modules.get("engine.appc.effect_queue")
@@ -129,8 +131,8 @@ def first_offered_course(exclude_set=None):
                if isinstance(node, SortedRegionMenu) else None)
         if mod and warp._set_name_from_module(mod) != exclude_set:
             return mod
-        # __dict__ read: see warp.region_menu_for_destination.
-        for entry in node.__dict__.get("_children", []):
+        # __dict__ read: see warp._region_menu_path.
+        for entry in node.__dict__.get("_children", []):  # owned-guard: UI widget, not a subsystem
             child = entry[0] if isinstance(entry, tuple) else entry
             found = _walk(child)
             if found:

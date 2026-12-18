@@ -254,9 +254,11 @@ TEST_F(BridgeAoFrame, InsideCornerIsDarkerThanOpenFloor) {
     EXPECT_GT(img.open_floor, render_corner(false).open_floor * 0.95);  // open floor ~unoccluded
 }
 
-// The main kernel alone, before the ambient (the look before the detail kernel).
+// The main kernel alone, before the ambient (the look before the detail kernel),
+// at the strength these tests were measured with (1.8); independent of the default.
 renderer::BridgeAoTuning main_only() {
     renderer::BridgeAoTuning t;
+    t.strength = 1.8f;
     t.detail_samples = 0;
     t.detail_final = 0.0f;
     return t;
@@ -378,6 +380,7 @@ TEST(BridgeAoTuning, DefaultsAreMarksLivePick) {
     EXPECT_EQ(t.detail_strength, 1.0f);
     EXPECT_EQ(t.detail_direct, 0.0f);
     EXPECT_EQ(t.detail_final, 1.0f);
+    EXPECT_EQ(t.map_occlusion, 1.0f);
 }
 
 TEST_F(BridgeAoFrame, CommSetRenderNeverBindsAo) {

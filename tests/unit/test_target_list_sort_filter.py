@@ -5,7 +5,6 @@ import App
 from engine.appc.perception import Contact
 from engine.appc.ships import ShipClass
 from engine.units import GU_TO_KM
-from tests.helpers.native_off import native_switch_zero  # noqa: F401
 from tests.unit.test_target_list_view import _setup_game_with_player
 
 

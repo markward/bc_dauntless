@@ -11,11 +11,14 @@ still resolve fully synchronously within the launching Play() call; only real
 delays or deferred completions span frames.  See
 docs/superpowers/specs/2026-06-11-action-sequence-timing-design.md.
 """
+import functools
 import re
 import sys
 import traceback
 import weakref
 from engine.appc.events import TGEventHandlerObject, TGEvent
+from engine.core import app_surface
+from engine.core import ids as _ids
 from engine.core.ids import get_object_by_id, register, unregister
 
 # Private event types used only by the TGSequence scheduler. They are delivered
@@ -73,7 +76,48 @@ def _is_speech(action) -> bool:
                                            CharacterAction.AT_SAY_LINE_AFTER_TURN))
 
 
+# The actions whose Play/Start is running right now, outermost first (a
+# script action loading a mission runs the change from inside its own Play):
+# engine.core.mission_change keeps them, and the sequences holding them.
+_executing: "list[TGAction]" = []
+
+
+def executing_actions() -> tuple:
+    """The actions whose Play/Start is on the stack now, outermost first."""
+    return tuple(_executing)
+
+
+def _registering(fn):
+    """`fn` (an action's Play or Start), re-registering the action first: a
+    finished action left the id registry (TGAction.Completed), and a replay
+    is findable by id while it plays. Recorded in `_executing` while it
+    runs."""
+    @functools.wraps(fn)
+    def play(self, *args, **kwargs):
+        register(self)
+        _executing.append(self)
+        try:
+            return fn(self, *args, **kwargs)
+        finally:
+            _executing.pop()
+    play._registers = True
+    return play
+
+
 class TGAction(TGEventHandlerObject):
+    def __init_subclass__(cls, **kwargs):
+        # Every action class's own Play/Start re-registers, whichever of them
+        # it overrides (28 classes across engine/appc), so the rule needs no
+        # line in each one.
+        super().__init_subclass__(**kwargs)
+        for name in ("Play", "Start"):
+            fn = cls.__dict__.get(name)
+            # A marked stub (engine/core/app_surface.py) is not an action's
+            # Play/Start: left as it is, it stays recognisable as a stub.
+            if fn is not None and not getattr(fn, "_registers", False) \
+                    and not app_surface.is_stub(fn):
+                setattr(cls, name, _registering(fn))
+
     def __init__(self):
         super().__init__()
         self._completed_events: list[TGEvent] = []
@@ -99,6 +143,16 @@ class TGAction(TGEventHandlerObject):
         self._completed_events.clear()
         for ev in events:
             App.g_kEventManager.AddEvent(ev)
+        # A finished action stops resolving by id, as a finished sequence does
+        # (TGSequence.Completed); playing it again re-registers it (every
+        # class's Play/Start, _registering). Left registered, every action a script played
+        # stayed for the session: QuickBattle.StartSimulation's standalone
+        # CharacterAction and its one-action sequence, every battle. OUR
+        # design: BC's TGAction lifetime is in Appc. The SDK only looks up
+        # actions still playing (E2M0 CheckSub*Done, MissionLib.ViewscreenOn
+        # pass the id of one that returned 1), and E1M1's text-banner lookup
+        # guards for None. Completion events hold the object, not its id.
+        unregister(self.GetObjID())
 
     def _complete_after(self, duration_real_s, on_elapsed=None,
                         mgr=None) -> None:
@@ -201,6 +255,9 @@ class TGAction(TGEventHandlerObject):
 
     def Restart(self) -> None:
         self.Play()
+
+
+TGAction.Play = _registering(TGAction.Play)
 
 
 class TGNullAction(TGAction):
@@ -443,10 +500,10 @@ class TGSequence(TGAction):
     @staticmethod
     def _has_real_start(action) -> bool:
         """Return True if the action has a genuine Start() method (not a
-        TGObject.__getattr__ _Stub).  We must check via the MRO rather than
-        hasattr() because TGObject.__getattr__ returns a _Stub for every
-        attribute name, so hasattr always returns True regardless of whether
-        Start is actually implemented."""
+        explicit BC stub).  We must check via the MRO rather than hasattr()
+        because a BC method name we have not implemented is an explicit stub
+        on the class (engine/core/app_surface.py, Stage 4d), so hasattr is
+        True whether or not Start is actually implemented."""
         for cls in type(action).__mro__:
             if "Start" in cls.__dict__:
                 return True
@@ -614,10 +671,17 @@ class TGSequence(TGAction):
         self._pending_timers = []
         for step in self._steps:
             action = step.action
-            if hasattr(action, "Stop") and not isinstance(action, TGSequence):
-                action.Stop()
-            else:
+            if isinstance(action, TGSequence):
                 action.Abort()
+            elif not isinstance(action, _ids.TGObject):
+                (action.Stop if hasattr(action, "Stop") else action.Abort)()
+            elif _ids.implements(action, "Stop"):
+                action.Stop()
+            # else: a step with no Stop of its own (CharacterAction,
+            # TGConditionAction, ...) is left alone, neither stopped nor
+            # aborted. TGObject's catch-all used to answer `Stop` here with
+            # a no-op stub; Stage 4d keeps that outcome explicitly (R1;
+            # test_stop_never_reaches_character_action_abort).
         self._playing = False
         unregister(self.GetObjID())
 
@@ -631,6 +695,34 @@ def TGSequence_Cast(obj) -> "TGSequence | None":
     obj if it's a TGSequence, else None.  Used in MissionLib for sequence
     flattening — checking whether an inner action is itself a sub-sequence."""
     return obj if isinstance(obj, TGSequence) else None
+
+
+def release_unplayed(root) -> None:
+    """Drop a built-but-never-played action tree from the id registry: the
+    root, every nested sequence and every action in them.
+
+    For our own throwaway walks of an SDK animation builder (crew hit
+    reactions, idle gestures, PlayAnimation, the captured breathe/turn
+    clips): we read the clip names and drop the result, never Play it. A
+    TGSequence leaves the registry only when it completes, aborts or stops
+    (TGSequence.Completed/Abort/Stop), so without this every reaction left
+    its sequence and actions registered for the session. In BC a sequence a
+    script builds and drops is deleted with its actions.
+
+    Only entries that ARE these objects are dropped. `root` may be None or a
+    single action (some builders return one TGAnimAction)."""
+    stack = [root]
+    seen = set()
+    while stack:
+        action = stack.pop()
+        if action is None or id(action) in seen:
+            continue
+        seen.add(id(action))
+        if isinstance(action, TGSequence):
+            stack.extend(step.action for step in action._steps)
+        obj_id = getattr(action, "__dict__", {}).get("_obj_id")
+        if obj_id is not None and _ids.registered(obj_id) is action:
+            unregister(obj_id)
 
 
 class TGTimedAction(TGAction):

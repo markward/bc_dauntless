@@ -22,14 +22,14 @@ import pytest
 import App
 from engine.appc.ai import PlainAI_Create
 from engine.appc.ships import ShipClass
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 from engine.appc.subsystems import HullSubsystem, ImpulseEngineSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 @pytest.fixture(autouse=True)
@@ -41,14 +41,14 @@ def _isolate():
 
 def _ship_at_origin(pSet):
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
     ies = ImpulseEngineSubsystem("IES")
     ies.SetMaxSpeed(120.0)
     ies.SetMaxAccel(50.0)
     ies.SetMaxAngularVelocity(0.5)
     ies.SetMaxAngularAccel(0.3)
-    ship._impulse_engine_subsystem = ies
+    ship_members.put(ship, _impulse_engine_subsystem=ies)
     pSet.AddObjectToSet(ship, "Ours")
     return ship
 
@@ -75,7 +75,7 @@ def _fly_to_waypoint():
 
     for _ in range(600):            # 10 s at 60 Hz
         inst.Update()
-        _step_ship_motion(ship, 1.0 / 60.0)
+        step_motion(ship, 1.0 / 60.0)
 
     return ship, wp
 

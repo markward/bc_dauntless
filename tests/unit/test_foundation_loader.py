@@ -158,3 +158,39 @@ def test_a_py_plugin_beats_its_own_pyc(tmp_path):
     assert report.failures == []
     assert report.autoload == ["custom/autoload/p.py"]
     assert out.read_text(encoding="utf-8") == "py"
+
+
+def test_mods_screen_answers_run_after_zz_named_ship_plugins(tmp_path):
+    """#40: a mod whose plugin is ZZStingray.py asked for its details on
+    every launch. The answers file zz_Dauntless_ZZStingray.py sorted FIRST
+    on the folded key ("zz_" < "zzs"), so its hasattr guard saw no ShipDef
+    yet and dropped the answers silently."""
+    order = tmp_path / "order.txt"
+    for n in ("ZZStingray.py", "zz_Dauntless_ZZStingray.py", "Galaxy.py",
+              "zz_Dauntless_Galaxy.py"):
+        _touch(_mod(tmp_path) / "Ships" / n,
+               "open(%r, 'a').write('%s\\n')" % (str(order), n))
+
+    mods.configure(mods.build_index(tmp_path))
+    loader.load_plugins()
+
+    ran = order.read_text(encoding="utf-8").split()
+    assert ran.index("ZZStingray.py") < ran.index("zz_Dauntless_ZZStingray.py")
+    assert ran[-2:] == ["zz_Dauntless_Galaxy.py", "zz_Dauntless_ZZStingray.py"]
+
+
+def test_saved_answers_reach_a_zz_named_ship_end_to_end(tmp_path):
+    from engine.ship_catalog import gate_writer
+    ships = _mod(tmp_path) / "Ships"
+    _touch(ships / "ZZStingray.py",
+           "import Foundation\n"
+           "Foundation.ShipDef.ZZStingray = Foundation.FedShipDef("
+           "'ZZStingray', 1, {'name': 'Stingray'})\n")
+    _touch(ships / "zz_Dauntless_ZZStingray.py",
+           gate_writer.render("ZZStingray", {"era": ("tng", "ds9")}))
+
+    mods.configure(mods.build_index(tmp_path))
+    report = loader.load_plugins()
+
+    assert report.failures == []
+    assert foundation.ShipDef.ZZStingray.dauntless["era"] == ("tng", "ds9")

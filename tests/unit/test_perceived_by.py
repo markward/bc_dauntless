@@ -1,4 +1,5 @@
 """perceived_by answers membership + detectability + distance in one pass."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc import contact_index
@@ -6,6 +7,12 @@ from engine.appc.perception import Contact, perceived_by, contacts_for
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 
 def _observer(pSet, base_range=2000.0, condition=100.0):
@@ -21,8 +28,8 @@ def _observer(pSet, base_range=2000.0, condition=100.0):
     ship.SetName("player")
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = condition
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=condition)
     sensors.SetBaseSensorRange(base_range)
     ship.SetSensorSubsystem(sensors)
     pSet.AddObjectToSet(ship, "player")
@@ -255,6 +262,10 @@ def test_perception_does_not_reach_the_ui_layer():
     depended on perception, so the arrow points one way. A lazy `import App`
     inside a function body is exactly how the cycle hid last time, so this
     reads the SOURCE rather than the module namespace.
+
+    The verdicts are C now (T19b part B slice S5): the module is the record
+    class and bindings, so the whole import list is pinned -- the standard
+    library and the native module, nothing of the engine at all.
     """
     import ast
     import pathlib
@@ -271,3 +282,4 @@ def test_perception_does_not_reach_the_ui_layer():
 
     assert "App" not in imported
     assert not any(m.startswith("engine.ui") or m == "engine.ui" for m in imported)
+    assert imported == {"__future__", "dataclasses", "_dauntless_host"}

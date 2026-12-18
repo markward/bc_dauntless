@@ -1,0 +1,32 @@
+// native/src/host/methods/watcher.def -- the watcher family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), EXTENSION(Class, Name,
+// "why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface. The bodies: watcher_native.h (T20 slice
+// 20-W).
+
+// ── FloatRangeWatcher ───────────────────────────────────────────────────────
+METHOD(FloatRangeWatcher, AddRangeCheck, watcher::add_range_check, METH_FASTCALL)
+DOC(FloatRangeWatcher, AddRangeCheck,
+    "AddRangeCheck(threshold, direction, pEvent) -> id: fire pEvent (its\n"
+    "SetFloat given the new value, then posted through the watcher's event\n"
+    "manager, else App.g_kEventManager) whenever the watched value crosses\n"
+    "float(threshold) in int(direction) (FRW_BELOW downward, FRW_ABOVE\n"
+    "upward, anything else either way). Ids count up from 1; a refused\n"
+    "threshold or direction still takes its id. Main thread only.")
+METHOD(FloatRangeWatcher, RemoveRangeCheck, watcher::remove_range_check, METH_O)
+DOC(FloatRangeWatcher, RemoveRangeCheck,
+    "Stop the check with this id (dict.pop's key rules: 2.0 is 2; an\n"
+    "unhashable id raises TypeError); an absent one: nothing. Main thread only.")
+METHOD(FloatRangeWatcher, GetWatchedVariable, watcher::get_watched_variable, METH_NOARGS)
+DOC(FloatRangeWatcher, GetWatchedVariable,
+    "The latest value, a float (an adopted watcher's: its owner's record's).")
+METHOD(FloatRangeWatcher, _update, watcher::py_update, METH_O)
+DOC(FloatRangeWatcher, _update,
+    "_update(value): push float(value); a check crossed between the old and\n"
+    "the new value fires (then the value is written). An owned watcher\n"
+    "inside the combat effect queue's scope commits the value and queues\n"
+    "WATCH(self, old, new) instead. Main thread only.")
+EXTENSION(FloatRangeWatcher, _update, "ours: the value push, where the deleted Python method sat (the owners, K0's oracle and the SDK-facing condition tests push through it)")

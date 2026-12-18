@@ -3,6 +3,10 @@
 Play-test values, not recovered BC numbers. Read at use; not persisted; tuned
 live through / L O once Developer Options selects the "wings" dial group.
 """
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from typing import Optional
+
 DEFAULTS: dict = {
     "leash_gu": 200.0,
     "leash_slack_gu": 100.0,
@@ -39,6 +43,9 @@ DEFAULTS: dict = {
     "withdraw_clear_s": 10.0,
     "withdraw_max_s": 60.0,
     "withdraw_cooldown_s": 120.0,
+    # A withdraw that ends sooner than this re-arms after this long instead
+    # of the whole cooldown.
+    "withdraw_short_s": 5.0,
     "attack_standoff_gu": 80.0,
     "attack_slots": 3,
     # Share of the wing ordered onto the secondaries (one each, the members
@@ -75,6 +82,9 @@ DEFAULTS: dict = {
     "flank_cooldown_s": 60.0,
     "screen_max_s": 60.0,
     "screen_cooldown_s": 60.0,
+    # 1: a hammered member that is not the commander starts a withdraw and
+    # stays behind to cover it (species instincts spec §10.2; Ferengi).
+    "sacrifice": 0.0,
 }
 DIAL_ORDER: tuple = tuple(DEFAULTS)
 _STEP = {"leash_gu": 25.0, "leash_slack_gu": 25.0, "regroup_gather_gu": 25.0,
@@ -90,7 +100,8 @@ _STEP = {"leash_gu": 25.0, "leash_slack_gu": 25.0, "regroup_gather_gu": 25.0,
          "withdraw_odds": 0.05,
          "withdraw_wing_frac": 0.05, "withdraw_step_gu": 25.0,
          "withdraw_clear_s": 1.0, "withdraw_max_s": 5.0,
-         "withdraw_cooldown_s": 10.0, "attack_standoff_gu": 10.0,
+         "withdraw_cooldown_s": 10.0, "withdraw_short_s": 1.0,
+         "attack_standoff_gu": 10.0,
          "attack_slots": 1, "secondary_share": 0.05, "face_weak": 0.05,
          "disable_threat": 0.1,
          "reserve_min_wing": 1, "reserve_gu": 10.0, "reserve_max_s": 5.0,
@@ -105,7 +116,7 @@ _STEP = {"leash_gu": 25.0, "leash_slack_gu": 25.0, "regroup_gather_gu": 25.0,
          "feint_cooldown_s": 10.0, "feint_max_s": 5.0,
          "reinforce_close_odds": 0.1, "feint_max_odds": 0.05,
          "flank_max_s": 5.0, "flank_cooldown_s": 5.0,
-         "screen_max_s": 5.0, "screen_cooldown_s": 5.0}
+         "screen_max_s": 5.0, "screen_cooldown_s": 5.0, "sacrifice": 1}
 _MIN = {"leash_gu": 25.0, "leash_slack_gu": 0.0, "regroup_gather_gu": 25.0,
         "rejoin_warp_gu": 100.0,
         "engage_gu": 25.0, "contact_gu": 0.0, "wing_popularity": -2.0,
@@ -119,6 +130,7 @@ _MIN = {"leash_gu": 25.0, "leash_slack_gu": 0.0, "regroup_gather_gu": 25.0,
         "withdraw_odds": 0.0, "withdraw_wing_frac": 0.0,
         "withdraw_step_gu": 25.0, "withdraw_clear_s": 0.0,
         "withdraw_max_s": 1.0, "withdraw_cooldown_s": 0.0,
+        "withdraw_short_s": 0.0,
         "attack_standoff_gu": 20.0, "attack_slots": 0,
         "secondary_share": 0.0, "face_weak": 0.0,
         "disable_threat": 1.0, "reserve_min_wing": 2, "reserve_gu": 25.0,
@@ -133,7 +145,7 @@ _MIN = {"leash_gu": 25.0, "leash_slack_gu": 0.0, "regroup_gather_gu": 25.0,
         "feint_cooldown_s": 0.0, "feint_max_s": 5.0,
         "reinforce_close_odds": 1.0, "feint_max_odds": 0.5,
         "flank_max_s": 5.0, "flank_cooldown_s": 0.0,
-        "screen_max_s": 5.0, "screen_cooldown_s": 0.0}
+        "screen_max_s": 5.0, "screen_cooldown_s": 0.0, "sacrifice": 0}
 _MAX = {"wing_popularity": 2.0, "stickiness": 1.0, "odds_ratio": 3.0,
         "desperate_hull": 1.0, "ram_chance": 1.0,
         "heavy_fire_frac": 1.0, "rotate_out_shield": 1.0,
@@ -144,18 +156,38 @@ _MAX = {"wing_popularity": 2.0, "stickiness": 1.0, "odds_ratio": 3.0,
         "protect_member_frac": 1.0,
         "reinforce_odds": 5.0, "reinforce_spare_odds": 10.0,
         "feint_odds": 5.0, "reinforce_close_odds": 5.0,
-        "feint_max_odds": 5.0}
+        "feint_max_odds": 5.0, "sacrifice": 1}
 
 _dials: dict = dict(DEFAULTS)
+# Per-wing temperament values, set only inside `overlay()`. Nested overlays
+# replace this wholesale; the table itself is never touched.
+_overlay: Optional[Mapping] = None
 
 
 def reset() -> None:
-    global _dials
+    global _dials, _overlay
     _dials = dict(DEFAULTS)
+    _overlay = None
 
 
 def get(name: str) -> float:
+    if _overlay is not None and name in _overlay:
+        return float(_overlay[name])
     return float(_dials[name])
+
+
+@contextmanager
+def overlay(overrides: Mapping) -> Iterator[None]:
+    """Inside the block, `get` returns `overrides[name]` for the names it
+    carries and the live table for the rest. Exit restores the previous
+    overlay even on an exception."""
+    global _overlay
+    previous = _overlay
+    _overlay = overrides
+    try:
+        yield
+    finally:
+        _overlay = previous
 
 
 def current() -> dict:

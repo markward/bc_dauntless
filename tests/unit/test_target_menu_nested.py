@@ -1,3 +1,4 @@
+from tests.helpers import sub_members as _sm
 from engine.appc.ships import ShipClass_Create
 from engine.appc.properties import (
     WeaponSystemProperty, PhaserProperty, EngineProperty,
@@ -43,10 +44,10 @@ def test_phaser_row_has_two_child_rows():
     ship = _build_ship()
     menu.set_contacts(_listed(ship))
     row = menu.GetObjectEntry(ship)        # the per-ship STSubsystemMenu
-    labels = [c.GetLabel() for c in row._children]
+    labels = [c.GetLabel() for c in _sm.get(row, '_children')]
     assert "Phasers" in labels
-    phaser_row = next(c for c in row._children if c.GetLabel() == "Phasers")
-    child_labels = sorted(gc.GetLabel() for gc in phaser_row._children)
+    phaser_row = next(c for c in _sm.get(row, '_children') if c.GetLabel() == "Phasers")
+    child_labels = sorted(gc.GetLabel() for gc in _sm.get(phaser_row, '_children'))
     assert child_labels == ["Dorsal Phaser 1", "Dorsal Phaser 2"]
 
 
@@ -84,13 +85,13 @@ def test_non_targetable_aggregator_still_groups_its_targetable_children():
     ship = _build_ship_bc_faithful()
     menu.set_contacts(_listed(ship))
     row = menu.GetObjectEntry(ship)
-    labels = [c.GetLabel() for c in row._children]
+    labels = [c.GetLabel() for c in _sm.get(row, '_children')]
     # The group header survives...
     assert "Phasers" in labels
     # ...and the leaves are nested UNDER it, not promoted to the top level.
     assert "Dorsal Phaser 1" not in labels
-    phaser_row = next(c for c in row._children if c.GetLabel() == "Phasers")
-    assert sorted(gc.GetLabel() for gc in phaser_row._children) == [
+    phaser_row = next(c for c in _sm.get(row, '_children') if c.GetLabel() == "Phasers")
+    assert sorted(gc.GetLabel() for gc in _sm.get(phaser_row, '_children')) == [
         "Dorsal Phaser 1", "Dorsal Phaser 2",
     ]
 
@@ -109,4 +110,4 @@ def test_non_targetable_leaf_with_no_targetable_descendant_is_dropped():
     menu = STTargetMenu("targets")
     menu.set_contacts(_listed(ship))
     row = menu.GetObjectEntry(ship)
-    assert "Tractors" not in [c.GetLabel() for c in row._children]
+    assert "Tractors" not in [c.GetLabel() for c in _sm.get(row, '_children')]

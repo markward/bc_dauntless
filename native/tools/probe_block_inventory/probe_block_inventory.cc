@@ -69,6 +69,7 @@ const char* block_type_name(const nif::Block& b) {
         else if constexpr (std::is_same_v<T, nif::NiLookAtController>)      return "NiLookAtController";
         else if constexpr (std::is_same_v<T, nif::NiRollController>)        return "NiRollController";
         else if constexpr (std::is_same_v<T, nif::NiFloatData>)             return "NiFloatData";
+        else if constexpr (std::is_same_v<T, nif::NiTextureEffect>)         return "NiTextureEffect";
         else                                                                return "<unmapped>";
     }, b);
 }
@@ -87,7 +88,7 @@ const char* kRegisteredTypes[] = {
     "NiKeyframeData", "NiLookAtController", "NiMaterialProperty",
     "NiMultiTextureProperty", "NiNode", "NiPointLight", "NiRawImageData",
     "NiRollController", "NiSpotLight", "NiStringExtraData",
-    "NiTextureModeProperty", "NiTextureProperty",
+    "NiTextureEffect", "NiTextureModeProperty", "NiTextureProperty",
     "NiTriShape", "NiTriShapeData", "NiTriShapeSkinController",
     "NiVertexColorProperty", "NiVisController", "NiVisData",
     "NiZBufferProperty",

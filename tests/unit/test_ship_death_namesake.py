@@ -1,15 +1,19 @@
 """Dead-hull removal never removes a namesake.
 
 A Quick Battle rebuilds a destroyed station under its old name while the dead
-hull may still sit in `ship_death._active`. When the hulk cap evicts it,
+hull may still sit in the death table (`ship_death.entries()`). When the hulk cap evicts it,
 `_remove` must not remove the set's entry for that NAME unless it is that ship.
 """
 import pytest
 
 import App
+import _dauntless_host as _h
 from engine.appc import ship_death
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import ship_members
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 
 @pytest.fixture(autouse=True)
@@ -23,8 +27,8 @@ def _clean():
 
 def _ship():
     ship = ShipClass()
-    ship._hull = HullSubsystem("H")
-    ship._hull.SetMaxCondition(1000.0)
+    ship_members.put(ship, _hull=HullSubsystem("H"))
+    ship.GetHull().SetMaxCondition(1000.0)
     return ship
 
 
@@ -37,8 +41,8 @@ def _make_set():
 
 def _kill(ship):
     ship_death.begin(ship)
-    ship_death.advance(ship_death.MAX_THROES_DURATION)
-    ship_death.advance(ship_death.WRECK_LINGER_DURATION)
+    ship_death.advance(MAX_THROES_DURATION)
+    ship_death.advance(0.0)   # the 0 s linger (bible §12.2a V7)
 
 
 def test_evicting_a_hulk_leaves_its_namesake():
@@ -50,12 +54,12 @@ def test_evicting_a_hulk_leaves_its_namesake():
     new = _ship()
     pSet.AddObjectToSet(new, "A")
     # The dead hull still believes it belongs to the set.
-    old._containing_set = pSet
-    for i in range(ship_death.MAX_HULKS):
+    obj_members.set_containing_set(old, pSet)
+    for i in range(_h.DEATH_MAX_HULKS):
         other = _ship()
         pSet.AddObjectToSet(other, "H%d" % i)
         _kill(other)
-    assert all(e["ship"] is not old for e in ship_death._active)
+    assert all(e["ship"] is not old for e in ship_death.entries())
     assert pSet.GetObject("A") is new
 
 
@@ -65,6 +69,6 @@ def test_forget_drops_a_dying_ship():
     pSet.AddObjectToSet(ship, "A")
     ship_death.begin(ship)
     ship_death.forget(ship)
-    assert all(e["ship"] is not ship for e in ship_death._active)
-    ship_death.advance(ship_death.MAX_THROES_DURATION + 1.0)
+    assert all(e["ship"] is not ship for e in ship_death.entries())
+    ship_death.advance(MAX_THROES_DURATION + 1.0)
     assert not ship.IsDead()

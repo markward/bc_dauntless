@@ -10,31 +10,47 @@ checks them), so Dauntless authors them here:
   * the hull stays physically present — a collision still fires
     ET_CLOAKED_COLLISION.
 """
+from tests.helpers import sub_members as _sm
 import App
 
 from engine.appc.ships import ShipClass, ShipClass_Create
 
 # One set for shooter and target: the interim cross-set weapon guard
 # (system-frames Plan 2 Ruling 5) puts a setless target out of phaser range.
-_SHARED_SET = App.SetClass_Create()
+# A fresh one per test (the fixture below), and the ships are really ADDED
+# to it: a set reference with no list membership is a ship the sensor kernel
+# refuses to answer about (T20 slice 20k-c), which reads "not detectable".
+_SHARED_SET = None
 from engine.appc.subsystems import (
     PhaserSystem, PhaserBank, ShieldSubsystem, CloakingSubsystem,
 )
 from tests.helpers.subsystem_stage import tick_subsystem
+import pytest  # noqa: E402
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
+
+
+@pytest.fixture(autouse=True)
+def _fresh_shared_set():
+    global _SHARED_SET
+    _SHARED_SET = App.SetClass_Create()
+    yield
+    _SHARED_SET = None
 
 
 # ── shared setup (mirrors test_weapons_disabled_blocks_fire) ──────────────────
 
 def _bank(name):
     b = PhaserBank(name)
-    b._max_charge = 5.0
-    b._charge_level = 5.0
-    b._min_firing_charge = 3.0
-    b._max_damage = 1.0
-    b._max_damage_distance = 1000.0
-    b._max_condition = 100.0
-    b._condition = 100.0
-    b._disabled_percentage = 0.25
+    _sm.put(b, _max_charge=5.0)
+    _sm.put(b, _charge_level=5.0)
+    _sm.put(b, _min_firing_charge=3.0)
+    _sm.put(b, _max_damage=1.0)
+    _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0)
+    _sm.put(b, _condition=100.0)
+    _sm.put(b, _disabled_percentage=0.25)
     return b
 
 
@@ -42,11 +58,11 @@ def _cloak_ship():
     """Firing-ready PhaserSystem ship that also carries a cloaking device."""
     ship = ShipClass()
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
-    ship._containing_set = _SHARED_SET
+    _SHARED_SET.AddObjectToSet(ship, "shooter")
     sys_ = PhaserSystem("Phasers")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     for i in range(4):
         sys_.AddChildSubsystem(_bank(f"Bank{i}"))
@@ -60,7 +76,7 @@ def _target():
     from engine.appc.ships import ShipClass
     target = ShipClass()
     target.SetTranslateXYZ(0.0, 100.0, 0.0)
-    target._containing_set = _SHARED_SET
+    _SHARED_SET.AddObjectToSet(target, "target")
     return target
 
 
@@ -73,7 +89,7 @@ def test_cloaking_ship_cannot_fire():
     sys_.StartFiring(target=target)
     for i in range(4):
         assert sys_.GetWeapon(i).IsFiring() == 0
-    assert sys_._fire_held is False
+    assert _sm.get(sys_, '_fire_held') is False
 
 
 def test_engaging_cloak_stops_active_fire():
@@ -87,7 +103,7 @@ def test_engaging_cloak_stops_active_fire():
     ship.GetCloakingSubsystem().StartCloaking()
     for i in range(4):
         assert sys_.GetWeapon(i).IsFiring() == 0
-    assert sys_._fire_held is False
+    assert _sm.get(sys_, '_fire_held') is False
 
 
 def test_fully_cloaked_ship_cannot_fire():
@@ -96,7 +112,7 @@ def test_fully_cloaked_ship_cannot_fire():
     ship.GetCloakingSubsystem().InstantCloak()    # CLOAKED
     sys_.StartFiring(target=target)
     assert all(sys_.GetWeapon(i).IsFiring() == 0 for i in range(4))
-    assert sys_._fire_held is False
+    assert _sm.get(sys_, '_fire_held') is False
 
 
 def test_decloaked_ship_fires_normally():
@@ -190,9 +206,9 @@ def _sensor_ship():
     ship = ShipClass_Create("Galaxy")
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
-    sensors._disabled_percentage = 0.5
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
+    _sm.put(sensors, _disabled_percentage=0.5)
     sensors.SetBaseSensorRange(5000.0)
     ship.SetSensorSubsystem(sensors)
     return ship

@@ -11,12 +11,12 @@ from engine.appc.ai import PriorityListAI, ConditionalAI, PlainAI
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ai_fields
 
 
 def _reset_app_state():
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 @pytest.fixture(autouse=True)
@@ -41,8 +41,8 @@ def test_sweep_phasers_create_ai_returns_priority_list_with_two_children():
     assert isinstance(ai, PriorityListAI)
     assert ai.GetName() == "PriorityList"
     # _ais is a list of (priority, ai) tuples for PriorityListAI.
-    assert len(ai._ais) == 2
-    names = [child.GetName() for _prio, child in ai._ais]
+    assert len(ai_fields.attr(ai, "_ais")) == 2
+    names = [child.GetName() for _prio, child in ai_fields.attr(ai, "_ais")]
     assert "UseSideArcs" in names
     assert "PhaserSweep" in names
 

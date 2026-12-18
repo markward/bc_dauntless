@@ -1,9 +1,9 @@
-"""The native authored-mount lookup vs the Python it ports (native-combat
-posed parts, Task 3; spec
+"""The kernel's authored-mount lookup vs the C binding Python callers use
+(native-combat posed parts, Task 3; spec
 docs/superpowers/specs/2026-11-01-native-combat-posed-parts-design.md §4.4,
 map docs/reference/engine/native-combat/posed-parts-map.md §3.4 and R3).
 
-`part_severance.authored_mount_subsystem(ship, point)` is a first-match scan
+`_h.severance_authored_mount_subsystem(ship, point)` is a first-match scan
 of `combat._iter_subsystems` order (each top-level subsystem, then its
 `_children`) with a per-axis `abs(mount - point) <= 1e-5` test. Native walks
 the pushed `mount_order` with the same test
@@ -12,6 +12,8 @@ the pushed `mount_order` with the same test
 name reached before a match, or a target that is not a ShipClass: its
 mount order is never pushed). Seeded random.Random(20261101), 2,000 cases.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import importlib
 import math
 import random
@@ -37,7 +39,6 @@ from engine.appc import subsystems as ss  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.objects import DamageableObject  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 SEED = 20261101
 CASES = 2000
 EPS = 1e-5
@@ -72,8 +73,8 @@ def _ship(name, hardpoint, script, at=(0.0, 0.0, 0.0)):
 @pytest.fixture
 def scene():
     """A Bird of Prey (rigged) and a Galaxy (no rig), one set, native on."""
-    nc.configure(ON)
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._h.combat_live()
     pset = App.SetClass_Create()
     App.g_kSetManager.AddSet(pset, "native_authored_mount")
     bop = _ship("BoP1", "birdofprey", "ships.BirdOfPrey")
@@ -84,22 +85,22 @@ def scene():
     try:
         yield bop, galaxy
     finally:
-        part_severance.reset_ship(bop)
+        _h.severance_reset_ship(bop)
         physical_parents.clear_preview(LEAF)
         App.g_kSetManager.DeleteSet("native_authored_mount")
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"] if obj is not None else -1
+    return handle_of(obj) if obj is not None else -1
 
 
 def _row(obj):
     return _h.combat_dump(_slot(obj))
 
 
-def _python(ship, point):
-    """Python's answer as a handle: the subsystem's, or -1 for None."""
-    return _slot(part_severance.authored_mount_subsystem(ship, tuple(point)))
+def _binding(ship, point):
+    """The binding's answer as a handle: the subsystem's, or -1 for None."""
+    return _slot(_h.severance_authored_mount_subsystem(ship, tuple(point)))
 
 
 def _native(ship, point):
@@ -111,7 +112,7 @@ def _mounts(ship):
 
 
 def _set_pos(sub, p):
-    sub._position = TGPoint3(*p)
+    _sm.put(sub, _position=TGPoint3(*p))
 
 
 # ── The differential ─────────────────────────────────────────────────────────
@@ -174,7 +175,7 @@ def _offset(rng, mount):
     return tuple(rng.uniform(-10.0, 10.0) for _ in range(3)), kind
 
 
-def test_authored_mount_matches_python(scene):
+def test_authored_mount_matches_binding(scene):
     bop, galaxy = scene
     rng = random.Random(SEED)
     tally = {}
@@ -198,7 +199,7 @@ def test_authored_mount_matches_python(scene):
             mounts = _mounts(ship)
         _sub, mount = rng.choice(mounts)
         point, kind = _offset(rng, mount)
-        want = _python(ship, point)
+        want = _binding(ship, point)
         got = _native(ship, point)
         assert got == want, (case, kind, ship.GetName(), point)
         tally[kind] = tally.get(kind, 0) + 1
@@ -226,7 +227,7 @@ def test_authored_mount_matches_python(scene):
 def _system_with_children(ship):
     for sub in ship.GetSubsystems():
         if sub is not None and sub is not ship.GetHull() \
-                and getattr(sub, "_children", None):
+                and _sm.get(sub, '_children', None):
             return sub
     raise AssertionError("no subsystem with children")
 
@@ -234,9 +235,9 @@ def _system_with_children(ship):
 def test_parent_child_same_point_picks_parent(scene):
     bop, _galaxy = scene
     articulation.force_pose(bop, "cruise")
-    assert nc._posed_flag(bop) == 1
+    assert _h.part_posed_flag(bop) == 1
     parent = _system_with_children(bop)
-    child = parent._children[-1]
+    child = _sm.get(parent, '_children')[-1]
     shared = tuple(c for c in _mounts(bop)
                    if c[0] is parent)[0][1]
     _set_pos(child, shared)
@@ -244,16 +245,16 @@ def test_parent_child_same_point_picks_parent(scene):
     # the wrong pick would pose the offset differently.
     parent.GetProperty().SetPhysicalParent("left wing")
     child.GetProperty().SetPhysicalParent("left wing01")
-    nc.resolve_stale_part_slots([bop])
+    _h.part_resolve_stale([bop])
     slots = (_row(parent)["part_slot"], _row(child)["part_slot"])
     names = articulation.posed_part_names(bop)
     assert slots == (names.index("left wing"), names.index("left wing01"))
 
-    assert part_severance.authored_mount_subsystem(bop, shared) is parent
+    assert _h.severance_authored_mount_subsystem(bop, shared) is parent
     assert _native(bop, shared) == _slot(parent)
     # Within 1e-5 of both, still the parent.
     near = (shared[0] + 0.5e-5, shared[1], shared[2] - 0.5e-5)
-    assert _python(bop, near) == _native(bop, near) == _slot(parent)
+    assert _binding(bop, near) == _native(bop, near) == _slot(parent)
 
     # A child of an EARLIER system sharing a LATER top-level system's
     # point: the walk reaches the child first.
@@ -262,7 +263,7 @@ def test_parent_child_same_point_picks_parent(scene):
     later = tops[tops.index(parent) + 1]
     later_at = tuple(c for c in _mounts(bop) if c[0] is later)[0][1]
     _set_pos(child, later_at)
-    assert part_severance.authored_mount_subsystem(bop, later_at) is child
+    assert _h.severance_authored_mount_subsystem(bop, later_at) is child
     assert _native(bop, later_at) == _slot(child)
 
 
@@ -271,11 +272,11 @@ def test_parent_child_same_point_picks_parent(scene):
 def test_mount_order_change_is_pushed(scene):
     bop, galaxy = scene
     fresh = (123.25, -45.5, 6.75)
-    assert _python(galaxy, fresh) == _native(galaxy, fresh) == NO_MOUNT
+    assert _binding(galaxy, fresh) == _native(galaxy, fresh) == NO_MOUNT
     extra = ss.ShipSubsystem("Extra")
     _set_pos(extra, fresh)
     galaxy.GetPhaserSystem().AddChildSubsystem(extra)
-    assert _python(galaxy, fresh) == _native(galaxy, fresh) == _slot(extra)
+    assert _binding(galaxy, fresh) == _native(galaxy, fresh) == _slot(extra)
 
     # The ORDER is pushed, not just membership: a child added to the first
     # system at a later subsystem's point now wins.
@@ -287,7 +288,7 @@ def test_mount_order_change_is_pushed(scene):
     early = ss.ShipSubsystem("Early")
     _set_pos(early, last_at)
     first.AddChildSubsystem(early)
-    assert _python(bop, last_at) == _native(bop, last_at) == _slot(early)
+    assert _binding(bop, last_at) == _native(bop, last_at) == _slot(early)
 
     # A new top-level slot.
     cloak_at = (-77.0, 8.5, 0.125)
@@ -295,7 +296,7 @@ def test_mount_order_change_is_pushed(scene):
     _set_pos(cloak, cloak_at)
     assert _native(galaxy, cloak_at) == NO_MOUNT
     galaxy.SetCloakingSubsystem(cloak)
-    assert _python(galaxy, cloak_at) == _native(galaxy, cloak_at) \
+    assert _binding(galaxy, cloak_at) == _native(galaxy, cloak_at) \
         == _slot(cloak)
 
 
@@ -321,23 +322,23 @@ def test_unnamed_subsystem_before_a_match_asks(scene):
     assert _mounts(galaxy)[0][0] is first
     ghost_at = (31.5, 32.5, 33.5)
     ghost = _Unnamed(ghost_at)
-    first._children.insert(0, ghost)
-    nc.push_mount_order(galaxy)
+    _sm.put(first, _children=[ghost] + list(_sm.get(first, '_children')))    # a whole write
+    _h.part_push_mount_order(galaxy)
     order = _row(galaxy)["mount_order"]
     assert order[0] == _slot(first) and order[1] == ASK
 
     # A match before the unnamed entry: native answers.
-    assert _python(galaxy, first_at) == _native(galaxy, first_at) \
+    assert _binding(galaxy, first_at) == _native(galaxy, first_at) \
         == _slot(first)
     # The unnamed entry itself, a match after it, and no match at all
     # (the unnamed one might have matched): unknown, never None.
-    assert part_severance.authored_mount_subsystem(galaxy, ghost_at) \
+    assert _h.severance_authored_mount_subsystem(galaxy, ghost_at) \
         is ghost
     assert _native(galaxy, ghost_at) == ASK
     later_sub, later_at = _mounts(galaxy)[-1]
-    assert _python(galaxy, later_at) == _slot(later_sub)
+    assert _binding(galaxy, later_at) == _slot(later_sub)
     assert _native(galaxy, later_at) == ASK
-    assert _python(galaxy, (1e6, 1e6, 1e6)) == NO_MOUNT
+    assert _binding(galaxy, (1e6, 1e6, 1e6)) == NO_MOUNT
     assert _native(galaxy, (1e6, 1e6, 1e6)) == ASK
 
 
@@ -361,7 +362,7 @@ def test_unmatched_point_is_no_mount_and_bad_handle_raises(scene):
     with pytest.raises(ValueError):
         _h.combat_test_authored_mount(_slot(sub), (0.0, 0.0, 0.0))
     # Every mount order entry is walked: a point no mount claims is None.
-    assert _python(bop, (9e9, 0.0, 0.0)) == NO_MOUNT
+    assert _binding(bop, (9e9, 0.0, 0.0)) == NO_MOUNT
     assert _native(bop, (9e9, 0.0, 0.0)) == NO_MOUNT
     # The order is the iteration Python walks.
     assert _row(bop)["mount_order"] == [

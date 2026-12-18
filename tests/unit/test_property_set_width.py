@@ -44,8 +44,9 @@ def test_set_width_available_across_energy_weapon_hierarchy():
 def test_set_width_does_not_leak_to_data_bag():
     p = PhaserProperty("DorsalPhaser1")
     p.SetWidth(1.35)
-    leaks = [k for k in p._data.keys() if k[0] == "Width"]
-    assert leaks == [], f"SetWidth fell through to data-bag: {leaks}"
+    assert _typed(PhaserProperty, "SetWidth"), \
+        "SetWidth falls through to the data bag"
+    assert p.GetWidth() == 1.35
 
 
 def test_width_distinct_from_phaser_width():
@@ -57,3 +58,10 @@ def test_width_distinct_from_phaser_width():
     p.SetPhaserWidth(0.30)
     assert p.GetWidth() == 1.35
     assert p.GetPhaserWidth() == 0.30
+
+
+def _typed(cls, name):
+    """`name` resolves on the class to a C method of the property method
+    table (C runtime phase 2 Task 7), so a call never reaches the data bag
+    (TGModelProperty's catch-all answers only names the class lacks)."""
+    return type(getattr(cls, name, None)).__name__ == "method_descriptor"

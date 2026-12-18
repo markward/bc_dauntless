@@ -32,12 +32,14 @@ void set_covered(float covered) {
 
 float covered() { return g_covered; }
 
-void draw(int fb_width, int fb_height) {
-    if (g_covered <= 0.0f || fb_width <= 0 || fb_height <= 0) return;
+void draw(int fb_width, int fb_height) { draw(fb_width, fb_height, g_covered); }
+
+void draw(int fb_width, int fb_height, float covered) {
+    if (covered <= 0.0f || fb_width <= 0 || fb_height <= 0) return;
 
     // Per-bar height: covered is the TOTAL fraction, split across two bars.
     const int bar = static_cast<int>(
-        std::lround(static_cast<double>(g_covered) * 0.5 * fb_height));
+        std::lround(static_cast<double>(covered) * 0.5 * fb_height));
     if (bar <= 0) return;
 
     // Save the state we touch. ui_cef::composite() (which runs right after

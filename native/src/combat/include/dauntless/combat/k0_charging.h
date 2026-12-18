@@ -13,21 +13,23 @@
 
 // K0, the native charging kernel (native weapon state, Task 4).
 //
-// One tick of host_loop._advance_weapons in the per-tick model
-// (passive_weapons.step_every_weapon for every ship): each ship in list
+// One tick of host_loop._advance_weapons in the per-tick model (every weapon
+// of every ship; there is no weapon sleep since Stage 3b): each ship in list
 // order, its groups phaser -> pulse -> tractor -> torpedo, each group's
 // weapons by index, every weapon stepped -- `UpdateCharge` for phaser banks
-// and pulse cannons, `UpdateReload` (+ `ReloadTorpedo`) for torpedo tubes.
-// The passive awake list is never consulted (spec 2026-11-02-native-weapon-
-// state-design.md §4.3: stepping an at-rest weapon is a no-op, so the
-// per-tick model IS the reference). docs/reference/engine/native-combat/
-// weapon-state-map.md (WSM) §1.2-1.6 is the Python line by line; §6 D1-D11
-// the determinism rules every step keeps (operand order, py_min/py_max in
-// Python's argument order, NaN and -0.0 as Python).
+// and pulse cannons, the tube reload (the ported `UpdateReload` +
+// `ReloadTorpedo`) for torpedo tubes. No awake list exists (spec
+// 2026-11-02-native-weapon-state-design.md §4.3: stepping an at-rest weapon is
+// a no-op, so the per-tick model IS the reference; the frozen Python oracle's
+// runs are recorded in tests/fixtures/k0_kernel_vectors.json.gz).
+// docs/reference/engine/native-combat/weapon-state-map.md (WSM) §1.2-1.6 is
+// the Python line by line; §6 D1-D11 the determinism rules every step keeps
+// (operand order, py_min/py_max in Python's argument order, NaN and -0.0 as
+// Python).
 //
 // THE PURE STEPS. step_energy / step_pulse / step_tube read the mirror and
 // return the step's writes, in Python's order, and the effect it ends with
-// (K0Step::record: DEPLETE_STOP, RELOADED, WATCH or DONE) -- or a hand-back
+// (K0Step::record: DEPLETE_STOP, RELOADED, WATCH or DONE) -- or a refusal
 // reason, decided BEFORE anything is written (the whole step is computed
 // first, so a question the mirror cannot answer half-way through discards
 // the step). pulse_watch is the pulse cannon's last line
@@ -36,18 +38,13 @@
 //
 // THE SESSION. begin(ships, dt, now, ...) snapshots each ship's weapon
 // handles (the four group refs on the ship's Object row, then each group's
-// `_children`, raw: an index keeps its place); next() runs the walk to the
-// first thing only Python may do and returns it. Since combat fire events
-// (spec 2026-11-02-combat-fire-events §4.3) that is only:
-//   RUN_PYTHON    a ship or one weapon K0 does not stand in for (K0Reason):
-//                 Python steps it (`step_every_weapon(ship, dt)` for a ship;
-//                 `UpdateCharge(dt)` / `UpdateReload(dt)` for a weapon).
-//   DONE          the walk is over (its writes ride it); end() closes.
-// The walk stops AT a record, so no later weapon is stepped before Python has
-// run (plan ruling P1); the next next() reads the LIVE mirror again (a
-// handler's writes push to it). DEPLETE_STOP, RELOADED and WATCH are never
-// returned (their numbers are kept): what Python ran for them is logged
-// writes plus effect-queue entries (THE EFFECT QUEUE, below).
+// `_children`, raw: an index keeps its place); next() runs the whole walk
+// and returns DONE (its writes and entries ride it); end() closes. No Python
+// runs mid-walk (native App layer Stage 3b, spec 2026-11-13-native-app-
+// stage3b-weapons-design.md §4.1, our design): what the mirror cannot
+// represent is a REFUSAL (below), never a hand-back. DEPLETE_STOP, RELOADED
+// and WATCH are never returned (their numbers are kept): what Python ran for
+// them is logged writes plus effect-queue entries (THE EFFECT QUEUE, below).
 //
 // THE EFFECT QUEUE (spec 2026-11-02-combat-fire-events §4.1-4.3). The three
 // effects that only report or present are field writes plus a K0Entry, in
@@ -66,52 +63,57 @@
 //       follows it), then, when the watcher has checks (`_watch_checks >
 //       0`), WATCH(weapon, old, new) with old the mirrored `_watch_value`:
 //       delivery fires the checks crossed between them (ruling E3: the
-//       handler reads the committed value). A watcher the weapon does not
-//       own (`_watch_checks` -1, WATCH_ALWAYS) runs its own `_update`: the
-//       cannon is handed back whole (reason `watcher`) before any write.
+//       handler reads the committed value). The watcher is always the
+//       cannon's own (the C weapon_init makes and adopts it, ruling T10-2;
+//       `_watch_checks` is its check count, never negative).
 //       A native WATCH names the WEAPON: delivery finds its watcher then
 //       (`weapon._charge_watcher`), where Python's WATCH names the watcher
 //       object it was produced by -- the two differ only if a handler
 //       replaces the cannon's watcher between production and delivery.
-// Each entry rides the next record with the writes (K0Record::entries, a
-// view of the session's log like `writes`; its `at` places it after the
-// writes logged before it); the binding appends them to the combat effect
-// queue (combat_effect_queue.h, which this library does not link) once the
-// record's writes are applied. A throw drops the call's entries with its
-// writes. Python's own producers (a RUN_PYTHON weapon's StopFiring,
-// ReloadTorpedo, `_update`) append the same kinds inside the session's
-// deferral (native_combat.run_k0), so one emission order holds.
+// The entries ride the DONE record with the writes (K0Record::entries, a
+// view of the session's log like `writes`; each one's `at` places it after
+// the writes logged before it); the binding appends them to the combat
+// effect queue (combat_effect_queue.h, which this library does not link)
+// when the record returns (the weapon fields are owned by C++, so there
+// is no write to apply first). A throw from next() drops the call's
+// entries with its writes. The session runs inside the effect queue's deferral
+// (the K0 driver, native/src/host/kernel_drivers.cc), so one emission order holds.
 //
-// THE WRITE LOG. Every write is made in the mirror and logged (K0Write: the
-// step's K0FieldWrite on its handle): `_charge_level`, `_beam_on_countdown`,
+// THE WRITES (native App layer Stage 3b, spec 2026-11-13 §3.2; our design).
+// Every field K0 writes is owned by the mirror row: each write is made in
+// the mirror and NONE goes to Python (the binding applies none). THE TRACE:
+// a session built with `trace` true (the tests'; the process-wide
+// k0_session() never) also logs each write (K0Write: the step's
+// K0FieldWrite on its handle) as the record's `writes`. The fields:
+// `_charge_level`, `_beam_on_countdown`,
 // `_cooldown_remaining` (Float), `_depleted`, `_firing` (Flag, a bool),
 // `_num_ready` (Int), a stop's `_target = None` (Ref) and `_target_offset =
 // None` (Null), slot elements (Slot on `_reload_timers` /
 // `_reload_advanced_at`, in place) and the watcher value (Watcher:
 // `_charge_watcher._value`; the watcher is not mirrored, its value is, as
-// the weapon row's `_watch_value`). Plain data: no string, no
-// variant (the host's applier maps the Field to its interned name). Each
-// record carries the writes made since the previous record, as a VIEW of
-// the session's log: valid until the next next(), whose first act is to
-// clear it (the log keeps its storage across calls and sessions, so a
-// steady fight logs without allocating). A throw from next() (a protocol
-// error, or the weapon check throwing) undoes the writes it made but never
+// the weapon row's `_watch_value`, which owns the watcher's value). Plain
+// data: no string, no variant. A traced DONE record carries the walk's
+// writes as a VIEW of the session's log: valid until the next next(), whose
+// first act is to clear it. A throw from next() (a protocol
+// error, or the test seam throwing) undoes the writes it made but never
 // returned, in the mirror, and restores the session and the counters to
 // the state before the call. A slot list's undo is one snapshot per (tube,
 // list) per step, taken before its first element write.
 //
-// HAND-BACKS (RUN_PYTHON, counted by reason):
-//   per ship (decided at begin; a = the ship, group = index = -1):
+// REFUSALS (Counts::refusals, by reason; spec 2026-11-13 §4.4 K0 row). A
+// case the mirror cannot represent is refused with the do-nothing outcome
+// (our design, as fire control's k1_no_fire chose): that ship or weapon is
+// NOT charged or reloaded this tick -- nothing of it is written, no entry
+// is queued -- and the walk goes on to the next. None is reached in stock
+// play (Stage 3b Task 1 measured every one 0). Each reason is reported once
+// (K0Record::refused_new) so the driver logs one line per reason.
+//   per ship (decided at begin):
 //     no_row             the ship handle is -1 or names no Object row
 //     not_weapon_system  not a ShipClass row, or a group ref that is
 //                        unrepresentable (-2), gone, or not a weapon system
-//     audit / override / any reason the caller passes in `ship_handback`
-//   per weapon (decided at its turn, before any write of that weapon; a =
-//   the weapon handle, -2 when the mirror cannot name it):
+//   per weapon (decided at its turn, before any write of that weapon):
 //     stale_row          the handle's row is gone (dropped mid-walk)
-//     unknown_kind       a row of no weapon kind (Python dispatches by
-//                        isinstance; only it can tell)
-//     override           the weapon check answered true
+//     unknown_kind       a row of no weapon kind
 //     slot_heal          a tube whose slot list lengths disagree with
 //                        `_max_ready` (`_ensure_slots` rebinds them)
 //     power_level        a phaser bank's power level whose discharge entry is
@@ -122,21 +124,17 @@
 //     unrepresentable    anything else the mirror cannot answer (an
 //                        unnamed child, a property or ammo row it cannot
 //                        name)
-//     watcher            a pulse cannon whose charge watcher it does not own
-//                        (`_watch_checks` WATCH_ALWAYS: a subclass with its
-//                        own `_update`, another weapon's watcher)
 
 namespace dauntless::combat {
 
-// Record kinds, in combat_k0_kinds() order. Only DONE and RUN_PYTHON are
-// returned (THE EFFECT QUEUE); DEPLETE_STOP, RELOADED and WATCH name a pure
-// step's effect (K0Step::record) and keep their numbers.
+// Record kinds, in combat_k0_kinds() order. Only DONE is returned (THE
+// EFFECT QUEUE; Stage 3b deleted RUN_PYTHON, REFUSALS); DEPLETE_STOP,
+// RELOADED, WATCH and HOLD_STOP name a pure step's effect (K0Step::record).
 enum class K0Kind : int32_t {
     DONE = 0,
     DEPLETE_STOP,
     RELOADED,
     WATCH,
-    RUN_PYTHON,
     // A holding tractor beam's stop (TractorBeam.UpdateCharge: its parent
     // off or starved; fire control native only, M4), never returned: its
     // writes, then the beam's LOOP_STOP.
@@ -170,18 +168,15 @@ enum class K0Reason : int32_t {
     NotWeaponSystem,
     StaleRow,
     SlotHeal,
-    Override,
-    Audit,
     PowerLevel,
     Parent,
     Unrepresentable,
     UnknownKind,
-    Watcher,
     kCount
 };
-// The Python counter key: "no_row", "not_weapon_system",
-// "stale_row", "slot_heal", "override", "audit", "power_level", "parent",
-// "unrepresentable", "unknown_kind", "watcher".
+// The Python counter key (k0_refusals): "no_row", "not_weapon_system",
+// "stale_row", "slot_heal", "power_level", "parent", "unrepresentable",
+// "unknown_kind".
 const char* k0_reason_name(K0Reason r);
 
 // One write a pure step makes, before the session logs it. Ref: a handle
@@ -199,8 +194,9 @@ struct K0FieldWrite {
 };
 
 struct K0Step {
-    // Set: Python steps this weapon; `writes` is empty and `record` DONE.
-    std::optional<K0Reason> handback;
+    // Set: the weapon is refused (REFUSALS); `writes` is empty and `record`
+    // DONE.
+    std::optional<K0Reason> refusal;
     // DONE: no effect but the writes; else the effect the step ends with,
     // which the session queues (THE EFFECT QUEUE): DEPLETE_STOP (the stop's
     // writes are in `writes`; `loop_stop`: a LOOP_STOP follows them),
@@ -215,7 +211,7 @@ struct K0Step {
 // `_discharge_rate_per_second` is PhaserBank's table lookup) or, reached
 // through PulseWeapon.UpdateCharge, a pulse cannon (the mixin's
 // `_normal_discharge_rate`), or an idle tractor beam (TractorBeam's
-// `super().UpdateCharge(dt)`; a firing one hands back `tractor`). `weapon`
+// `super().UpdateCharge(dt)`; a holding one is its hold step). `weapon`
 // must be a live row of kind 5, 6 or 7.
 K0Step step_energy(const Mirror& m, int64_t weapon, double dt);
 
@@ -223,22 +219,25 @@ K0Step step_energy(const Mirror& m, int64_t weapon, double dt);
 // line: the cooldown, then the mixin. `weapon`: a live kind-6 row.
 K0Step step_pulse(const Mirror& m, int64_t weapon, double dt);
 
-// The watcher line on the mirror as it is now: the WatcherWrite of
+// The watcher line on the mirror as it is now: the Watcher write of
 // GetChargePercentage() (WS:2841: 0.0 if `_max_charge <= 0.0` else
 // `_charge_level / _max_charge`), and WATCH (from the mirrored
-// `_watch_value` to it) when the watcher has checks. A row gone or a
-// watcher not owned (`_watch_checks` < 0) hands back (stale_row, watcher).
+// `_watch_value` to it) when the watcher has checks. A row gone is
+// refused (stale_row).
 K0Step pulse_watch(const Mirror& m, int64_t weapon);
 
-// TorpedoTube.UpdateReload (WS:3589) and the ReloadTorpedo it calls
-// (WS:3652). `now` is the session's game clock. `tube`: a live kind-8 row.
+// The tube reload this ports: TorpedoTube.UpdateReload (WS:3589) and the
+// ReloadTorpedo it calls (WS:3652), whose runs are recorded in
+// tests/fixtures/k0_kernel_vectors.json.gz.
+// `now` is the session's game clock. `tube`: a live kind-8 row.
 K0Step step_tube(const Mirror& m, int64_t tube, double now);
 
-// Install (or, with an empty function, remove) the weapon check: (weapon
-// handle) -> true when Python must step that weapon (an override of a method
-// K0 stands in for, on the class or the instance; Task 5's guard). Called
-// once per weapon K0 would step natively, at its turn.
-using K0WeaponCheck = std::function<bool(int64_t weapon)>;
+// TEST SEAM (our design): called with each weapon's handle at its turn,
+// before its step. It may throw -- the undo tests' way to reach a throw
+// mid-walk, since nothing else in the walk throws once its rows are checked
+// -- and it can neither refuse nor hand back a weapon. The binding never
+// installs one.
+using K0StepHook = std::function<void(int64_t weapon)>;
 
 // One logged write: a pure step's write, made on `handle`.
 struct K0Write {
@@ -247,54 +246,35 @@ struct K0Write {
 };
 
 struct K0Record {
-    K0Kind kind = K0Kind::DONE;  // RUN_PYTHON or DONE (THE EFFECT QUEUE)
-    // RUN_PYTHON: the weapon (-2: the mirror cannot name it), or the ship
-    // for a whole-ship one.
-    int64_t a = -1;
-    // Where in the walk: the position in begin's ship list, the group (0
-    // phaser, 1 pulse, 2 tractor, 3 torpedo) and GetWeapon(index) in it as
-    // snapshotted at begin. A whole-ship RUN_PYTHON: group = index = -1.
-    // DONE: all -1.
-    int64_t ship_pos = -1;
-    int32_t group = -1;
-    int64_t index = -1;
-    std::optional<K0Reason> reason;  // RUN_PYTHON
-    // The writes since the previous record, in order: a view of the
-    // session's log, valid until its next next() (THE WRITE LOG).
+    K0Kind kind = K0Kind::DONE;  // always DONE (REFUSALS)
+    // The walk's writes, in order: a view of the session's log, valid until
+    // its next next() (THE WRITE LOG).
     std::span<const K0Write> writes;
-    // The queue entries since the previous record, in walk order, viewed
-    // the same way (THE EFFECT QUEUE).
+    // Its queue entries, in walk order, viewed the same way (THE EFFECT
+    // QUEUE).
     std::span<const K0Entry> entries;
+    // The K0Reasons refused for the first time since reset_counts (bit i:
+    // K0Reason i): the driver logs each once (REFUSALS).
+    uint32_t refused_new = 0;
 };
 
 class K0Session {
 public:
-    explicit K0Session(Mirror& m);
+    explicit K0Session(Mirror& m, bool trace = false);
     ~K0Session();
     K0Session(const K0Session&) = delete;
     K0Session& operator=(const K0Session&) = delete;
 
     // _advance_weapons(ships, dt) for one tick. `ships`: Object handles in
     // list order (-1: a ship with no row). `now`: the game clock every tube
-    // of this step reads (weapon_subsystems._game_time(), WSM D5).
-    // `ship_handback`: empty, or one entry per ship; a set entry hands that
-    // ship to Python whole with that reason (the caller's decisions: audit,
-    // a ship-level override ...). Throws std::logic_error when a session is
-    // open, std::invalid_argument for a `ship_handback` of the wrong length.
-    void begin(std::vector<int64_t> ships, double dt, double now,
-               std::vector<std::optional<K0Reason>> ship_handback = {});
+    // of this step reads (weapon_subsystems._game_time(), WSM D5). Throws
+    // std::logic_error when a session is open.
+    void begin(std::vector<int64_t> ships, double dt, double now);
 
-    // The next record. Throws std::logic_error when no session is open, it
-    // already returned DONE, or the previous record is being delivered.
+    // The whole walk: DONE. Throws std::logic_error when no session is open
+    // or it already returned DONE. (No write is delivered to Python since
+    // Stage 3b, so there is no delivery for a next() to re-enter.)
     K0Record next();
-
-    // THE DELIVERY. A record's `writes` view the session's log, which the
-    // next next() clears; the caller applying them runs Python (wake hooks,
-    // setters) that could call next() again. The caller marks the delivery,
-    // and a next() inside it throws std::logic_error with the log and the
-    // cursor untouched, so the delivery finishes on the writes it was given.
-    void set_delivering(bool on) { delivering_ = on; }
-    bool delivering() const { return delivering_; }
 
     // Close the session, which must have returned DONE.
     void end();
@@ -302,17 +282,19 @@ public:
     void abandon();
     bool open() const;
 
-    void set_weapon_check(K0WeaponCheck check) { check_ = std::move(check); }
+    void set_step_hook(K0StepHook hook) { hook_ = std::move(hook); }
 
     struct Counts {
         int64_t steps = 0;  // weapons stepped natively
         std::array<int64_t, static_cast<size_t>(K0Kind::kCount)> records{};
-        std::array<int64_t, static_cast<size_t>(K0Reason::kCount)>
-            python_reasons{};
+        // The refusals, by K0Reason (k0_refusals).
+        std::array<int64_t, static_cast<size_t>(K0Reason::kCount)> refusals{};
+        // The reasons already reported in a DONE's refused_new (bit i).
+        uint32_t refusals_reported = 0;
         int64_t logged_writes = 0;  // writes returned in records
         // Writes not logged because the mirror already held the value bit
         // for bit (phase 6 A2): only a pulse cannon's watcher line, whose
-        // Python value is always a float (FloatRangeWatcher stores
+        // value is always a float (the watcher's `_update` stores
         // float(new_value)) and mirrored on every commit (`_watch_value`).
         // A scalar field is never skipped here: Python may hold an int
         // where the kernel's write would store a float (the applier skips
@@ -340,8 +322,7 @@ private:
     std::unique_ptr<State> s_;  // null when no session is open
     std::unique_ptr<Log> log_;  // the write log and its undo, reused
     Counts counts_;
-    K0WeaponCheck check_;
-    bool delivering_ = false;
+    K0StepHook hook_;
 };
 
 // The process-wide session over mirror().

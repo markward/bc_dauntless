@@ -46,6 +46,8 @@ function _beBar(state) {
         + '<button' + (state.can_undo ? '' : ' disabled')
         + ' onclick="dauntlessEvent(\'bridge-emitters/undo\')">Undo</button>'
         + '<button onclick="dauntlessEvent(\'bridge-emitters/revert\')">Revert</button>'
+        + '<button title="Read this bridge\'s textures from disk again"'
+        + ' onclick="dauntlessEvent(\'bridge-emitters/refresh\')">Refresh</button>'
         + '<button' + (state.can_save ? '' : ' disabled')
         + ' onclick="dauntlessEvent(\'bridge-emitters/save\')">Save' + (state.dirty ? '*' : '')
         + '</button><span class="be-sep">|</span>'
@@ -164,11 +166,38 @@ function _beLightFields(l, i) {
     }
     return '<div class="be-row">'
         + '<button onclick="dauntlessEvent(\'bridge-emitters/light-place:' + i + '\')">Place here</button>'
-        + '<button onclick="dauntlessEvent(\'bridge-emitters/light-aim:' + i + '\')">Aim where I\'m looking</button>'
+        + '<button onclick="dauntlessEvent(\'bridge-emitters/light-aim-click:' + i + '\')">Aim at next click</button>'
         + '</div>'
         // HALF-angles from the axis; CEF OSR shows no tooltips, so say so.
         + _beNumberRow('inner half-angle°', a + 'inner_deg', l.inner_deg, 0.1)
-        + _beNumberRow('outer half-angle°', a + 'outer_deg', l.outer_deg, 0.1) + tail;
+        + _beNumberRow('outer half-angle°', a + 'outer_deg', l.outer_deg, 0.1) + tail
+        // Spots only (spec 2026-12-14-bridge-spot-texture-projection): the
+        // spot projects this object's texture over its outer cone; the two
+        // sliders show only while it does.
+        + '<div class="be-row"><label>Project texture</label>'
+        + '<input type="checkbox"' + (l.project ? ' checked' : '')
+        + ' onchange="dauntlessEvent(\'bridge-emitters/' + a + 'project:\' + (this.checked ? 1 : 0))">'
+        + '</div>'
+        + (l.project ? _beSlider('softness', a + 'project_soft',
+                                 l.project_soft === undefined ? 0.3 : l.project_soft, 1, 1)
+                       + _beRollSlider('rotation°', a + 'project_roll', l.project_roll || 0) : '');
+}
+
+// A projecting spot's rotation: -90..90 in whole degrees, the number shown;
+// the pencil swaps in a typed box like _beSlider's. Only a number ever
+// reaches the markup.
+function _beRollSlider(label, action, value) {
+    const v = Number(value) || 0;
+    const commit = ' onchange="dauntlessEvent(\'bridge-emitters/' + action + ':\' + this.value)"';
+    let html = '<div class="be-row"><label>' + _beEsc(label) + '</label>';
+    if (_beTyping[action]) {
+        html += '<input type="number" min="-90" max="90" step="1" value="' + v
+            + '" class="be-typed"' + commit + '>';
+    } else {
+        html += '<input type="range" min="-90" max="90" step="1" value="' + v + '"' + commit + '>'
+            + '<span class="be-value">' + v.toFixed(0) + '</span>';
+    }
+    return html + '<button class="be-pencil" onclick="_beToggleType(\'' + action + '\')">✎</button></div>';
 }
 
 function _beObjectTab(s) {
@@ -190,6 +219,12 @@ function _beObjectTab(s) {
                          'light-remove:' + i, _beLightFields(l, i));
     });
     html += _beAddLight();
+    // Overhead shadow (spec 2026-12-16-bridge-overhead-shadow §5.4): ticked,
+    // this object is left out of the bridge's overhead shadow.
+    html += '<div class="be-row be-shadow-row"><label>Casts no shadow</label>'
+        + '<input type="checkbox"' + (s.no_shadow === true ? ' checked' : '')
+        + ' onchange="dauntlessEvent(\'bridge-emitters/no-shadow:\' + (this.checked ? 1 : 0))">'
+        + '</div>';
     return html;
 }
 
@@ -206,11 +241,12 @@ function _beToggleType(action) {
 
 // One slider row. `top` is the slider's end (typing may go past it, to
 // what Python clamps); `max` caps the typed box when set; `extra` follows
-// (source label, ×); a disabled row (a map wins) has no pencil.
-function _beSlider(label, action, value, top, max, extra, disabled) {
+// (source label, ×); a disabled row (a map wins) has no pencil; `lead`
+// sits between the label and the slider (the room light's colour swatch).
+function _beSlider(label, action, value, top, max, extra, disabled, lead) {
     const v = Number(value);
     const commit = ' onchange="dauntlessEvent(\'bridge-emitters/' + action + ':\' + this.value)"';
-    let html = '<div class="be-row"><label>' + _beEsc(label) + '</label>';
+    let html = '<div class="be-row"><label>' + _beEsc(label) + '</label>' + (lead || '');
     if (_beTyping[action] && !disabled) {
         html += '<input type="number" min="0"' + (max !== null ? ' max="' + max + '"' : '')
             + ' step="0.01" value="' + v.toFixed(2) + '" class="be-typed"' + commit + '>';
@@ -390,6 +426,7 @@ function _beMountWheels(state) {
 // destroys the focused field mid-edit), nor while a colour wheel is dragging.
 function _beEditingInDock(root) {
     if (_beWheels.some(function (w) { return w.dragging; })) return true;
+    if (_beRoomWheel && _beRoomWheel.dragging) return true;
     const a = document.activeElement;
     if (!a || !root.contains || !root.contains(a)) return false;
     if (a.tagName === 'TEXTAREA' || a.isContentEditable) return true;
@@ -402,6 +439,74 @@ function _beEditingInDock(root) {
 // (it needs the click region); rows reuse the slider + pencil rows.
 const _BE_STATE_NAMES = {offline: 'Power offline', green: 'Green', yellow: 'Yellow',
                          red: 'Red', special: 'Special'};
+
+// Room colour per status (spec 2026-12-16): each row has a swatch; a click
+// opens the colour wheel under that row, one at a time. Which row is open is
+// page-side state (Python re-sends the payload on every change). The wheel
+// commits once, on release (one undo step); the swatch follows live.
+let _beRoomWheelOpen = null;
+var _beRoomWheel = null;
+
+function _beToggleRoomWheel(state) {
+    _beRoomWheelOpen = _beRoomWheelOpen === state ? null : state;
+    if (_beLast) setBridgeEmitters(_beLast);
+}
+
+function _beRoomColour(r) {
+    const c = Array.isArray(r.colour) && r.colour.length === 3 ? r.colour : [1, 1, 1];
+    return c.map(function (v) { return Math.max(0, Math.min(1, Number(v) || 0)); });
+}
+
+function _beCssRgb(rgb) {
+    return 'rgb(' + rgb.map(function (c) {
+        return Math.round(Math.max(0, Math.min(1, c)) * 255);
+    }).join(',') + ')';
+}
+
+// Swatch and its × share one fixed-width lead, so the sliders stay aligned.
+function _beRoomSwatch(r) {
+    return '<span class="be-room-colour"><button id="be-room-swatch-' + r.state + '"'
+        + ' class="be-room-swatch' + (_beRoomWheelOpen === r.state ? ' active' : '') + '"'
+        + ' title="Room colour" style="background: ' + _beCssRgb(_beRoomColour(r)) + '"'
+        + ' onclick="_beToggleRoomWheel(\'' + r.state + '\')"></button>'
+        + (r.colour_source === 'bridge'
+            ? '<button class="be-clear" title="Back to white"'
+              + ' onclick="dauntlessEvent(\'bridge-emitters/room-colour-clear:'
+              + r.state + '\')">×</button>'
+            : '') + '</span>';
+}
+
+function _beMountRoomWheel(st) {
+    _beRoomWheel = null;
+    if (!st || !st.open || _beRoomWheelOpen === null || typeof ColourWheel === 'undefined') return;
+    const state = _beRoomWheelOpen;
+    const row = (st.room_light || []).filter(function (r) { return r.state === state; })[0];
+    const canvas = document.getElementById('be-room-wheel-' + state);
+    if (!row || !canvas || !canvas.getContext) return;
+    const swatch = document.getElementById('be-room-swatch-' + state);
+    _beRoomWheel = new ColourWheel(canvas, colourRgbToHs(_beRoomColour(row)), function (hs, final) {
+        const rgb = colourHsToRgb(hs.hue, hs.sat);
+        if (swatch) swatch.style.background = _beCssRgb(rgb);
+        if (final) dauntlessEvent('bridge-emitters/room-colour:' + state + ':'
+            + rgb.map(function (c) { return c.toFixed(4); }).join(','));
+    });
+}
+
+// Overhead shadow strength (spec 2026-12-16-bridge-overhead-shadow §5.4): a
+// typed number, 0 (off) to 2, committed on `change`; × (back to the default)
+// shows only while the bridge sets its own. Only a number reaches the markup.
+function _beShadowRow(st) {
+    let v = Number(st.shadow);
+    if (typeof st.shadow !== 'number' || !isFinite(v)) v = 1;
+    v = Math.max(0, Math.min(2, v));
+    return '<div class="be-row be-shadow-row"><label>Overhead shadow</label>'
+        + '<input type="number" min="0" max="2" step="0.1" value="' + v + '"'
+        + ' onchange="dauntlessEvent(\'bridge-emitters/shadow:\' + this.value)">'
+        + (st.shadow_set === true
+            ? '<button class="be-clear" title="Back to the default"'
+              + ' onclick="dauntlessEvent(\'bridge-emitters/shadow-clear\')">×</button>'
+            : '') + '</div>';
+}
 
 function _beSettingsHtml(st) {
     st = st || {};
@@ -421,9 +526,12 @@ function _beSettingsHtml(st) {
                       + r.state + '\')">×</button>'
                     : '') + '</span>';
             html += _beSlider(_BE_STATE_NAMES[r.state] || r.state, 'room:' + r.state, r.value,
-                              2, 4, tail, false);
+                              2, 4, tail, false, _beRoomSwatch(r));
+            if (_beRoomWheelOpen === r.state)
+                html += '<div class="be-row be-room-wheel"><canvas id="be-room-wheel-' + r.state
+                    + '" width="120" height="120"></canvas></div>';
         });
-        html += '</div></div>';
+        html += '</div>' + _beShadowRow(st) + '</div>';
     }
     return html + '<button class="be-cog' + (st.open ? ' active' : '') + '"'
         + ' onclick="dauntlessEvent(\'bridge-emitters/settings-toggle\')">⚙</button>';
@@ -436,6 +544,7 @@ function setBridgeEmitters(state) {
     if (!state || state.visible !== true) {
         root.style.display = 'none';
         _beWheels = [];          // a hidden panel holds no drag
+        _beRoomWheel = null;
         return;
     }
     const bar = document.getElementById('be-bar');
@@ -452,7 +561,10 @@ function setBridgeEmitters(state) {
     if (dock) dock.style.display = state.selected ? 'flex' : 'none';
     root.className = state.selected ? 'dev-only be-has-dock' : 'dev-only';
     const settings = document.getElementById('be-settings');
-    if (settings && !_beEditingInDock(root)) settings.innerHTML = _beSettingsHtml(state.settings);
+    if (settings && !_beEditingInDock(root)) {
+        settings.innerHTML = _beSettingsHtml(state.settings);
+        _beMountRoomWheel(state.settings);
+    }
     const body = document.getElementById('bridge-emitters-body');
     if (body && state.selected && !_beEditingInDock(root)) {
         body.innerHTML = _beDockHtml(state);

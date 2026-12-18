@@ -31,7 +31,7 @@
 
 ## Review Focus
 
-1. **A blocker that is also a firing ship's own target elsewhere.** Its mirror row is reused by two contacts in one step. The pulse on it must land in walk order, the same as two banks on one target do today. Covered by Task 5 `test_two_banks_one_blocker_native_equals_python`.
+1. **A blocker that is also a firing ship's own target elsewhere.** Its mirror row is reused by two contacts in one step. The pulse on it must land in walk order, the same as two banks on one target do today. Covered by Task 5 `test_two_banks_one_blocker_holds_its_recording`.
 2. **A blocker that dies mid-step** (an earlier pulse kills it). Later banks this step must not block on a dead object: `IsDead()` / `_dead` is read live per candidate, never cached. Covered by Task 2 `test_dead_blocker_stops_blocking_same_step`.
 3. **A beam fired from inside another ship's bubble** (escort hugging the shooter). `shield_bubble_entry` returns None when the origin is inside. The candidate then falls to the mesh rule and must not block on the bubble. Covered by Task 1 `test_emitter_inside_candidate_bubble_uses_mesh_only`.
 4. **Player's beam blocked by a friendly in a mission with friendly fire armed.** It must count exactly once per pulse, never per frame: resting contacts raise no `WeaponHitEvent`. Covered by Task 2 `test_friendly_fire_counts_pulses_not_frames`.
@@ -186,9 +186,9 @@
   - Pinning: CONTACT already pins its `target` handle, which is now the blocker.
 
 - [ ] **Step 1: Write the failing tests** in `tests/unit/test_native_k2_blocker.py`, modelled on `tests/unit/test_native_k2_dispatch.py`'s fixtures. Headless, the native trace never hits, so use shielded blockers with seeded hull boxes and planets with no instance. Each test runs the same seeded scene twice, native (`_switch` True) and Python (`_switch` False), and compares, with `==`, the ordered list of `(event destination id, firing object id, damage)` from captured `ET_WEAPON_HIT`s plus every ship's shield and hull totals:
-  - `test_shielded_blocker_native_equals_python`
-  - `test_planet_blocker_native_equals_python`
-  - `test_two_banks_one_blocker_native_equals_python`: two shooters' beams cross one blocker in the same step.
+  - `test_shielded_blocker_holds_its_recording`
+  - `test_planet_blocker_holds_its_recording`
+  - `test_two_banks_one_blocker_holds_its_recording`: two shooters' beams cross one blocker in the same step.
   - `test_blocker_ask_path`: make one candidate unanswerable natively (a non-ShipClass object with a real `GetShields`, the case `feed_shields_block` skips). Native still equals Python, and `native_combat.counts()` shows the `blocker` ASK was taken (follow how the dispatch tests read ASK counts).
   - `test_no_blocker_records_unchanged`: with no blocker in the line, the record stream equals the pre-change stream (compare against `first_blocker` monkeypatched in the binding-free sense: run once with the blocker ship moved far off the line).
 - [ ] **Step 2: Run** `uv run pytest tests/unit/test_native_k2_blocker.py -q`. Expected: FAIL.

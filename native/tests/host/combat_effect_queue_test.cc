@@ -112,7 +112,35 @@ TEST_F(EffectQueueTest, DamageKindsFollowTheWeaponKindsInOrder) {
               static_cast<int>(EffectKind::SPAWN) + 1);
     EXPECT_STREQ(dauntless::host::effect_kind_name(EffectKind::TRACTOR_STOPPED),
                  "TRACTOR_STOPPED");
-    const int first = static_cast<int>(EffectKind::TRACTOR_STOPPED) + 1;
+    // The subsystem stage's seven kinds sit between the tractor events and
+    // the damage kinds (Stage 3a).
+    const char* stage[] = {"SHIELD_CROSS", "BATTERY_CROSS", "BREACH",
+                           "DECLOAK", "CLOAK_DONE", "REPAIR_CANNOT",
+                           "REPAIR_DONE"};
+    const int stage_first = static_cast<int>(EffectKind::TRACTOR_STOPPED) + 1;
+    for (int i = 0; i < 7; ++i)
+        EXPECT_STREQ(dauntless::host::effect_kind_name(
+                         static_cast<EffectKind>(stage_first + i)),
+                     stage[i]);
+    // The nebula tracker's four kinds follow them (Stage 4d Task 1).
+    const char* nebula[] = {"NEB_ENTER", "NEB_ENV", "NEB_EXIT",
+                            "NEB_RESTORE"};
+    const int nebula_first = stage_first + 7;
+    for (int i = 0; i < 4; ++i)
+        EXPECT_STREQ(dauntless::host::effect_kind_name(
+                         static_cast<EffectKind>(nebula_first + i)),
+                     nebula[i]);
+    // Then the radiation driver's one (Task 2).
+    EXPECT_STREQ(dauntless::host::effect_kind_name(
+                     static_cast<EffectKind>(nebula_first + 4)),
+                 "RAD_ENV");
+    // Then the defensive-cloak controller's three (Task 3).
+    const char* cloak[] = {"CLOAK_BEGIN", "DECLOAK_BEGIN", "DEF_LOG"};
+    for (int i = 0; i < 3; ++i)
+        EXPECT_STREQ(dauntless::host::effect_kind_name(
+                         static_cast<EffectKind>(nebula_first + 5 + i)),
+                     cloak[i]);
+    const int first = nebula_first + 8;
     ASSERT_EQ(static_cast<int>(EffectKind::kCount), first + 7);
     for (int i = 0; i < 7; ++i)
         EXPECT_STREQ(dauntless::host::effect_kind_name(
@@ -133,6 +161,17 @@ TEST_F(EffectQueueTest, TheDamageKindsHaveFrozenOperandLayouts) {
     EXPECT_STREQ(effect_kind_operands(EffectKind::REPAIR_ADD), "R");
     EXPECT_STREQ(effect_kind_operands(EffectKind::ZERO_CROSS), "RRBH");
     EXPECT_STREQ(effect_kind_operands(EffectKind::SPLASH), "R");
+    // The nebula tracker's (Stage 4d Task 1).
+    EXPECT_STREQ(effect_kind_operands(EffectKind::NEB_ENTER), "RRBDD");
+    EXPECT_STREQ(effect_kind_operands(EffectKind::NEB_ENV), "RR");
+    EXPECT_STREQ(effect_kind_operands(EffectKind::NEB_EXIT), "RR");
+    EXPECT_STREQ(effect_kind_operands(EffectKind::NEB_RESTORE), "R");
+    // The radiation driver's (Task 2).
+    EXPECT_STREQ(effect_kind_operands(EffectKind::RAD_ENV), "RDD");
+    // The defensive-cloak controller's (Task 3).
+    EXPECT_STREQ(effect_kind_operands(EffectKind::CLOAK_BEGIN), "R");
+    EXPECT_STREQ(effect_kind_operands(EffectKind::DECLOAK_BEGIN), "R");
+    EXPECT_STREQ(effect_kind_operands(EffectKind::DEF_LOG), "RID");
     EXPECT_STREQ(effect_kind_operands(EffectKind::HIT_PRESENT),
                  "RHBDDDBDDDDRDDDIIDBBBBDDDBDDDBDDBBD");
     EXPECT_STREQ(effect_kind_operands(EffectKind::WEAPON_HIT),
@@ -189,7 +228,7 @@ TEST_F(EffectQueueTest, AnOperandOfTheWrongTypeDoesNotMatchTheLayout) {
     EXPECT_FALSE(effect_operands_match(EffectKind::COND_WATCH, wrong));
     EXPECT_FALSE(effect_operands_match(EffectKind::COND_WATCH,
                                        std::span(ok, 3)));
-    // R: a handle, or an object a rebind left; H: an object, or -1.
+    // R: a handle, or an object (the check takes one); H: an object, or -1.
     EffectOperand rebound[4] = {obj, i, d, d};
     EXPECT_TRUE(effect_operands_match(EffectKind::COND_WATCH, rebound));
     EffectOperand none = h;
@@ -222,51 +261,6 @@ TEST_F(EffectQueueTest, TheCodeTableNamesEveryCode) {
               static_cast<int>(HitWeapon::COLLISION));
     EXPECT_EQ(codes["WEAPON_HIT_NON_WEAPON"], -1);
     EXPECT_EQ(codes["WEAPON_HIT_TRACTOR_BEAM"], 2);
-}
-
-// A row dropped while its kernel entries wait (native_combat._drop: a value
-// the mirror cannot hold): every pending NATIVE operand naming that handle
-// becomes the object, one reference taken per operand, so the entry is
-// still delivered. Object entries and other handles are left alone.
-TEST_F(EffectQueueTest, RebindTurnsAHandleIntoTheObject) {
-    std::vector<void*> acquired;
-    static std::vector<void*>* seen = nullptr;
-    seen = &acquired;
-    auto acquire = [](void* p) -> void* {
-        seen->push_back(p);
-        return p;
-    };
-    void* objs[] = {&b};
-    q.append_native(EffectKind::TORPEDO_RELOAD, std::int64_t{5});
-    q.append_native(EffectKind::WATCH, std::int64_t{5}, 0.5, 0.25);
-    q.append_native(EffectKind::WEAPON_FIRED, std::int64_t{6},
-                    std::int64_t{5});
-    q.append_objects(EffectKind::LOOP_STOP, objs);
-    q.append_native(EffectKind::FIRE_SOUND, std::int64_t{6});
-    EXPECT_EQ(q.rebind(5, &a, acquire), 3u);
-    EXPECT_EQ(acquired, (std::vector<void*>{&a, &a, &a}));
-    std::vector<EffectEntry> out = q.take();
-    ASSERT_EQ(out.size(), 5u);
-    EXPECT_TRUE(out[0].native);
-    EXPECT_EQ(out[0].ops[0].type, EffectOperand::Type::Object);
-    EXPECT_EQ(out[0].ops[0].object, &a);
-    EXPECT_EQ(out[1].ops[0].type, EffectOperand::Type::Object);
-    EXPECT_EQ(out[1].ops[1].type, EffectOperand::Type::Number);
-    EXPECT_EQ(out[1].ops[1].number, 0.5);
-    EXPECT_EQ(out[2].ops[0].type, EffectOperand::Type::Handle);
-    EXPECT_EQ(out[2].ops[0].handle, 6);
-    EXPECT_EQ(out[2].ops[1].type, EffectOperand::Type::Object);
-    EXPECT_EQ(out[3].ops[0].object, &b);
-    EXPECT_EQ(out[4].ops[0].handle, 6);
-    // A NONE operand (-1) is never a row: never rebound.
-    q.append_native(EffectKind::WEAPON_FIRED, std::int64_t{6},
-                    std::int64_t{-1});
-    EXPECT_EQ(q.rebind(-1, &a, acquire), 0u);
-    // A rebound operand is released by clear like any object.
-    q.append_native(EffectKind::TORPEDO_RELOAD, std::int64_t{8});
-    EXPECT_EQ(q.rebind(8, &c, acquire), 1u);
-    q.clear();
-    EXPECT_EQ(g_released, (std::vector<void*>{&c}));
 }
 
 // A launch's SPAWN (spec 2026-11-02-combat-launch-deferral §4.1): a kernel

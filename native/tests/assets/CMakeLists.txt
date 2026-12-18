@@ -3,6 +3,7 @@ add_executable(assets_tests
     cpu/header_compile_test.cc
     cpu/animation_build_test.cc
     cpu/cache_test.cc
+    cpu/cache_reload_test.cc
     cpu/material_build_test.cc
     cpu/mesh_build_test.cc
     cpu/mesh_fix_parse_test.cc
@@ -11,6 +12,7 @@ add_executable(assets_tests
     cpu/mesh_fix_texture_test.cc
     cpu/mesh_fix_smoothing_test.cc
     cpu/mesh_fix_flipbook_test.cc
+    cpu/mesh_fix_added_shape_test.cc
     cpu/gltf_load_test.cc
     cpu/hull_source_test.cc
     cpu/model_build_test.cc
@@ -41,6 +43,7 @@ add_executable(assets_tests
     gpu/model_compose_gpu_test.cc
     gpu/gltf_model_test.cc
     gpu/texture_upload_test.cc
+    gpu/deferred_upload_test.cc
 )
 
 target_link_libraries(assets_tests

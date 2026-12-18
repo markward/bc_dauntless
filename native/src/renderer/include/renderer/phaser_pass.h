@@ -25,9 +25,12 @@ public:
     /// visible — used by the Ship Property Viewer overlay so strips/arcs read
     /// through the hologram hull). Defaults to true (gameplay beams occlude
     /// behind geometry as before).
+    /// `now` scrolls the beam texture: the packet's draw_now (never the
+    /// live render clock, which main advances while the render thread draws).
     void render(const std::vector<PhaserBeamDescriptor>& beams,
                 const scenegraph::Camera& camera,
                 Pipeline& pipeline,
+                double now,
                 bool depth_test = true);
 
 private:

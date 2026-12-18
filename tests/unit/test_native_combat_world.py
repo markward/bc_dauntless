@@ -8,6 +8,7 @@ Every structure is written through its PUBLIC API and read back with
 combat_dump / combat_dump_globals. Floats are compared by float.hex(): no
 tolerance.
 """
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -23,8 +24,9 @@ pytestmark = pytest.mark.skipif(
 
 from engine.appc import contact_index  # noqa: E402
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import ship_members
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 ZERO = (0.0, 0.0, 0.0)
 
 
@@ -36,7 +38,7 @@ def _switch():
 
 
 def _slot(obj):
-    return obj.__dict__["_nslot"]
+    return handle_of(obj)
 
 
 def _dump(obj):
@@ -61,34 +63,79 @@ def _set(name=None):
 # ── Set membership ───────────────────────────────────────────────────────────
 
 def test_set_ship_order_matches_contact_index():
-    nc.configure(ON)
+    nc.configure({})
     pSet = _set("world_order")
     a, b, c = (App.ShipClass_Create(n) for n in ("A", "B", "C"))
     for ship in (a, b, c):
         pSet.AddObjectToSet(ship, ship.GetName())
-    assert _dump(pSet)["ships"] == _slots(contact_index.ships_in(pSet))
+    assert _dump(pSet)["ships"] == _slots(_h.set_index_ships(pSet))
     assert _dump(pSet)["ships"] == _slots([a, b, c])
 
     pSet.RemoveObjectFromSet("A")
-    assert _dump(pSet)["ships"] == _slots(contact_index.ships_in(pSet))
+    assert _dump(pSet)["ships"] == _slots(_h.set_index_ships(pSet))
     pSet.AddObjectToSet(a, "A")                 # re-added: now last
-    assert _dump(pSet)["ships"] == _slots(contact_index.ships_in(pSet))
+    assert _dump(pSet)["ships"] == _slots(_h.set_index_ships(pSet))
     assert _dump(pSet)["ships"] == _slots([b, c, a])
     pSet.DeleteObjectFromSet("C")
-    assert _dump(pSet)["ships"] == _slots(contact_index.ships_in(pSet))
+    assert _dump(pSet)["ships"] == _slots(_h.set_index_ships(pSet))
     assert _dump(pSet)["ships"] == _slots([b, a])
 
     contact_index.forget_set(pSet)
-    assert _dump(pSet)["ships"] == [] == list(contact_index.ships_in(pSet))
+    assert _dump(pSet)["ships"] == [] == list(_h.set_index_ships(pSet))
     pSet.AddObjectToSet(c, "C")
     assert _dump(pSet)["ships"] == _slots([c])
     contact_index.reset()
     assert _dump(pSet)["ships"] == []
 
 
+def _list_entry(obj) -> int:
+    """The deleted native_combat._list_entry, frozen (T20 slice 20-I3b):
+    the Object handle, or -2 for an object the mirror cannot name."""
+    t = _h.handle_of(obj)
+    if t is None or (t >> nc._KIND_SHIFT) != nc._kind("Object"):
+        return nc.REF_UNREPRESENTABLE
+    return t
+
+
+def test_set_row_lists_equal_contact_index_after_add_remove_kill():
+    """A set's record ships and nebulae lists are exactly
+    _h.set_index_ships / _h.set_index_nebulae (the order occlusion
+    iterates) after every membership change: add, remove, delete (the kill path) and a
+    row-less member (-2, keeping its place). What the deleted mirror
+    audit's set check compared (T20 slice 20-A)."""
+    nc.configure({})
+    pSet = _set("world_lists")
+
+    def check():
+        row = _dump(pSet)
+        assert row["ships"] == [_list_entry(o) for o in
+                                _h.set_index_ships(pSet)]
+        assert row["nebulae"] == [_list_entry(o) for o in
+                                  _h.set_index_nebulae(pSet)]
+        return row
+
+    a, b, c = (App.ShipClass_Create(n) for n in ("LA", "LB", "LC"))
+    n1 = App.MetaNebula_Create(0.1, 0.2, 0.3, 50.0, 0.4)
+    n2 = App.MetaNebula_Create(0.1, 0.2, 0.3, 50.0, 0.4)
+    for obj, name in ((a, "LA"), (n1, "N1"), (b, "LB"), (c, "LC"),
+                      (n2, "N2")):
+        pSet.AddObjectToSet(obj, name)
+        check()
+    assert check()["nebulae"] == _slots([n1, n2])
+    pSet.RemoveObjectFromSet("LA")
+    check()
+    pSet.RemoveObjectFromSet("N1")
+    assert check()["nebulae"] == _slots([n2])
+    pSet.AddObjectToSet(a, "LA")
+    pSet.DeleteObjectFromSet("LB")
+    assert check()["ships"] == _slots([c, a])
+    forget_row(c)
+    assert check()["ships"] == [nc.REF_UNREPRESENTABLE, _slot(a)]
+
+
 def test_containing_set_is_the_set_handle():
     """Sets register at SetClass init, so an object in a set names it."""
-    nc.configure(ON)
+    nc.configure({})
     pSet = _set("world_containing")
     ship = App.ShipClass_Create("Contained")
     pSet.AddObjectToSet(ship, "Contained")
@@ -98,24 +145,27 @@ def test_containing_set_is_the_set_handle():
 
 
 def test_a_dropped_ship_reads_unrepresentable_in_its_set_list():
-    """A ship whose row was dropped (an unencodable value) stays in the
-    Python bucket: the set list keeps its place with -2, never shortens."""
-    nc.configure(ON)
+    """A ship with no row (row-less via forget_rows (3e Task 6): since
+    Stage 3e nothing in the engine takes a row away) stays in the set: the
+    set list keeps its place with -2, never shortens."""
+    nc.configure({})
     pSet = _set("world_dropped")
     a, b = App.ShipClass_Create("DA"), App.ShipClass_Create("DB")
     pSet.AddObjectToSet(a, "DA")
     pSet.AddObjectToSet(b, "DB")
-    a._radius = "not a float"                   # drops a's row
-    assert "_nslot" not in a.__dict__
+    forget_row(a)
+    assert handle_of(a) is None
     assert _dump(pSet)["ships"] == [-2, _slot(b)]
 
 
 def test_a_dropped_set_reads_unrepresentable_on_its_members():
-    nc.configure(ON)
+    """A set with no row (row-less via forget_rows) reads -2 on its
+    members."""
+    nc.configure({})
     pSet = _set("world_dropped_set")
     ship = App.ShipClass_Create("Member")
     pSet.AddObjectToSet(ship, "Member")
-    nc._drop(pSet)
+    forget_row(pSet)
     assert _dump(ship)["_containing_set"] == -2
 
 
@@ -123,7 +173,7 @@ def test_a_dropped_set_reads_unrepresentable_on_its_members():
 
 def test_nebula_spheres_and_seed():
     from engine.appc.nebula import DEFAULT_FBM_DIALS
-    nc.configure(ON)
+    nc.configure({})
     neb = App.MetaNebula_Create(0.5, 0.5, 0.5, 100.0, 0.6)
     row = _dump(neb)
     assert row["is_meta_nebula"] == 1
@@ -150,11 +200,11 @@ def test_nebula_spheres_and_seed():
     early.AddNebulaSphere(500, 600, 700, 10)
     assert _hex(_dump(early)["_seed"]) == _hex(s0)
 
-    # In a set: the nebula list follows contact_index.nebulae_in.
+    # In a set: the nebula list follows _h.set_index_nebulae.
     pSet = _set("world_nebula")
     pSet.AddObjectToSet(neb, "Neb")
     pSet.AddObjectToSet(early, "Early")
-    assert _dump(pSet)["nebulae"] == _slots(contact_index.nebulae_in(pSet))
+    assert _dump(pSet)["nebulae"] == _slots(_h.set_index_nebulae(pSet))
     assert _dump(pSet)["nebulae"] == _slots([neb, early])
     pSet.RemoveObjectFromSet("Neb")
     assert _dump(pSet)["nebulae"] == _slots([early])
@@ -173,7 +223,7 @@ def _python_frame(pSet):
 
 def test_frame_follows_mark_mapped_and_rename():
     from engine.systems import profile, region_hooks
-    nc.configure(ON)
+    nc.configure({})
     pSet = _set()
     row = _dump(pSet)
     assert (row["mapped"], row["profile"]) == (0, -1)
@@ -191,7 +241,7 @@ def test_frame_follows_mark_mapped_and_rename():
     assert _hex(row["star"]) == _hex(star)
     prow = _h.combat_dump(row["profile"])
     assert [_hex(r) for r in prow["rows"]] == [
-        _hex((r.distance_gu, r.sensors)) for r in prof.rows]
+        _hex((r.distance_gu, r.sensors, r.radiation)) for r in prof.rows]
     assert float(prow["full_concealment"]).hex() == float(
         prof.full_concealment).hex()
 
@@ -211,11 +261,63 @@ def test_frame_follows_mark_mapped_and_rename():
     assert row["anchor"] == ZERO and row["star"] == ZERO
 
 
+def test_a_replaced_profile_row_is_re_pushed_to_every_set_of_the_system():
+    """A new map object for a system (resolve.reset_cache) replaces its
+    Profile row at the next set push. Every other set of that system names
+    the NEW row at once, and after the drain frees the old one: none is left
+    naming a dead row, or -1 (which the native subsystems_hidden reads as
+    "another frame", 0.0, where Python finds the field). Stage 5b Task 7
+    review, k1."""
+    from engine.systems import region_hooks, resolve
+    nc.configure({})
+    first, second, third = _set("Vesuvi4"), _set("Vesuvi4"), _set("Vesuvi4")
+    for s in (first, second, third):
+        region_hooks.mark_mapped(s)
+    old = _dump(first)["profile"]
+    assert old >= 0
+    assert {_dump(s)["profile"] for s in (second, third)} == {old}
+
+    resolve.reset_cache()
+    nc.push_set_frame(second)                   # the replace
+    new = _dump(second)["profile"]
+    assert new >= 0 and new != old
+    assert [_dump(s)["profile"] for s in (first, third)] == [new, new]
+    nc.drain()
+    assert [_dump(s)["profile"] for s in (first, second, third)] == \
+        [new, new, new]
+    prof, _anchor, _star = _python_frame(first)
+    prow = _h.combat_dump(new)
+    assert [_hex(r) for r in prow["rows"]] == [
+        _hex((r.distance_gu, r.sensors, r.radiation)) for r in prof.rows]
+
+
+def test_a_profile_row_freed_under_the_system_is_replaced_for_every_set():
+    """push_set_frame's other replace: the system's Profile row was freed
+    under it (its sets then read -1), so the set's frame write (set_frames.cc's
+    mirror write: a stale handle's ValueError) refuses the dead handle; the row registered in its place is pushed to every set
+    of the system, not only the one being pushed (Task 8 review, minor 4)."""
+    from engine.systems import region_hooks
+    nc.configure({})
+    first, second, third = _set("Vesuvi4"), _set("Vesuvi4"), _set("Vesuvi4")
+    for s in (first, second, third):
+        region_hooks.mark_mapped(s)
+    old = _dump(first)["profile"]
+    _h.combat_unregister_handle(old)                   # freed, still in _profiles
+    nc.drain()
+    assert [_dump(s)["profile"] for s in (first, second, third)] == \
+        [-1, -1, -1]
+
+    nc.push_set_frame(second)                   # ValueError -> the replace
+    new = _dump(second)["profile"]
+    assert new >= 0 and new != old
+    assert [_dump(s)["profile"] for s in (first, third)] == [new, new]
+
+
 def test_set_frame_rejects_a_bad_profile_handle():
-    nc.configure(ON)
+    nc.configure({})
     pSet = _set()
     with pytest.raises(ValueError):
-        _h.combat_set_frame(_slot(pSet), _slot(pSet), ZERO, ZERO)
+        _h.test_set_row_put(pSet, profile_frame=(_slot(pSet), ZERO, ZERO))
 
 
 # ── Dials and constants ──────────────────────────────────────────────────────
@@ -255,7 +357,7 @@ def test_dials_push_on_step_and_reset(monkeypatch):
                         lambda d: None, raising=False)
     monkeypatch.setattr(dev_nebula_dials, "_dials",
                         dict(dev_nebula_dials.DEFAULTS))
-    nc.configure(ON)
+    nc.configure({})
     _assert_globals_match_python()
 
     for name in _SENSOR_DIALS:
@@ -278,13 +380,11 @@ def test_dials_push_on_step_and_reset(monkeypatch):
     assert _h.combat_dump_globals()["occ_enabled"] == 1
     _assert_globals_match_python()
 
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
-
-def test_set_globals_rejects_unknown_keys():
-    with pytest.raises(ValueError):
-        _h.combat_set_globals({"no_such_dial": 1.0})
+# (test_set_globals_rejects_unknown_keys retired with combat_set_globals,
+# T20 slice 20-G5b: the globals' one store is the engine's push, whose
+# unknown-key refusal test_mirror_globals_native.py's
+# test_every_key_is_checked_after_every_read_before_any_store pins.)
 
 
 # ── Resync ───────────────────────────────────────────────────────────────────
@@ -300,6 +400,9 @@ _REF_FIELDS = {"_containing_set", "_sensor_subsystem", "_cloaking_subsystem",
                "_power_subsystem", "_powered_consumers",
                # ... and its repair bay, queue and notified set (Task 5).
                "_repair_subsystem", "_queue", "_cannot_complete_notified",
+               # The warp engine slot, mirrored for the native collision
+               # step (native App layer stage 1).
+               "_warp_engine_subsystem",
                *_SYSTEM_FIELDS}
 _PER_PROCESS = {"obj_id", "xform_index", "xform_gen", "py_id"}
 
@@ -311,7 +414,9 @@ def _build_world(tag):
     mapped = _set("Belaruz1")
     region_hooks.mark_mapped(mapped)
     plain = _set("world_plain_" + tag)
-    a, b, c = (App.ShipClass_Create(tag + n) for n in ("a", "b", "c"))
+    from tests.helpers.rowless import ship_before_configure
+    make = App.ShipClass_Create if nc._h.combat_live() else ship_before_configure
+    a, b, c = (make(tag + n) for n in ("a", "b", "c"))
     for ship in (a, b, c):
         mapped.AddObjectToSet(ship, ship.GetName())
     mapped.RemoveObjectFromSet(tag + "a")
@@ -329,13 +434,18 @@ def _build_world(tag):
 
 def _normalised(world):
     world = dict(world)
+    from engine.appc.ships import ShipClass
     for n, o in list(world.items()):          # the ships' own subsystems
+        if not isinstance(o, ShipClass):
+            continue
         for field in ("_sensor_subsystem", "_cloaking_subsystem", "_hull",
                       "_shield_subsystem", *_SYSTEM_FIELDS,
-                      # unmirrored slots, named in mount_order
+                      # the other slots, named in mount_order
                       "_impulse_engine_subsystem", "_warp_engine_subsystem",
                       "_power_subsystem", "_repair_subsystem"):
-            sub = o.__dict__.get(field)
+            # The slots are the ship's record's (Stage 7b Task 3, C runtime
+            # phase 2 Task 13): the test-only raw read by name.
+            sub = ship_members.get(o, field)
             if sub is not None:
                 world[n + field] = sub
     names = {_slot(o): n for n, o in world.items()}
@@ -364,26 +474,18 @@ def _normalised(world):
             for n, o in world.items()}
 
 
-def test_resync_matches_incremental():
+def test_deferred_registration_matches_incremental():
+    """A world built before the first configure() (rows deferred, Stage 7a
+    D1) holds, once configured, exactly what one built live holds."""
     from engine.appc import sensor_dials
-    assert not nc.enabled()
+    nc._unconfigure()                                 # before configure()
     off_world = _build_world("off")
-    sensor_dials._step("cloak_bubble_cap_gu", +1)     # a dial moved while off
-    nc.configure(ON)                                  # resync
+    sensor_dials._step("cloak_bubble_cap_gu", +1)     # a dial moved meanwhile
+    nc.configure({})                                  # rows made and pushed
     assert _dump(off_world["a"])["_containing_set"] == _slot(
         off_world["plain"])
     on_world = _build_world("on")
     assert _normalised(off_world) == _normalised(on_world)
     _assert_globals_match_python()
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
-def test_audit_flags_a_bypassed_set_write():
-    nc.configure(ON)
-    pSet = _set("world_audit")
-    ship = App.ShipClass_Create("Bypassed")
-    import _dauntless_host as _h
-    _h.set_index_add(pSet, "Bypassed", ship, True, -1, ship.GetObjID())  # no push
-    nc.audit_mirror()
-    assert ("SetClass", "ships") in nc.audit_failures()

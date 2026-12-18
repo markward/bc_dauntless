@@ -118,7 +118,13 @@ def test_galaxy_loads_without_data_bag_position_leaks():
         )
         if prop is None:
             continue
-        for k in prop._data:
-            if k[0] in ("Position", "Orientation", "Width"):
-                leaks.append(f"{name}.{k[0]}{k[1]}")
+        # Each name resolves on the template's class to a C method (C
+        # runtime phase 2 Task 7), so the data bag never sees the call.
+        for setter in ("SetPosition", "SetOrientation", "SetWidth"):
+            if setter == "SetWidth" and not hasattr(type(prop), "GetWidth"):
+                continue        # not an energy weapon: Galaxy never calls it
+            if type(getattr(type(prop), setter, None)).__name__ \
+                    != "method_descriptor":
+                leaks.append(f"{name}.{setter}")
+        assert prop.GetPosition() is not None, name
     assert leaks == [], f"data-bag swallowed typed calls: {leaks}"

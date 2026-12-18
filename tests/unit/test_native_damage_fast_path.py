@@ -1,5 +1,5 @@
 """The native condition write and DamageSystem's one-call path (native
-damage perf fix; host_bindings THE FAST DAMAGE ENTRIES).
+damage perf fix; damage_bindings.cc THE FAST DAMAGE ENTRIES).
 
 set_condition and damage_system run their whole common case in one raw
 binding call, under ONE reused applier context (native_combat._dmg_context)
@@ -26,7 +26,6 @@ pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_apply_hit"),
     reason="native damage bindings not built")
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
@@ -51,14 +50,14 @@ def _ship(name="FastPath"):
 
 def test_a_native_write_restores_the_callers_applier_context():
     ship, sensor = _ship()
-    nc.configure(ON)
+    nc.configure({})
     outer = nc._applier_context(nc._K1Walk())
-    prev = _h.combat_set_applier(outer)
+    prev = _h.combat_applier_install(outer)
     try:
         sensor.SetCondition(40.0)
         ship.DamageSystem(sensor, 5.0)
     finally:
-        back = _h.combat_set_applier(prev)
+        back = _h.combat_applier_install(prev)
     assert back is outer
     assert nc.damage_counts() == {"hits": 0, "conditions": 1,
                                   "damage_systems": 1, "fallbacks": 0}
@@ -66,11 +65,11 @@ def test_a_native_write_restores_the_callers_applier_context():
 
 
 def test_a_native_write_keeps_nothing_alive():
-    """The applier pins every object it resolves for the call's writes;
+    """The resolver pins every object it resolves for the call's entries;
     the reused context's pins are emptied after each call, as a fresh
     walk's were dropped."""
     ship, sensor = _ship()
-    nc.configure(ON)
+    nc.configure({})
     sensor.SetCondition(40.0)
     ship.DamageSystem(ship.GetHull(), 5.0)
     assert nc.damage_counts() == {"hits": 0, "conditions": 1,
@@ -80,15 +79,15 @@ def test_a_native_write_keeps_nothing_alive():
 
 def test_a_call_inside_the_reused_context_runs_with_its_own():
     ship, sensor = _ship()
-    nc.configure(ON)
+    nc.configure({})
     ctx = nc._dmg_context()
     ctx[0][12345] = ship                 # an enclosing call's pin
-    prev = _h.combat_set_applier(ctx)
+    prev = _h.combat_applier_install(ctx)
     try:
         sensor.SetCondition(30.0)
         ship.DamageSystem(sensor, 5.0)
     finally:
-        back = _h.combat_set_applier(prev)
+        back = _h.combat_applier_install(prev)
     assert back is ctx
     assert ctx[0] == {12345: ship}
     ctx[0].clear()
@@ -97,22 +96,22 @@ def test_a_call_inside_the_reused_context_runs_with_its_own():
     assert sensor.GetCondition() == 25.0
 
 
-def test_the_reused_context_follows_a_replaced_quiet_setter(monkeypatch):
-    """_applier_context's kinds follow `_quiet_setter` (a test's tracing
-    wrapper replaces it); the reused context is rebuilt when it does, so
-    the next native write's apply asks the new one, as a fresh context
-    per call did."""
+def test_the_reused_context_is_a_resolver_of_the_row_object_table():
+    """_dmg_context is (pins, None): the resolver of the entries' operands
+    through THE ROW OBJECT TABLE (None names it; Stage 7e Task 3), with
+    nothing about writes in it (Stage 3d: the row owns every value a
+    condition write makes, so none is applied). It is made once and reused,
+    and rebuilt after reset()."""
     ship, sensor = _ship()
-    nc.configure(ON)
+    nc.configure({})
     sensor.SetCondition(40.0)                 # the context is made
-    asked = []
-    quiet = nc._quiet_setter
-
-    def tracing(cls, name):
-        asked.append(name)
-        return quiet(cls, name)
-    monkeypatch.setattr(nc, "_quiet_setter", tracing)
+    first = nc._dmg_context()
+    assert len(first) == 2
+    assert type(first[0]) is dict and first[1] is None
     sensor.SetCondition(30.0)
-    assert "_condition" in asked
+    assert nc._dmg_context() is first
     assert nc.damage_counts()["conditions"] == 2
     assert sensor.GetCondition() == 30.0
+    nc.reset()
+    rebuilt = nc._dmg_context()
+    assert rebuilt is not first and rebuilt[1] is None

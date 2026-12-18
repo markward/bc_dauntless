@@ -59,7 +59,7 @@ public:
 
     /// Start decoding `source`'s fill on the single background worker (one job
     /// at a time, later sources queued). Idempotent; no-op for an empty path or
-    /// a source already cached, queued or decoded.
+    /// a source already cached, queued or decoded. Any thread.
     void prefetch(const std::filesystem::path& source);
 
     /// Get the static original fill texture for the given hull source path.
@@ -95,6 +95,7 @@ private:
     void upload_texture(Entry& e, const voxel::VoxelVolume& vol);
     void worker_main();
 
+    // Render thread only (get_for_source, put_for_source, the destructor).
     std::unordered_map<std::string, Entry> by_source_;
     // Render thread only. The worker never touches it (it calls
     // voxel::decode_hull_volume, which is cache-free).
@@ -106,6 +107,9 @@ private:
     std::deque<std::string> queue_;
     std::unordered_set<std::string> requested_;
     std::unordered_map<std::string, voxel::VoxelVolume> decoded_;
+    // The keys by_source_ holds, for prefetch (any thread), which must not
+    // read by_source_ itself.
+    std::unordered_set<std::string> entered_;
     bool stop_ = false;
     std::thread worker_;
 };

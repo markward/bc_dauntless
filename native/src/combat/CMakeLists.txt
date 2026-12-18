@@ -26,20 +26,33 @@ set(DAUNTLESS_COMBAT_SOURCES
     src/k1_fire_control.cc
     src/k0_charging.cc
     src/k2_beams.cc
-    src/k2_scan.cc
     src/k3_projectiles.cc
     src/damage.cc
     src/tractor_force.cc
+    src/collision_store.cc
+    src/collision_frames.cc
+    src/collision_geometry.cc
+    src/collision_step.cc
     src/impulse.cc
     src/motion_step.cc
     src/published_poses.cc
+    src/articulation_step.cc
     src/subsystem_step.cc
+    src/nebula_track.cc
+    src/radiation_step.cc
+    src/defensive_cloak.cc
+    src/warp_in_step.cc
+    src/warp_path.cc
     src/beam_feed.cc
     src/torpedo_feed.cc
     src/set_index.cc
     src/ai_avoid.cc
     src/ai_rating.cc
     src/ai_fire.cc
+    src/render_feed.cc
+    src/ai_walk.cc
+    src/field_strength.cc
+    src/frames_table.cc
 )
 
 add_library(dauntless_combat STATIC ${DAUNTLESS_COMBAT_SOURCES})

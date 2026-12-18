@@ -46,8 +46,8 @@ def _is_overriding(ship):
     """The SDK's own definition: AvoidObstacles.Update sets vOverrideDirection
     from TestCourseOverride and treats non-None as "override the course"
     (AI/Preprocessors.py:1696). Read off the script instance rather than any
-    engine-side bookkeeping, so this measures whichever scan is in force --
-    the SDK's by default, the engine one under DAUNTLESS_ENGINE_AVOIDANCE=1."""
+    engine-side bookkeeping, so this measures the scan in force (the SDK's,
+    native for a stock node)."""
     node = ship.GetAI()
     inst = getattr(node, "_preprocessing_instance", None)
     return getattr(inst, "vOverrideDirection", None) is not None

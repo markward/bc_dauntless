@@ -2,9 +2,12 @@
 
 Spec: docs/superpowers/specs/2026-09-15-manual-aim-pick-fire-design.md
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import math
 
 from engine.appc.math import TGPoint3
+from tests.helpers import obj_members  # noqa: E402
 
 
 # ── Task 1: ShipClass target-offset state ────────────────────────────────────
@@ -14,7 +17,7 @@ def _ship_with_locked_subsystem():
     from engine.appc.subsystems import ShipSubsystem
     ship = ShipClass()
     sub = ShipSubsystem("Warp Core")
-    sub._position = TGPoint3(0.5, -2.0, 1.5)
+    _sm.put(sub, _position=TGPoint3(0.5, -2.0, 1.5))
     ship.SetTargetSubsystem(sub)
     return ship
 
@@ -84,7 +87,7 @@ def test_weapon_system_uses_the_ships_live_offset_while_manual_aim_is_on():
     from engine.appc import native_combat as nc
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import TorpedoSystem
-    nc.fire_control_native()            # the mirror live
+    assert nc._h.combat_live()                  # the mirror live (conftest)
     ship = ShipClass()
     sys_ = TorpedoSystem("Torpedoes")
     sys_.SetParentShip(ship)
@@ -92,9 +95,9 @@ def test_weapon_system_uses_the_ships_live_offset_while_manual_aim_is_on():
     def walk_offset():
         # The walk's offset, as the native walk computes it (fire control
         # native only, M3; the deleted _live_held_offset's rule).
-        return _h.combat_k1_walk_offset(sys_.__dict__["_nslot"])
+        return _h.combat_k1_walk_offset(handle_of(sys_))
 
-    sys_._held_offset = TGPoint3(0.0, 0.0, 0.0)          # captured at keydown
+    _sm.put(sys_, _held_offset=TGPoint3(0.0, 0.0, 0.0))          # captured at keydown
     assert walk_offset() == (0.0, 0.0, 0.0)               # off: held wins
 
     ship.set_manual_target_offset(TGPoint3(2.0, 0.0, 7.0))
@@ -102,6 +105,16 @@ def test_weapon_system_uses_the_ships_live_offset_while_manual_aim_is_on():
 
     ship.UseTargetOffsetTG(0)
     assert walk_offset() == (0.0, 0.0, 0.0)
+
+
+def _phaser_aim_point(ship, target):
+    """K2's phaser aim point, the C answer (the kernel's
+    combat_test_phaser_aim_point): (the world point, the locked
+    subsystem's handle or None)."""
+    import _dauntless_host as _h
+    p, sub = _h.combat_test_phaser_aim_point(
+        handle_of(ship), handle_of(target), False)
+    return TGPoint3(*p), (None if sub == -1 else sub)
 
 
 def _galaxy_target_at(x, y, z):
@@ -112,26 +125,24 @@ def _galaxy_target_at(x, y, z):
 
 
 def test_phaser_aim_point_is_the_locked_subsystem_when_no_manual_offset():
-    from engine.host_loop import _phaser_aim_point
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import ShipSubsystem
     ship = ShipClass()
     target = _galaxy_target_at(0.0, 100.0, 0.0)
     sub = ShipSubsystem("Bridge")
-    sub._position = TGPoint3(0.0, 0.0, 4.0)
+    _sm.put(sub, _position=TGPoint3(0.0, 0.0, 4.0))
     sub.SetParentShip(target)
     ship.SetTarget(target)
     ship.SetTargetSubsystem(sub)
 
     point, from_sub = _phaser_aim_point(ship, target)
 
-    assert from_sub is sub
+    assert from_sub == handle_of(sub)
     expect = sub.GetWorldLocation()
     assert (point.x, point.y, point.z) == (expect.x, expect.y, expect.z)
 
 
 def test_phaser_aim_point_is_target_centre_with_no_lock():
-    from engine.host_loop import _phaser_aim_point
     from engine.appc.ships import ShipClass
     ship = ShipClass()
     target = _galaxy_target_at(0.0, 100.0, 0.0)
@@ -143,7 +154,6 @@ def test_phaser_aim_point_is_target_centre_with_no_lock():
 def test_phaser_aim_point_uses_the_manual_offset_rotated_and_scaled():
     """Manual offset is target-local & unscaled: world = pos + R·(o·scale).
     Yaw the target 90° about Z so a body +X offset lands on world +Y."""
-    from engine.host_loop import _phaser_aim_point
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import ShipSubsystem
     from engine.appc.math import TGMatrix3
@@ -153,7 +163,7 @@ def test_phaser_aim_point_uses_the_manual_offset_rotated_and_scaled():
     rot.MakeZRotation(math.pi / 2.0)
     target.SetMatrixRotation(rot)               # copied into the transform store
     sub = ShipSubsystem("Bridge")
-    sub._position = TGPoint3(0.0, 0.0, 4.0)
+    _sm.put(sub, _position=TGPoint3(0.0, 0.0, 4.0))
     sub.SetParentShip(target)
     ship.SetTarget(target)
     ship.SetTargetSubsystem(sub)
@@ -170,31 +180,33 @@ def test_phaser_aim_point_uses_the_manual_offset_rotated_and_scaled():
 
 def test_advance_combat_routes_phaser_damage_at_the_manual_offset(monkeypatch):
     """End-to-end through the damage tick: the hit lands at the manual
-    offset's world position. Observed through combat.apply_hit (the kernels
-    hand a patched apply_hit's hits back); a patched _resolve_hit_point is
-    not honoured (spec Part A, phase 6 A3), so it cannot be spied on."""
+    offset's world position. Observed through the hit's presentation
+    (hit_feedback.present, its HIT_PRESENT delivered): a patched
+    combat.apply_hit or _resolve_hit_point is not honoured (spec Part A;
+    Stage 3b §4.2), so neither can be spied on."""
     from engine import host_loop
-    import engine.appc.combat as combat_mod
     from engine.appc.ships import ShipClass
     from engine.appc.subsystems import PhaserSystem, PhaserBank
     ship = ShipClass()
     ship.SetTranslateXYZ(0.0, 0.0, 0.0)
     sys_ = PhaserSystem("Phasers")
-    sys_._max_condition = 100.0
-    sys_._condition = 100.0
-    sys_._disabled_percentage = 0.75
+    _sm.put(sys_, _max_condition=100.0)
+    _sm.put(sys_, _condition=100.0)
+    _sm.put(sys_, _disabled_percentage=0.75)
     sys_.TurnOn()
     b = PhaserBank("Bank0")
-    b._max_charge = 5.0; b._charge_level = 5.0; b._min_firing_charge = 3.0
-    b._max_damage = 1.0; b._max_damage_distance = 1000.0
-    b._max_condition = 100.0; b._condition = 100.0; b._disabled_percentage = 0.25
+    _sm.put(b, _max_charge=5.0); _sm.put(b, _charge_level=5.0); _sm.put(b, _min_firing_charge=3.0)
+    _sm.put(b, _max_damage=1.0); _sm.put(b, _max_damage_distance=1000.0)
+    _sm.put(b, _max_condition=100.0); _sm.put(b, _condition=100.0); _sm.put(b, _disabled_percentage=0.25)
     sys_.AddChildSubsystem(b)
     ship.SetPhaserSystem(sys_)
     target = _galaxy_target_at(0.0, 100.0, 0.0)
     # One set: the interim cross-set weapon guard (system-frames Plan 2
     # Ruling 5) puts a setless target out of range.
     import App
-    ship._containing_set = target._containing_set = App.SetClass_Create()
+    _v = App.SetClass_Create()
+    obj_members.set_containing_set(ship, _v)
+    obj_members.set_containing_set(target, _v)
     ship.SetTarget(target)
     ship.set_manual_target_offset(TGPoint3(0.0, 0.0, 5.0))
     sys_.StartFiring(target=target, offset=ship.GetTargetOffsetTG())
@@ -202,13 +214,14 @@ def test_advance_combat_routes_phaser_damage_at_the_manual_offset(monkeypatch):
     from tests.helpers.beams import prime_lit_banks
     prime_lit_banks(sys_)
 
-    seen = []
-    def hit_spy(tgt, damage, point, *a, **kw):
-        seen.append((tgt, point))
-    monkeypatch.setattr(combat_mod, "apply_hit", hit_spy)
+    # Each hit's HIT_PRESENT inputs (native since Stage 9+10 Task D5).
+    from tests.helpers.hit_present_spy import observe
+    calls = observe(monkeypatch)
 
     host_loop._advance_combat([ship, target], dt=1.0 / 60, ship_instances=None)
+    host_loop._combat_tick_boundary()
 
+    seen = [(kw["ship"], kw["point"]) for kw in calls.hits]
     assert seen, "damage tick never landed a hit"
     assert seen[0][0] is target
     fp = seen[0][1]
@@ -283,7 +296,7 @@ def _aim_fixture():
     player = ShipClass()
     target = _galaxy_target_at(0.0, 100.0, 0.0)
     sub = ShipSubsystem("Bridge")
-    sub._position = TGPoint3(0.0, 0.0, 4.0)
+    _sm.put(sub, _position=TGPoint3(0.0, 0.0, 4.0))
     sub.SetParentShip(target)
     player.SetTarget(target)
     player.SetTargetSubsystem(sub)
@@ -326,7 +339,7 @@ def test_manual_pick_stored_as_hit_point():
     import App
     from engine import manual_aim
     from engine.appc import articulation, combat, part_severance
-    from engine.appc.subsystems import body_point_world
+    from _dauntless_host import combat_test_target_offset_world, handle_of
     manual_aim.reset()
     bop = App.ShipClass_Create("BoP")
     bop.SetScript("ships.BirdOfPrey")
@@ -344,7 +357,10 @@ def test_manual_pick_stored_as_hit_point():
         articulation.force_pose(bop, "cruise")
         lo, hi = articulation.part_boxes_for("birdofprey")["left wing"]
         pick = tuple(0.5 * (a + b) for a, b in zip(lo, hi))
-        hit = body_point_world(bop, pick)
+        # The pick's world point, a plain body point (no mount): C's
+        # target_offset_world (weapon_geometry.cc body_point_world).
+        hit = TGPoint3(*combat_test_target_offset_world(
+            handle_of(bop), pick, None))
         # The wing is posed, so a pull-back to rest would move the pick.
         assert part_severance.part_for_point("birdofprey", pick) \
             == "left wing"
@@ -484,16 +500,33 @@ def test_host_loop_runs_manual_aim_update_in_the_sim_block():
     assert "tcw=" in body and "player=player" in body
 
 
+# The note reads the same lens local as the exterior _push_space_camera.
+_NOTE_CAMERA_CALL = "manual_aim.note_camera(eye, target, up_vec, _scene_fov,"
+
+
+def _assert_scene_fov_is_the_exterior_lens(src):
+    """`_scene_fov` is assigned once, falling back to the speed-linked
+    effective FOV whenever the cinematic director is not drawing."""
+    import re
+    flat = re.sub(r"\s+", " ", src)
+    assert ("_scene_fov = (_cine_pose[3] if _cine_pose is not None "
+            "else director.effective_fov_y_rad)") in flat
+    assert flat.count("_scene_fov =") == 1
+
+
 def test_host_loop_notes_the_camera_after_the_exterior_set_camera():
     src = _host_loop_src()
     # The exterior camera goes to the renderer through _push_space_camera
     # (render space, system-frames Plan 3 Task 6) -- same arguments, in view
     # coordinates, which is what note_camera must see too.
-    anchor = ("_push_space_camera(r, eye, target, up_vec,\n"
-              "                                   director.effective_fov_y_rad,\n"
+    # Both read the frame's lens `_scene_fov` (the cinematic director's fov
+    # while it draws, else director.effective_fov_y_rad; pinned by
+    # _assert_scene_fov_is_the_exterior_lens).
+    _assert_scene_fov_is_the_exterior_lens(src)
+    anchor = ("_push_space_camera(r, eye, target, up_vec, _scene_fov,\n"
               "                                   SCENE_NEAR_GU, SCENE_FAR_GU)")
     i_cam = src.index(anchor)
-    i_note = src.index("manual_aim.note_camera(eye, target, up_vec, director.effective_fov_y_rad,")
+    i_note = src.index(_NOTE_CAMERA_CALL)
     # A 600-character proximity budget, which is a proxy for "these two calls
     # sit together". Keep prose out of the gap: the note_camera argument-order
     # contract lives in note_camera's own docstring, where every call site
@@ -510,7 +543,8 @@ def test_host_loop_notes_the_camera_with_the_same_frustum_in_the_same_order():
     still reporting itself live. Hence the ordered substring, not two
     independent `in` checks."""
     src = _host_loop_src()
-    i_note = src.index("manual_aim.note_camera(eye, target, up_vec, director.effective_fov_y_rad,")
+    _assert_scene_fov_is_the_exterior_lens(src)
+    i_note = src.index(_NOTE_CAMERA_CALL)
     call = src[i_note: src.index(")", i_note) + 1]
     assert "SCENE_NEAR_GU, SCENE_FAR_GU" in call
 
@@ -842,3 +876,23 @@ def test_host_loop_syncs_the_cursor_shape_every_frame():
     assert i_mark < i_sync < i_mark + 700
     body = src[i_sync: i_sync + 300]
     assert "ui_open=pause.is_open" in body and "is_exterior=view_mode.is_exterior" in body
+
+
+def test_update_reverts_on_a_planet_target_without_the_catch_all(monkeypatch):
+    """Stage 4d (R1): a target with no IsDead of its own (a planet) reads as
+    dead and drops Manual Aim without tracing, as when TGObject's catch-all
+    answered IsDead() with a truthy stub (the native fire-control kernels
+    answer the same: k1_fire_control.cc object_dead)."""
+    from engine.appc.planet import Planet
+    manual_aim, player, target, cam = _aim_fixture()
+    planet = Planet(90.0, "planet.nif")
+    player.SetTarget(planet)
+    player.set_manual_target_offset(TGPoint3(1.0, 1.0, 1.0))
+    traced = []
+    live = manual_aim.update(player=player, tcw=_Tcw(True),
+                             ship_instances={planet: 9}, is_exterior=True,
+                             cursor_fb=(400.0, 300.0), viewport_fb=(800, 600),
+                             cam=cam, ray_trace=lambda *a: traced.append(a))
+    assert live is False
+    assert traced == []
+    assert player.is_using_target_offset() is False

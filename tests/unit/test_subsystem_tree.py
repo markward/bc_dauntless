@@ -1,4 +1,5 @@
 """subsystem_tree.build_families on hand-built subsystems (spec §4)."""
+from tests.helpers import sub_members as _sm
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import (
     HullSubsystem, ImpulseEngineSubsystem, SensorSubsystem, ShipSubsystem,
@@ -13,7 +14,7 @@ def _sub(cls, name, maxc=100.0, cond=None, targetable=1, pos=(0.0, 0.0)):
     s.SetCondition(maxc if cond is None else cond)
     s.SetDisabledPercentage(0.5)
     s.SetTargetable(targetable)
-    s._position_2d = pos
+    _sm.put(s, _position_2d=pos)
     return s
 
 

@@ -1,11 +1,12 @@
 """SPV light-type modal dispatch: set_light shape-only, add_light gains shape."""
 import json
 from engine.ui.ship_property_viewer_panel import ShipPropertyViewerPanel
+from tests.helpers.art_ship import real_ship_getter
 
 
 def _panel_with_light(shape="Cylinder", radius=(0.3,), extent=(-2.0, 2.0),
                       scale=(0.2, 0.3, 0.4)):
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     p._descriptors = [{
         "name": "Port Warp", "kind": "subsystem",
@@ -21,7 +22,7 @@ def _panel_with_light(shape="Cylinder", radius=(0.3,), extent=(-2.0, 2.0),
 
 
 def _panel_no_light():
-    p = ShipPropertyViewerPanel(ship_getter=lambda: object())
+    p = ShipPropertyViewerPanel(ship_getter=real_ship_getter())
     p.open()
     p._descriptors = [{
         "name": "Hull", "kind": "subsystem",

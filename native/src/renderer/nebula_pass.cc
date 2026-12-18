@@ -40,7 +40,7 @@ void NebulaPass::initialize_gl() {
     // plenty since the fragment shader does the analytic ray-sphere integral
     // (the mesh only has to rasterise the silhouette).
     assets::MeshCpu cpu = build_uv_sphere(256);
-    sphere_ = std::make_unique<assets::Mesh>(assets::upload_mesh(cpu));
+    sphere_ = std::make_unique<assets::Mesh>(assets::upload_mesh_now(cpu));
 
     // Camera-facing billboard quad for the outside shell (Task 7).
     // Four corners in [-1,1]^2 as a triangle strip.
@@ -86,7 +86,7 @@ static unsigned int load_texture_from_path(const std::string& path,
     try {
         assets::Image img = assets::decode_tga(bytes);
         out_tex = std::make_unique<assets::Texture>(
-            assets::upload_image(img, /*generate_mipmaps=*/true));
+            assets::upload_image_now(img, /*generate_mipmaps=*/true));
         return out_tex->id();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[nebula] failed to decode '%s': %s\n",

@@ -181,7 +181,7 @@ What a fix needs, from `engine/appc/ship_motion.py`, `drift.py`, `tractor.py`, `
     - `test_fallback_limits_bare_ship`, `test_fallback_limits_zero_authored`;
     - `test_setpointless_drift_model_and_world_spin`, `test_setpointless_player_is_untouched`;
     - `test_immobile_skips`, `test_arriving_skips`;
-    - `test_nan_setpoint_takes_pythons_branch` (Review Focus 4);
+    - `test_nan_setpoint_takes_the_recorded_branch` (Review Focus 4);
     - `test_unrepresentable_angular_velocity_stops_python_row_and_writes_nothing`;
     - `test_warp_row_stops_and_resume_past_warp_runs_it`;
     - `test_rows_before_a_stop_are_committed_and_after_untouched`.
@@ -232,8 +232,8 @@ What a fix needs, from `engine/appc/ship_motion.py`, `drift.py`, `tractor.py`, `
     - `test_switch_off_is_todays_loop`;
     - `test_switch_toggled_between_ticks_is_continuous` (Review Focus 5: the native, Python, native sequence equals all-Python by `.hex()`);
     - `test_audit_clean_with_native_motion` (`DAUNTLESS_NATIVE_AUDIT=1`, combat_stress, 120 ticks).
-  - `test_native_motion_differential.py`, `test_native_equals_python_on_random_scripted_ships`: 40 seeds × 180 ticks, 10 asset-free ships (`ShipClass_Create` with an IES and 3 pods, as `test_impulse_degradation_motion._galaxy`, plus a bare ship) in one set. Random beats each tick: `SetSpeed` (both frames, negative, above max, one NaN), `SetTargetAngularVelocityDirect`, `CompleteStop`, `_speed_setpoint = None`, pod `SetCondition`, `SetDisabledPercentage`, IES `TurnOff`/`TurnOn`, `SetPowerPercentageWanted`, `SetStatic`, `SetStationary`, `SetVelocity`/`SetAngularVelocity` in both spaces, a pod's and the IES's `_radiation_out`, `SetDying`, and the current player moved between ships. Each seed runs fresh with the switch on, then off; the per-tick `golden_fight._pose_rows` + `motion_fight.motion_rows` are equal. The native arm has `counts()["python_rows"]` empty.
-  - `test_golden_fights.py`: `test_motion_branches_python_motion_arm` calls `golden_fight.run_scene("motion_branches", "python_motion")` and `golden_fight.check("motion_branches", rows)`: both arms against the one Python recording.
+  - `test_native_motion_differential.py`, `test_native_holds_the_recorded_runs_of_random_scripted_ships`: 40 seeds × 180 ticks, 10 asset-free ships (`ShipClass_Create` with an IES and 3 pods, as `test_impulse_degradation_motion._galaxy`, plus a bare ship) in one set. Random beats each tick: `SetSpeed` (both frames, negative, above max, one NaN), `SetTargetAngularVelocityDirect`, `CompleteStop`, `_speed_setpoint = None`, pod `SetCondition`, `SetDisabledPercentage`, IES `TurnOff`/`TurnOn`, `SetPowerPercentageWanted`, `SetStatic`, `SetStationary`, `SetVelocity`/`SetAngularVelocity` in both spaces, a pod's and the IES's `_radiation_out`, `SetDying`, and the current player moved between ships. Each seed runs fresh with the switch on, then off; the per-tick `golden_fight._pose_rows` + `motion_fight.motion_rows` are equal. The native arm has `counts()["python_rows"]` empty.
+  - `test_golden_fights.py`: `test_motion_branches_rows_are_the_recorded_rows` calls `golden_fight.run_scene("motion_branches", "python_motion")` and `golden_fight.check("motion_branches", rows)`: both arms against the one Python recording.
   - The GIL guards: `RELEASED["combat_motion_step"]`, and `"motion"` in `test_native_gil_release.SITES`, so every motion compute call ran released.
 - [ ] **Step 2:** Build; run the three new files. Expected: FAIL.
 - [ ] **Step 3: Implement** as specified.

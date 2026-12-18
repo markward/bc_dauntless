@@ -52,3 +52,14 @@ def test_star_godray_intensity_is_gain_times_gas_times_transmittance():
     assert fx.star_godray_intensity(2.0, Sample(nebula=0.5), 0.4) == pytest.approx(0.4)
     assert (fx.star_godray_intensity(1.0, Sample(nebula=0.8), 0.5)
             > fx.star_godray_intensity(1.0, Sample(nebula=0.2), 0.5))
+
+
+def test_profile_rate_is_the_c_chunks_hull_rate():
+    """ONE source of truth: radiation_chunk.cc's hull rate (the deleted
+    radiation.HULL_PER_S, 150.0 GU-damage per second per unit radiation).
+    profile_fx reads it from _dauntless_host, never a Python copy."""
+    import _dauntless_host as h
+    assert h.RADIATION_HULL_PER_S == 150.0
+    _, rate = fx.discharge_inputs(False, 0.0, Sample(radiation=1.0), warping=False)
+    assert rate == h.RADIATION_HULL_PER_S
+    assert not hasattr(__import__("engine.appc.radiation", fromlist=["x"]), "HULL_PER_S")

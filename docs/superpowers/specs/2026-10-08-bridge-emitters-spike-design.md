@@ -207,7 +207,9 @@ throws into the room.
 - Fields: `position` (bridge-local; default = the pick's hit point),
   `direction` (default = the surface normal at the hit; the editor's "aim
   where I'm looking" re-points it), `inner_deg`, `outer_deg`, `range`,
-  `intensity`.
+  `intensity`. Later additions: `project`, `project_soft`, `project_roll`,
+  and "Aim at next click" in place of "aim where I'm looking": see
+  `2026-12-14-bridge-spot-texture-projection-design.md`.
 - **Physically sensible units, so PBR doesn't force a rework:**
   - distance falloff = inverse-square with a smooth window to zero at
     `range`: `(clamp(1 − (d/range)⁴, 0, 1))² / (d² + 1)`;
@@ -368,6 +370,8 @@ whole bridge's tone before any roughness or metal comes in. The downlight's
 in a dedicated iteration.
 
 ### 9.2 Material sources — layered, per channel *(Mark, 2026-10-09)*
+
+> Note (2026-12-12): the `_rough` / `_metal` pair was replaced by one `_orm` map (G roughness, B metalness, R occlusion unread). See `docs/superpowers/specs/2026-12-12-bridge-orm-maps-design.md`. Tier A's `_rough.tga` / `_metal.tga` in the table below is now that one `_orm.tga`, so the two channels are no longer resolved independently at the map tier: a texture with an `_orm` map takes BOTH channels from it, and a per-shape metalness override no longer applies on a texture that used to have only a `_rough` map.
 
 Roughness and metalness are each resolved independently, first hit wins:
 
@@ -612,7 +616,8 @@ in display space exactly like §9.7's term (so it can bloom). `emitter.glow`:
   those four lights only them.
 - **A shape with a glow replaces its texture-level default.** Shapes without
   `emitter.glow` keep §9.7 unchanged (sibling map × `kEmissiveScale`).
-- **Received-light dip (§6.1):** received light (diffuse and specular) ×
+- **Received-light dip (§6.1):** received DIFFUSE light (not specular since
+  2026-12-14: a glowing screen keeps its reflection and highlights) ×
   `(1 − m × clamp(level·wave, 0, 1))`, where `m` = 1 for `texture`/`flat` and
   the emissive texel's max channel for `emissive` (so a map's black ribs stay
   ordinary receivers). At level 0 the shape is an ordinary surface.
@@ -844,7 +849,9 @@ steady).
   never changed, §12.2). ▶/⏸ is the preview clock. ✕ leaves the editor. One
   hint line under it: `Hold Shift: fly · WASD · Q/E · scroll: speed · click:
   select · Alt+click: surface behind · materials layer over the object's
-  texture`.
+  texture`. The bar also has **Refresh** (after Revert): it reads the
+  bridge's textures from disk again; see
+  `2026-12-14-bridge-editor-refresh-design.md`.
 - **Fly controls**: hold
   **Shift** (not RMB) to fly with mouse-look; the scroll wheel sets the fly
   speed; Alt-slow goes; RMB is freed.
@@ -995,7 +1002,7 @@ holds only spots).
 
 | `shape` | keys |
 |---|---|
-| `spot` | as §13.4: `position`, `direction`, `inner_deg`, `outer_deg`, `range`, `intensity` |
+| `spot` | as §13.4: `position`, `direction`, `inner_deg`, `outer_deg`, `range`, `intensity`; optional `project`, `project_soft`, `project_roll` (spec `2026-12-14-bridge-spot-texture-projection-design.md`) |
 | `strip` | `edge` (`top` / `bottom` / `left` / `right`), `start`, `end` (0-1 along the edge, defaults 0 and 1, `start` <= `end`), `offset`, `range`, `intensity` |
 | `panel` | `x`, `y` (each `[from, to]`, 0-1 across the front rectangle, default `[0, 1]`, from <= to), `offset`, `range`, `intensity` |
 

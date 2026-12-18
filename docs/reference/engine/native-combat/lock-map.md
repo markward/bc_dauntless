@@ -1,6 +1,14 @@
+> **Superseded in part (hygiene Task 4):** `native_combat.k1_system` and `unregister_handle` are deleted (slice 4.3): the tests call `_dauntless_host.combat_k1_session_system` / `combat_unregister_handle`.
+
+> **Superseded in part (2026-11-23, C runtime phase 2 Task 11 fix round 1):** the torpedo REGISTRY is C (`native/src/host/torpedoes_native.h` THE REGISTRY). `projectiles._active` is a `_dauntless_host.TorpedoActiveList` (`projectiles._ActiveList`), whose C mutators keep the incoming-torpedo scan and the K3 torpedo table in step; the scan bookkeeping (`_scan_gen`, `_scan_dirty`, `_groups`, `_scan_add` / `_drop` / `_follow` / `_regroup` / `_put` / `_rebuild`), `_sized` / `_radius_set`, `forget`, `reset`, `get_by_id`, `incoming_ids` and native_combat's table sync (`_k3_rows`, `_k3_refused`, `_k3_dirty`, `_torp_put`, `_torp_hand_back`, `torpedo_row_add` / `_drop`, `torpedo_table_*`, `_k3_table_current`) are deleted from Python, which keeps name bindings; an off-main mutation of `_active` is refused (RuntimeError) instead of queued. `torpedo_registry_probe` reads the state. Names below describe the code before it; the behaviour is unchanged.
+
+> **Superseded by C runtime phase 2 Task 5 (2026-11-21):** handles live on the C base type (`_dauntless_host.NativeBase`, `native/src/host/native_base.h`; read with `_dauntless_host.handle_of(obj)`), not in `__dict__["_nslot"]`; the `RowToken` (`_nrow`) is gone. The `_nslot` reads below are history.
+
 > **Superseded in part (2026-11-03, kernels off the lock):** §0's "nothing in the bindings releases the GIL" and §1's per-kernel "GIL held" are no longer true. K0-K3's compute and K3's `apply_hits` run with the GIL released; frees are deferred to drain points, and off-main pushes are queued. A compute-only timer now exists (§7.1). See spec `docs/superpowers/specs/2026-11-03-kernels-off-the-lock-design.md` §10.
 
 # Native combat off the lock (roadmap I): lock map
+
+> **Historical (before Stage 11+12):** `combat_step_frames` and the Python `_step_frames` are deleted (frames come from the Set rows); K4, the environment stages, the collision walk and the proximity report are now released compute sites with `*.compute` rows; `collision_oracle` is retired. Read this map for the lock reasoning, not the current call sites.
 
 Read-only map, 2026-11-02, worktree `native-combat-k3`, branch `ws/combat-native-damage`, **HEAD `ac21dc89a`**. Every line number is at that commit. Another agent is editing D's Task 3 in this worktree, so they will drift.
 
@@ -160,7 +168,7 @@ The "compute" below is the one C++ call a release would bracket. Everything else
 
 ### 1.6 Sensor `can_detect` (Python callers)
 
-`combat_can_detect` (HB:11627-11644) → `cb::can_detect(cb::mirror(), ...)`. It is one tiny compute per call. Its callers are Python's dispatched `sensor_detection.can_detect` (AI, contacts, fallbacks; NC `_counts["native_calls"]`).
+`sensor_kernel_can_detect` (HB:11627-11644) → `cb::can_detect(cb::mirror(), ...)`. It is one tiny compute per call. Since the sensor queries became C entry points (`native/src/host/sensor_queries.{h,cc}`) the engine no longer calls this handle-level binding: `sensor_detection.can_detect` is bound to `sensor_can_detect`, and the native callers (StartFiring's detect gate, the AI's TargetVisible gate) call `sensor_queries::can_detect_rows` / `can_detect_objects`, all of which reach the same `cb::can_detect`. The binding remains for tests. Counts: `sensor_queries::counts()` (`native`, `python_rowless`, `refused`).
 
 It **writes** `SensorState`:
 - latch: `_set_latched`, `sensor_detect.cc:253-258, 620-626`;
@@ -216,6 +224,8 @@ The kernels' own calls (K1, K2, K3) write the same structures.
 
 The engine never calls `gc.disable`, `freeze` or `set_threshold` (grep), so the default thresholds apply.
 
+> **Superseded 2026-11-18 (Stage 7e), points (1) and (4) below:** no `weakref.finalize` frees a row and `_registry` is gone. Every row's object holds a native `RowToken` in its `__dict__` (`native_combat.ROW_TOKEN`; an ObjectClass's carries its transform slot too). When the `__dict__` dies (refcount or cycle collection) the token's dealloc appends the free to a native list and runs **no Python**: no `unregister_handle`, no `_forget_part_caches`, no `combat_unregister`, no `TransformStore::free` there. The drain (`native_combat.drain`) applies the recorded frees at the points where no kernel computes, so the lines below describing the finalizer's own work now describe the drain's. Handle -> object lookups read ONE native row object table (`rowobj::`, `combat_write_apply.h`: a no-callback weakref a row; `row_object` / `row_objects`), so there are no `KeyedRef` removals and the applier / K1 read no WeakValueDictionary. Points (2) and (3) are unchanged. Spec `2026-11-18-native-app-stage7e-row-tokens-design.md`.
+
 **(1) Mirror row frees.**
 - `register` (NC:1211-1240) installs `weakref.finalize(obj, unregister_handle, h)` (NC:1235-1237).
 - `ObjectClass` instead frees its transform slot **and** its row in one finalizer: `objects.py:69-82`, installed at `:113-124`.
@@ -269,10 +279,10 @@ Every main-thread writer races.
 - `combat_set_globals`, `k1_launch_recheck`'s globals.
 
 **SensorState writers:**
-- Python `combat_can_detect` from AI;
-- `combat_occ_begin_tick` (`engine/appc/sensor_occlusion.py:94`);
+- Python `sensor_kernel_can_detect` from AI;
+- `sensor_kernel_occ_begin_tick` (`engine/appc/sensor_occlusion.py:94`);
 - `step_memo.forget` → `combat_memo_clear` (NC:5513; `host_loop.py:1397-1448`, `combat.py:622-627`);
-- `combat_set_latched`, `combat_latch_restore`.
+- `sensor_kernel_set_latched`, `sensor_kernel_latch_restore`.
 
 **Other shared state:**
 - `step_scan()` rebuilds;

@@ -12,6 +12,7 @@ from engine.appc.ships import ShipClass
 from engine.appc.subsystems import (
     HullSubsystem, ShieldSubsystem, PhaserSystem, ImpulseEngineSubsystem,
 )
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
@@ -33,11 +34,11 @@ def _make_target_with_subsystems():
     target = ShipClass(); pSet.AddObjectToSet(target, "Target")
     # Subsystems on the target: hull (heavily de-prioritized), shield
     # (weighted high), phaser (weighted high), impulse engine (mid).
-    target._hull = HullSubsystem("H"); target._hull.SetMaxCondition(1000.0)
-    target._shield_subsystem = ShieldSubsystem("Shield"); target._shield_subsystem.SetMaxCondition(500.0)
+    ship_members.put(target, _hull=HullSubsystem("H")); target.GetHull().SetMaxCondition(1000.0)
+    ship_members.put(target, _shield_subsystem=ShieldSubsystem("Shield")); target.GetShieldSubsystem().SetMaxCondition(500.0)
     target._phaser = PhaserSystem("Phaser"); target._phaser.SetMaxCondition(200.0)
-    target._impulse_engine_subsystem = ImpulseEngineSubsystem("IES")
-    target._impulse_engine_subsystem.SetMaxCondition(200.0)
+    ship_members.put(target, _impulse_engine_subsystem=ImpulseEngineSubsystem("IES"))
+    target.GetImpulseEngineSubsystem().SetMaxCondition(200.0)
     return ours, target
 
 

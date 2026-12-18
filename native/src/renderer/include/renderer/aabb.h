@@ -44,7 +44,7 @@ struct BoundSphere {
 };
 
 /// Ceiling on the pieces one model may yield. Every piece is a sphere the
-/// Python narrow phase and collision_avoidance iterate per tick, and the
+/// Python narrow phase and the native collision step iterate per tick, and the
 /// narrow phase is a product of both hulls' counts, so this bounds a cost that
 /// would otherwise scale with triangle count.
 ///

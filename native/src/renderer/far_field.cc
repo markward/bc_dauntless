@@ -76,6 +76,8 @@ float density_a(const DiscSource& s, const glm::dvec3& x) {
     double rho, z;
     disc_coords(s, x, rho, z);
     const double H = scale_height(s, static_cast<float>(rho));
+    // H * H == 0: a belt with no thickness (density.evaluate).
+    if (H * H == 0.0) return z == 0.0 ? table_a(s, static_cast<float>(rho)) : 0.0f;
     return table_a(s, static_cast<float>(rho)) * static_cast<float>(std::exp(-0.5 * z * z / (H * H)));
 }
 
@@ -94,6 +96,7 @@ float a_bound(const DiscSource& s, const glm::dvec3& c, double h) {
         if (row.x >= lo && row.x <= hi) amax = std::max(amax, row.y);
     const double zmin = std::max(0.0, std::fabs(z) - hd);
     const double H = scale_height(s, hi);
+    if (H * H == 0.0) return zmin == 0.0 ? amax : 0.0f;
     return amax * static_cast<float>(std::exp(-0.5 * zmin * zmin / (H * H)));
 }
 
@@ -370,12 +373,32 @@ void FarField::refresh_active() {
     }
 }
 
-void FarField::drop_impostor(int index) {
-    if (index >= 0 && static_cast<std::size_t>(index) < catalogue_.size())
-        catalogue_[static_cast<std::size_t>(index)].has_impostor = false;
+namespace {
+void drop_in(std::vector<CatalogueRock>& catalogue, int index) {
+    if (index >= 0 && static_cast<std::size_t>(index) < catalogue.size())
+        catalogue[static_cast<std::size_t>(index)].has_impostor = false;
 }
+void build_from(const FarDials& dials_, const std::vector<CatalogueRock>& catalogue_,
+                const ImpostorViews& views_, const std::vector<FlaggedRock>& rocks_,
+                const BuildInput& in, FarOutput& out);
+}  // namespace
+
+void FarField::drop_impostor(int index) { drop_in(catalogue_, index); }
+
+void FarField::DrawState::drop_impostor(int index) { drop_in(catalogue, index); }
 
 void FarField::build(const BuildInput& in, FarOutput& out) {
+    build_from(dials_, catalogue_, views_, rocks_, in, out);
+}
+
+void FarField::build(const DrawState& ds, const BuildInput& in, FarOutput& out) {
+    build_from(ds.dials, ds.catalogue, ds.views, ds.rocks, in, out);
+}
+
+namespace {
+void build_from(const FarDials& dials_, const std::vector<CatalogueRock>& catalogue_,
+                const ImpostorViews& views_, const std::vector<FlaggedRock>& rocks_,
+                const BuildInput& in, FarOutput& out) {
     out.impostors.clear();
     out.specks.clear();
     out.fades.clear();
@@ -426,5 +449,6 @@ void FarField::build(const BuildInput& in, FarOutput& out) {
         if (!bins[i].empty())
             out.impostors.push_back(ImpostorBin{static_cast<int>(i), std::move(bins[i])});
 }
+}  // namespace
 
 }  // namespace renderer::far

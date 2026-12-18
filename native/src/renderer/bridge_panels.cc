@@ -91,6 +91,17 @@ GLuint BridgePanels::live_texture(unsigned long long handle, const assets::Model
     return e.slots[static_cast<std::size_t>(e.front)].tex;
 }
 
+BridgePanels::LiveImage BridgePanels::live_image(unsigned long long handle,
+                                                 const assets::Model& model,
+                                                 int panel_index) const {
+    const GLuint tex = live_texture(handle, model, panel_index);
+    if (tex == 0) return {};
+    // live_texture() found the entry; its textures are all e.w x e.h (a size
+    // change reallocates them and clears has_image until one is uploaded).
+    const Entry& e = entries_.find(Key{handle, panel_index})->second;
+    return {tex, e.w, e.h};
+}
+
 void BridgePanels::apply(Entry& e, lottie::PanelResult&& r, bool& bound) {
     // A result carries what changed since the worker's previous one for this
     // key, plus what its target texture lacked (PanelJob::also). One that is

@@ -24,6 +24,8 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.weapon_subsystems import TractorBeamSystem
 from engine.appc import effect_queue
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
 
 
 class _NullHandlerObject:
@@ -55,7 +57,7 @@ def firing_range(monkeypatch):
 
     player = ShipClass()
     player.SetName("Player")
-    player._containing_set = object()          # FriendlyFireHandler bails on None
+    obj_members.set_containing_set(player, object())  # FriendlyFireHandler bails on None
     # MissionLib's tractor branch (AddTractorTime:3851) reads the player's
     # tractor system; a ship without one is not a shape BC ever hands it.
     player.SetTractorBeamSystem(TractorBeamSystem("Tractors"))
@@ -72,16 +74,15 @@ def firing_range(monkeypatch):
 
     # Run the real SDK handler on every WeaponHitEvent apply_hit broadcasts,
     # and record everything the handler itself raises.
-    real_add = App.g_kEventManager.AddEvent
     raised = []
 
-    def spy(evt, *a, **k):
+    def spy(evt, _orig):
         raised.append(evt)
         if evt.GetEventType() == App.ET_WEAPON_HIT:
             MissionLib.FriendlyFireHandler(_NullHandlerObject(), evt)
-        return real_add(evt, *a, **k)
+        return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
 
     yield player, target, raised
     App.g_kUtopiaModule.SetCurrentFriendlyFire(0.0)

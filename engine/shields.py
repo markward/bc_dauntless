@@ -10,6 +10,7 @@ arguments for clarity.
 """
 import App
 from engine.appc.properties import ShieldProperty
+from engine.core.ids import TGObject
 
 # Mode values match `renderer::ShieldMode` in the C++ header.
 SHIELD_MODE_ELLIPSOID = 0
@@ -23,7 +24,11 @@ def _find_shield_property(ship):
     reference to (populated by hardpoint imports via RegisterLocalTemplate
     + ShipClass.LoadPropertySet). Tests can also pass fakes with a
     flat `subsystems` list."""
-    for sub in getattr(ship, "subsystems", []):
+    # Only a test fake carries a flat `subsystems` list; a TGObject never
+    # does (its catch-all used to answer a stub that iterated empty: Stage
+    # 4d R1, same answer).
+    flat = [] if isinstance(ship, TGObject) else getattr(ship, "subsystems", [])
+    for sub in flat:
         if isinstance(sub, ShieldProperty):
             return sub
     get_set = getattr(ship, "GetPropertySet", None)

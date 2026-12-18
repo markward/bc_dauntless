@@ -58,10 +58,6 @@ def _tactical_label() -> str:
         return "Tactical"
 
 
-# Convenience constant for callers/tests that want the headless label directly.
-TACTICAL_MENU_LABEL = "Tactical"
-
-
 # ── Event wiring ──────────────────────────────────────────────────────────────
 # ONE custom event type; a DISTINCT subevent int per command (kept stable so a
 # button built on an earlier tick still routes correctly).
@@ -90,7 +86,8 @@ _HANDLER_PATH = "engine.appc.weapon_tactical_commands._on_command"
 def _next_torpedo_type_name(ship) -> str:
     """Name of the ammo type ``cycle_torpedo_type`` would advance to (wraps).
 
-    Empty string when there is no torpedo system or ≤1 loaded type.
+    Empty string when there is no torpedo system or ≤1 loaded type (unless
+    the selected type is spent and one other has rounds: that one).
     """
     torps = weapon_config._torpedo_system(ship)
     if torps is None:
@@ -101,13 +98,19 @@ def _next_torpedo_type_name(ship) -> str:
         slots = torps.GetSelectableAmmoSlots()
     except Exception:
         return ""
-    if len(slots) <= 1:
+    stranded = weapon_config.stranded_ammo_slot(torps)
+    if stranded is not None:
+        # The current type is spent; the cycle moves onto the one left (#49).
+        nxt_slot = stranded
+    elif len(slots) <= 1:
         return ""
-    try:
-        idx = slots.index(torps.GetCurrentAmmoSlot())
-    except Exception:
-        idx = 0
-    nxt = torps.GetAmmoType(slots[(idx + 1) % len(slots)])
+    else:
+        try:
+            idx = slots.index(torps.GetCurrentAmmoSlot())
+        except Exception:
+            idx = 0
+        nxt_slot = slots[(idx + 1) % len(slots)]
+    nxt = torps.GetAmmoType(nxt_slot)
     if nxt is None or not hasattr(nxt, "GetAmmoName"):
         return ""
     try:
@@ -236,7 +239,7 @@ def sync(player) -> None:
             return
         cfg = weapon_config.read_weapon_config(player)
         tracked = _tracked_for(menu)
-        children = menu.__dict__.get("_children", [])
+        children = menu.__dict__.get("_children", [])  # owned-guard: UI widget, not a subsystem
         for cmd in _COMMANDS:
             gated = cmd.gate(cfg)
             btn = tracked.get(cmd.key)
@@ -276,9 +279,9 @@ def _make_button(cmd, menu):
 
 
 def _ensure_handler(menu) -> None:
+    from engine.appc.events import instance_handlers
     et = _event_type()
-    handlers = menu.__dict__.get("_handlers", {})
-    if _HANDLER_PATH in handlers.get(et, []):
+    if _HANDLER_PATH in instance_handlers(menu, et):
         return
     menu.AddPythonFuncHandlerForInstance(et, _HANDLER_PATH)
 

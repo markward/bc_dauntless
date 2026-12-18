@@ -14,6 +14,7 @@
 #include <stdexcept>
 
 #include "dauntless/combat/mirror.h"
+#include "dauntless/combat/part_pose.h"
 #include "dauntless/combat/projectile_geometry.h"
 #include "dauntless/combat/py_math.h"
 #include "dauntless/combat/step_scan.h"
@@ -39,13 +40,21 @@ struct World {
         m.set_global_f(Global::SHIELD_ELLIPSOID_AXIS_SCALE, std::sqrt(3.0));
         m.set_global_f(Global::LEAD_ACCEL_K, 0.5);
     }
-    int64_t set() { return m.register_row(Kind::Set); }
+    // A set's frame starts UNRESOLVED (frame_of raised at its door: the
+    // kernel asks for it, as for a set the per-step table lacked) until
+    // frames() writes one (every framed set shares system 0 at the
+    // origin).
+    int64_t set() {
+        const int64_t h = m.register_row(Kind::Set);
+        m.set_system_frame(h, kFrameUnresolved, {0.0, 0.0, 0.0});
+        return h;
+    }
     int64_t ship(int64_t in_set, double x, double y, double z) {
         auto [i, g] = store.alloc();
         store.set_position(i, g, x, y, z);
         const int64_t h = m.register_row(Kind::Object, i, g, next_id++);
         m.set_i(h, Field::is_ship_class, 1);
-        m.set_i(h, Field::has_real_is_dead, 1);
+        m.set_i(h, Field::is_damageable, 1);
         m.set_ref(h, Field::_containing_set, in_set);
         m.set_f(h, Field::o_radius, 2.0);
         return h;
@@ -73,7 +82,7 @@ struct World {
     GuideResult guide(int64_t h, double dt = 1.0 / 60.0) {
         return guide_torpedo(m, row(h), dt, scan, false, {});
     }
-    void frames(int64_t s) { scan.frames.push_back({s, 0, {0.0, 0.0, 0.0}}); }
+    void frames(int64_t s) { m.set_system_frame(s, 0, {0.0, 0.0, 0.0}); }
 };
 
 }  // namespace
@@ -220,8 +229,8 @@ TEST(ProjectileGeometry, GuideNoTargetAndMissingFrame) {
 }
 
 // _target_visible's compare (projectiles.py:1052): a source or target set
-// with no frame entry is NOT a frame ASK -- Python's offset_between raise
-// there is swallowed into True -- but the whole _guide, handed to Python.
+// with no frame entry is NOT need_frame -- Python's offset_between raise
+// there is swallowed into True -- but need_guide (K3 refuses the guide).
 TEST(ProjectileGeometry, GuideSourceFrameMissingIsWholeGuide) {
     World w;
     const int64_t a = w.set(), c = w.set();
@@ -266,8 +275,10 @@ TEST(ProjectileGeometry, GuideSpeedGate) {
     EXPECT_TRUE(std::isnan(r.writes[2].value[0]));
 }
 
-// Dead target: ballistic; a target with no real IsDead (a stub records
-// telemetry) or a stale one: Python's whole _guide.
+// Dead target: ballistic. A target with no real IsDead (a stub, truthy in
+// Python) is dead too, natively (Stage 3b spec §4.3). A stale one:
+// need_guide. (An unrepresentable field's case went in Task 5 slice 5G with
+// the row's bits: no writer set them.)
 TEST(ProjectileGeometry, GuideDeadAndUnvouchedTargets) {
     World w;
     const int64_t s = w.set();
@@ -278,12 +289,10 @@ TEST(ProjectileGeometry, GuideDeadAndUnvouchedTargets) {
     EXPECT_EQ(w.guide(h).status, St::done);
     EXPECT_EQ(w.guide(h).n_writes, 0);
     w.m.set_i(tgt, Field::_dead, 0);
-    w.m.set_i(tgt, Field::has_real_is_dead, 0);
-    EXPECT_EQ(w.guide(h).status, St::need_guide);
-    w.m.set_i(tgt, Field::has_real_is_dead, 1);
-    // An unrepresentable row field the guide reads.
-    w.m.torpedoes().set_unrepresentable(h, TorpField::_last_target_vel);
-    EXPECT_EQ(w.guide(h).status, St::need_guide);
+    w.m.set_i(tgt, Field::is_damageable, 0);
+    EXPECT_EQ(w.guide(h).status, St::done);
+    EXPECT_EQ(w.guide(h).n_writes, 0);
+    w.m.set_i(tgt, Field::is_damageable, 1);
     w.m.torpedoes().set_v(h, TorpField::_last_target_vel, false, {});
     EXPECT_EQ(w.guide(h).status, St::done);
     // The target's row dropped: the torpedo's ref reads -2.
@@ -291,15 +300,15 @@ TEST(ProjectileGeometry, GuideDeadAndUnvouchedTargets) {
     EXPECT_EQ(w.guide(h).status, St::need_guide);
 }
 
-// An offset the mirror cannot attribute (a target that is not a ShipClass)
-// asks for the steer point; resuming with Python's point finishes _guide
-// exactly as the no-ASK path would have.
+// An offset the mirror cannot attribute (the mount order opens with an
+// entry it cannot name) needs the steer point; resuming with that point
+// finishes _guide exactly as the native path would have.
 TEST(ProjectileGeometry, GuideSteerPointAskAndResume) {
     World w;
     const int64_t s = w.set();
     w.frames(s);
     const int64_t tgt = w.ship(s, 30.0, 100.0, 0.0);
-    w.m.set_i(tgt, Field::is_ship_class, 0);
+    w.m.set_mount_order(tgt, {kRefUnrepresentable});
     const int64_t h = w.torp(s, tgt, {0, 0, 0}, {0, 10, 0});
     w.m.torpedoes().set_v(h, TorpField::_target_offset, true, {0.0, 1.0, 0.0});
     const GuideResult ask = w.guide(h);
@@ -307,7 +316,7 @@ TEST(ProjectileGeometry, GuideSteerPointAskAndResume) {
     EXPECT_EQ(ask.n_writes, 0);
     EXPECT_EQ(ask.resume.target, tgt);
     // Attributed (no mount subsystem): answered natively.
-    w.m.set_torpedo_mount(h, true, -1, {0.0, 1.0, 0.0});
+    w.m.set_torpedo_mount(h, true, tgt, -1, {0.0, 1.0, 0.0});
     const GuideResult direct = w.guide(h);
     ASSERT_EQ(direct.status, St::done);
     const Vec3 p = steer_point_native(w.m, tgt, Vec3{0.0, 1.0, 0.0}, -1,
@@ -321,11 +330,11 @@ TEST(ProjectileGeometry, GuideSteerPointAskAndResume) {
         EXPECT_EQ(resumed.writes[i].value, direct.writes[i].value);
     }
     // A mount the mirror cannot name: ask again.
-    w.m.set_torpedo_mount(h, true, kRefUnrepresentable, {0.0, 1.0, 0.0});
+    w.m.set_torpedo_mount(h, true, tgt, kRefUnrepresentable, {0.0, 1.0, 0.0});
     EXPECT_EQ(w.guide(h).status, St::need_steer_point);
     // A posed target's picked spot is a plain body point (no pose, no
     // bake): answered natively, the same point as unposed.
-    w.m.set_torpedo_mount(h, true, -1, {0.0, 1.0, 0.0});
+    w.m.set_torpedo_mount(h, true, tgt, -1, {0.0, 1.0, 0.0});
     w.m.set_i(tgt, Field::has_posed_parts, 1);
     const GuideResult posed = w.guide(h);
     ASSERT_EQ(posed.status, St::done);
@@ -336,14 +345,15 @@ TEST(ProjectileGeometry, GuideSteerPointAskAndResume) {
     // A NaN offset never matches its key (Python's != is True).
     w.m.set_i(tgt, Field::has_posed_parts, 0);
     w.m.torpedoes().set_v(h, TorpField::_target_offset, true, {kNan, 1.0, 0.0});
-    w.m.set_torpedo_mount(h, true, -1, {kNan, 1.0, 0.0});
+    w.m.set_torpedo_mount(h, true, tgt, -1, {kNan, 1.0, 0.0});
     EXPECT_EQ(w.guide(h).status, St::need_steer_point);
 }
 
 // The mount attribution (round trips, Task 4): a ShipClass target's mount
 // order answers it natively (the first entry within 1e-5 per axis) and the
 // result says so; a target that is not a ShipClass (no mount order is ever
-// pushed for it) is Python's: ASK, unattributed.
+// pushed for it) is a plain body point (kNoMount), answered natively and
+// never attributed, as K1 and K2 aim at it.
 TEST(ProjectileGeometry, GuideAttributesTheMountNatively) {
     World w;
     const int64_t s = w.set();
@@ -361,15 +371,21 @@ TEST(ProjectileGeometry, GuideAttributesTheMountNatively) {
     EXPECT_TRUE(g.attributed);
     EXPECT_EQ(g.mount, a);
     // Already attributed: nothing to attribute.
-    w.m.set_torpedo_mount(h, true, a, {0.0, 1.0, 0.0});
+    w.m.set_torpedo_mount(h, true, tgt, a, {0.0, 1.0, 0.0});
     EXPECT_FALSE(w.guide(h).attributed);
-    // Not a ShipClass: Python's.
-    w.m.set_torpedo_mount(h, false, -1, {0.0, 0.0, 0.0});
+    // Not a ShipClass: the body point, natively, not attributed.
+    w.m.set_torpedo_mount(h, false, -1, -1, {0.0, 0.0, 0.0});
     w.m.set_i(tgt, Field::is_ship_class, 0);
-    const GuideResult ask = w.guide(h);
-    ASSERT_EQ(ask.status, St::need_steer_point);
-    EXPECT_EQ(ask.steer_why, SteerWhy::unattributed);
-    EXPECT_FALSE(ask.attributed);
+    const GuideResult body = w.guide(h);
+    ASSERT_EQ(body.status, St::done);
+    EXPECT_FALSE(body.attributed);
+    const GuideResult want = guide_torpedo_resume(
+        w.m, w.row(h), 1.0 / 60.0, GuideResume{tgt, 10.0, {0, 0, 0}},
+        steer_point_native(w.m, tgt, Vec3{0.0, 1.0, 0.0}, kNoMount,
+                           {0.0, 0.0, 0.0}));
+    ASSERT_EQ(body.n_writes, want.n_writes);
+    for (int i = 0; i < want.n_writes; ++i)
+        EXPECT_EQ(body.writes[i].value, want.writes[i].value);
 }
 
 // G7-G9: a snap within the budget, a slerp outside it; the guidance window

@@ -16,6 +16,7 @@ import pytest
 
 pytest.importorskip("_dauntless_host")
 
+from tests.helpers.death_throes import MAX_THROES_DURATION  # noqa: E402
 from tests.integration.test_quickbattle_setup_e2e import (  # noqa: E402,F401
     _destroy, _do, _go, _ships, world)
 
@@ -469,7 +470,7 @@ def test_protected_killed_by_player_fire_is_a_loss(world):
         effect_queue.boundary()             # the tick boundary (ruling M5)
     assert ship_death._out_of_action(target)
     assert battle_end.state().ended is False               # still in its throes
-    ship_death.advance(ship_death.MAX_THROES_DURATION + 0.5)
+    ship_death.advance(MAX_THROES_DURATION + 0.5)
     assert _lost(battle_end.state(), battle_end.REASON_PROTECTED)
     assert _end_timers(QB) == [(QB.g_idTimer, 1)]
 

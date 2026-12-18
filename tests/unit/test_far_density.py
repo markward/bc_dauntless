@@ -32,6 +32,20 @@ def test_vertical_falloff():
                         0.5 * math.exp(-0.5), rel_tol=1e-6)
 
 
+@pytest.mark.parametrize("frac, hmin", [(0.0, 0.0), (0.0, -5.0), (1e-200, 0.0)])
+def test_a_zero_scale_height_is_a_flat_belt(frac, hmin):
+    """h * h == 0 (both scale-height dials at 0, or an h so small its square
+    underflows) is the gaussian's limit, a belt with no thickness: the table's
+    a on the plane, 0 off it. It used to raise ZeroDivisionError."""
+    s = density.DiscSource(1, "X", (0.0, 0.0, 0.0), (0.0, 0.0, 1.0),
+                           [(10.0, 0.3), (20.0, 0.7)], 15.0, frac, hmin,
+                           {"silicate": 1.0}, 1)
+    assert density.evaluate(s, (15.0, 0.0, 0.0)) == density.table_a(s, 15.0)
+    assert density.evaluate(s, (0.0, 0.0, 0.0)) == 0.3
+    assert density.evaluate(s, (15.0, 0.0, 1e-9)) == 0.0
+    assert density.evaluate(s, (15.0, 0.0, -3.0)) == 0.0
+
+
 def test_table_longer_than_the_shader_is_truncated(capsys, monkeypatch):
     rows = [(float(i * 1000), 0.5) for i in range(40)]
     s = density.DiscSource(1, "X", (0, 0, 0), (0, 0, 1), rows, 0.0, 0.03, 1000.0,
@@ -211,22 +225,14 @@ def test_profile_belt_carries_belt_noise_dials():
     assert nat["noise_octaves"] == src.noise_octaves
 
 
-@pytest.mark.parametrize("a,expected", [
-    (0.0, 0.0), (0.5, 0.0), (0.75, 0.5), (1.0, 1.0), (2.0, 1.0)])
-def test_large_ramp_matches_the_native_rule(a, expected):
-    assert density.large_ramp(a, 0.5, 1.0) == pytest.approx(expected)
-
-
-def test_large_ramp_step_when_hi_not_above_lo():
-    assert density.large_ramp(0.5, 0.5, 0.5) == 0.0
-    assert density.large_ramp(0.51, 0.5, 0.5) == 1.0
-
-
 def test_vesuvi_band_is_exactly_the_ramp_floor():
-    """The Geki -> Haven band (226k-330k GU) is a = 0.5, so ramp 0: no large
-    rocks in Vesuvi's story scenes."""
+    """The Geki -> Haven band (226k-330k GU) is a = 0.5, at or below the
+    large-rock ramp's floor (large_ramp_lo), so ramp 0: no large rocks in
+    Vesuvi's story scenes (the native rule, 0 for a <= lo, is gtested in
+    native/tests/renderer/rock_near_test.cc)."""
+    far_dials.reset()
     s = density.profile_belt("Vesuvi")
     assert s is not None
     for r in (230000.0, 280000.0, 327000.0):
         a = density.evaluate(s, (r, 0.0, 0.0))
-        assert density.large_ramp(a, 0.5, 1.0) == 0.0
+        assert a <= far_dials.get("large_ramp_lo")

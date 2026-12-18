@@ -18,6 +18,10 @@ def acts():
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
+    # Pins P: NanoFX_ScriptActions.SetupController draws its jitter through
+    # the module attribute `presentation_rng.rand` at call time (not through
+    # GetRandomNumber), so this patch is its real seam; the expected keys and
+    # timing below assume 0 (test_the_rand_pin_reaches_setup_controller).
     monkeypatch.setattr(presentation_rng, "rand", lambda n: 0)
     P.reset()
     yield
@@ -65,3 +69,14 @@ def test_gravity_is_accepted_and_ignored(acts):
 def test_niPoint3_is_a_real_point():
     p = App.NiPoint3(1.0, 2.0, 3.0)
     assert (p.x, p.y, p.z) == (1.0, 2.0, 3.0)
+
+
+def test_the_rand_pin_reaches_setup_controller(acts, monkeypatch):
+    """The autouse pin is live: SetupController draws presentation_rng.rand
+    by module attribute (a draw that ignored the pin would make the key and
+    timing tests above depend on P's state)."""
+    seen = []
+    monkeypatch.setattr(presentation_rng, "rand",
+                        lambda n: seen.append(n) or 0)
+    acts.SetupController("Debris", 1.0, 1.0, 255.0, 255.0, 255.0, 1.0)
+    assert seen, "SetupController drew no P through presentation_rng.rand"

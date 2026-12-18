@@ -19,11 +19,21 @@ namespace assets {
 
 namespace {
 
-bool is_indexed_tga(std::span<const std::uint8_t> bytes) {
+// A colour-mapped TGA whose palette stb cannot expand: anything other than an
+// 8-bit index into a 15/16/24/32-bit palette (stbi__tga_info rejects the rest).
+// Colour-mapped TGAs ARE BC content -- Remastered Orion's Romulan K'Tinga ships
+// 26 of its hull textures this way (#54) -- and stb expands them to RGB/RGBA,
+// so only the shapes stb can't read are refused here, with a clear message.
+bool is_unsupported_indexed_tga(std::span<const std::uint8_t> bytes) {
     if (bytes.size() < 18) return false;
-    // byte 1: color map type; byte 2: image type
-    // image type 1 = uncompressed color-mapped, 9 = RLE color-mapped
-    return bytes[1] != 0 || bytes[2] == 1 || bytes[2] == 9;
+    // byte 1: color map type; byte 2: image type (1 = colour-mapped, 9 = RLE
+    // colour-mapped); byte 7: palette entry bits; byte 16: index bits.
+    const bool indexed = bytes[1] != 0 || bytes[2] == 1 || bytes[2] == 9;
+    if (!indexed) return false;
+    const bool well_formed = bytes[1] == 1 && (bytes[2] == 1 || bytes[2] == 9);
+    const bool stb_palette =
+        bytes[7] == 15 || bytes[7] == 16 || bytes[7] == 24 || bytes[7] == 32;
+    return !(well_formed && bytes[16] == 8 && stb_palette);
 }
 
 bool is_16bpp_tga(std::span<const std::uint8_t> bytes) {
@@ -81,8 +91,10 @@ Image decode_with_stb(std::span<const std::uint8_t> bytes, const char* what) {
 }  // namespace
 
 Image decode_tga(std::span<const std::uint8_t> bytes) {
-    if (is_indexed_tga(bytes)) {
-        throw UnsupportedTga("indexed (color-mapped) TGA is not supported");
+    if (is_unsupported_indexed_tga(bytes)) {
+        throw UnsupportedTga(
+            "colour-mapped TGA other than 8-bit indices into a 15/16/24/32-bit "
+            "palette is not supported");
     }
     if (is_16bpp_tga(bytes)) {
         throw UnsupportedTga("16bpp TGA is not supported");

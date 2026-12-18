@@ -1,0 +1,7 @@
+add_executable(render_thread_spike main.cc)
+target_link_libraries(render_thread_spike PRIVATE glad glfw)
+if(APPLE)
+    target_link_libraries(render_thread_spike PRIVATE "-framework OpenGL")
+endif()
+find_package(Threads REQUIRED)
+target_link_libraries(render_thread_spike PRIVATE Threads::Threads)

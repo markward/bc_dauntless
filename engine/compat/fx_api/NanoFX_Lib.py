@@ -6,6 +6,8 @@ roll, which sets physics."""
 import App
 
 from engine.appc import presentation_rng
+from engine.ship_catalog.species_resolve import (
+    catalog_or_race_species, script_leaf, shipdef_for)
 
 _ACTIONS = "Custom.NanoFXv2.NanoFX_ScriptActions"
 
@@ -89,43 +91,13 @@ def CreateSpecialFXSeq(pShip, pEvent, sFXType, bPlay=0):
     return None
 
 
-def _leaf(pShip):
-    try:
-        return str(pShip.GetScript()).split(".")[-1]
-    except Exception:
-        return ""
-
-
-def _shipdef_for(leaf):
-    if not leaf:
-        return None
-    from engine.foundation.shipdef import all_definitions
-    from engine.foundation import shipdef_overrides
-    wanted = leaf.lower()
-    for d in list(all_definitions()) + list(shipdef_overrides.stock_definitions()):
-        if str(getattr(d, "shipFile", "") or "").lower() == wanted:
-            return d
-    return None
-
-
 def GetSpeciesName(pShip):
-    leaf = _leaf(pShip)
-    if not leaf:
-        return "Default"
-    from engine import ship_catalog
-    entry = ship_catalog.entry(leaf)
-    if entry is not None and getattr(entry, "species", None):
-        return str(entry.species)
-    d = _shipdef_for(leaf)
-    race = getattr(d, "race", None) if d is not None else None
-    if race:
-        return getattr(race, "name", str(race))
-    return "Default"
+    return catalog_or_race_species(script_leaf(pShip)) or "Default"
 
 
 def GetOverrideColor(pShip, sEffectType):
     attr = _COLOUR_HOOKS.get(sEffectType)
-    d = _shipdef_for(_leaf(pShip))
+    d = shipdef_for(script_leaf(pShip))
     if attr is None or d is None:
         return None
     hook = d.__dict__.get(attr)

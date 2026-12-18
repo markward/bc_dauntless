@@ -21,9 +21,12 @@ THREE layers, and the splits matter -- each one shipped broken on its own:
     originally sat under `if not pause.sim_frozen:`. See "THE GUARD" below.
 """
 import pytest
+import _dauntless_host
 
 from engine.appc import articulation, part_pose
 from tests.helpers import host_frame_source
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 # The identity node matrix: what the sync pushes for a part in its NIF pose,
 # and the signal the binding uses to CLEAR the override.
@@ -55,7 +58,7 @@ class _Panel:
         return self._open
 
 
-class _Ship:
+class _Ship(ArtShip):
     """`deflection` is a test convenience, not a production concept any
     more: the fraction (0..1) of each part's swing from the NIF pose to its
     authored "cruise" pose (the fully-deflected, up/cold pose), written into
@@ -67,13 +70,14 @@ class _Ship:
     time."""
 
     def __init__(self, deflection=1.0):
-        self._articulation_leaf = "birdofprey"
-        self._articulation_poses = {
+        super().__init__()
+        art_members.set_leaf(self, "birdofprey")
+        art_members.put(self, poses={
             p.GetName(): part_pose.interpolate(
                 part_pose.IDENTITY, p.pose_for("cruise"), p.anchor,
                 deflection)
             for p in articulation.rig_for("birdofprey")
-        }
+        })
 
 
 @pytest.fixture
@@ -120,11 +124,11 @@ def test_the_render_sync_does_not_mutate_the_ship(pushes):
     from engine import host_loop
     ship = _Ship(deflection=1.0)
     articulation.force_pose(ship, None)
-    before = dict(ship._articulation_poses)
-    before_tr = dict(ship._articulation_transitions)
+    before = dict(art_members.poses(ship))
+    before_tr = dict(art_members.transitions(ship))
     host_loop._sync_ship_articulation(_Session(), ship, 7)
-    assert ship._articulation_poses == before
-    assert ship._articulation_transitions == before_tr
+    assert art_members.poses(ship) == before
+    assert art_members.transitions(ship) == before_tr
 
 
 def test_the_change_guard_still_fires_on_the_open_and_close_edges(pushes):
@@ -148,7 +152,7 @@ def test_the_change_guard_still_fires_on_the_open_and_close_edges(pushes):
     host_loop._sync_ship_articulation(session, ship, 7)
     assert pushes == [], "a settled forced pose must not re-push every frame"
 
-    ship._articulation_poses = _Ship(deflection=1.0)._articulation_poses
+    art_members.put(ship, poses=art_members.poses(_Ship(deflection=1.0)))
     host_loop._sync_ship_articulation(session, ship, 7)
     assert pushes, "the close edge must restore the live pose"
     assert pushes == live, "the close edge must push back the SAME live pose"
@@ -172,7 +176,7 @@ def test_a_severed_part_stays_severed_while_forced(pushes, monkeypatch):
 def test_an_unrigged_ship_is_untouched(pushes):
     from engine import host_loop
     ship = _Ship()
-    ship._articulation_leaf = ""
+    art_members.set_leaf(ship, "")
     articulation.force_pose(ship, None)
     host_loop._sync_ship_articulation(_Session(), ship, 7)
     assert pushes == []
@@ -402,6 +406,6 @@ def test_the_wingtip_PIN_lands_on_the_wingtip(pushes, dev_on):
 
     assert pushes
     assert all(m == _IDENTITY_M16 for _n, m in pushes), "the mesh must be at rest"
-    pin = subsystems.subsystem_world_position(_Cannon(WINGTIP_CANNON), ship)
+    pin = _dauntless_host.subsystem_world_position(_Cannon(WINGTIP_CANNON), ship)
     assert (pin.x, pin.y, pin.z) == pytest.approx(WINGTIP_CANNON), (
         "the mesh is in its NIF pose, so the mount must be too")

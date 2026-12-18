@@ -15,6 +15,7 @@ capped by the `cloak_bubble_cap_gu` dial. The separations below are DERIVED
 from that bubble (tests.helpers.cloak_geometry), never hardcoded, so a retune
 of any of those dials needs no edit here.
 """
+from tests.helpers import sub_members as _sm
 import json
 
 import App
@@ -25,13 +26,7 @@ from engine.appc.perception import perceived_by
 from engine.appc.target_menu import STTargetMenu_CreateW
 from tests.helpers.cloak_geometry import inside_gu, outside_gu, sensorless_gu
 
-# A test marked native_switch_zero checks the Python sensor rules with a
-# double only the Python sees (a monkeypatched flag or dial entry, a fake
-# nebula or cache spy): DAUNTLESS_NATIVE_COMBAT=0, now the switch defaults on
-# (fire control native only, R1; tests/helpers/native_off.py). Every other
-# test here runs on the default.
-import pytest  # noqa: E402
-from tests.helpers.native_off import native_switch_zero  # noqa: E402,F401
+from tests.helpers.native_push import setattr_pushed
 
 
 def _pump(menu, player):
@@ -165,10 +160,11 @@ def test_subsystem_lock_drops_to_ship_level_when_target_cloaks():
 def test_subsystem_lock_drops_when_target_cloaks_outside_the_bubble():
     """When a target cloaks OUTSIDE its detection bubble,
     sensor_detection.clear_undetectable_player_lock drops the ship-level
-    target via SetTarget(None) — but ShipClass.SetTarget never touches
-    _target_subsystem, so nothing else clears the stale subsystem lock
-    either. reconcile_subsystem_lock must catch the target=None case, and
-    that clearing must not leak onto whatever the player targets next.
+    target via SetTarget(None) — but ShipClass.SetTarget keeps the lock on
+    a change to no target (it drops it only on a change to a ship it is not
+    on), so nothing else clears the stale subsystem lock either.
+    reconcile_subsystem_lock must catch the target=None case, and that
+    clearing must not leak onto whatever the player targets next.
     """
     from engine.ui.target_list_view import (
         TargetListView, reconcile_subsystem_lock)
@@ -195,7 +191,7 @@ def test_subsystem_lock_drops_when_target_cloaks_outside_the_bubble():
         enemy.SetTranslateXYZ(0, outside_gu(sensorless_gu()), 0)
         clear_undetectable_player_lock(player)
         assert player.GetTarget() is None
-        assert player.GetTargetSubsystem() is sub  # still dangling, pre-fix
+        assert player.GetTargetSubsystem() is sub  # kept by SetTarget(None)
 
         # Module-level and host-loop-driven: it is a combat rule the weapon
         # aim path reads, so it must not sit behind the panel's 2 Hz poll.
@@ -241,14 +237,13 @@ def test_dispatch_event_subsystem_click_rechecks_cloak_flag():
         restore()
 
 
-@pytest.mark.usefixtures("native_switch_zero")
 def test_enhanced_sensor_contest_off_cloaked_ship_undetected_untouched(monkeypatch):
     """With the stage-4 toggle off, cloak is absolute again — the ship never
     becomes a contact at all, so the subsystem question doesn't arise. Pins
     that this feature adds no new behaviour under the toggle-off
     configuration."""
     import engine.appc.sensor_detection as sd
-    monkeypatch.setattr(sd, "ENHANCED_SENSOR_CONTEST", False)
+    setattr_pushed(monkeypatch, sd, "ENHANCED_SENSOR_CONTEST", False)
     from engine.ui.target_list_view import (
         TargetListView, reconcile_subsystem_lock)
     pSet, player, enemy, menu = _scene()
@@ -278,7 +273,7 @@ def test_cached_subsystem_rows_survive_cloak_then_decloak_without_rebuild():
         _pump(menu, player)
         row = menu.GetObjectEntry(enemy)
         assert row is not None
-        cached_children_before = list(row._children)
+        cached_children_before = list(_sm.get(row, '_children'))
         assert cached_children_before  # sanity: real subsystem rows exist
 
         panel = ShipDisplayPanel(ROLE_TARGET)
@@ -287,14 +282,14 @@ def test_cached_subsystem_rows_survive_cloak_then_decloak_without_rebuild():
         enemy.GetCloakingSubsystem().InstantCloak()
         _pump(menu, player)
         assert menu.GetObjectEntry(enemy) is row
-        assert list(row._children) == cached_children_before
+        assert list(_sm.get(row, '_children')) == cached_children_before
         assert _target_payload(player, enemy, panel)["families"] == []
-        assert list(row._children) == cached_children_before  # still untouched
+        assert list(_sm.get(row, '_children')) == cached_children_before  # still untouched
 
         enemy.GetCloakingSubsystem().InstantDecloak()
         _pump(menu, player)
         assert menu.GetObjectEntry(enemy) is row
-        assert list(row._children) == cached_children_before
+        assert list(_sm.get(row, '_children')) == cached_children_before
         assert len(_target_payload(player, enemy, panel)["families"]) > 0
     finally:
         restore()

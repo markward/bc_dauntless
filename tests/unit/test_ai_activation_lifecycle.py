@@ -14,7 +14,11 @@ NODE activation, not at wiring time -- and re-activation (a PriorityListAI
 picking a sibling back up) is what re-arms a repeating timer.
 
 This file proves:
-  1. The base ArtificialIntelligence.SetActive/SetInactive edge guard.
+  1. The activation edge guard: the walk's activation (the
+     `_is_active_in_tree` row, then the C `_on_activated` of the node's kind;
+     a subclass's own is never called, Ruling OVR-1) and SetInactive each
+     fire once per transition. (ArtificialIntelligence.SetActive is gone:
+     no App surface and no caller; Stage 9+10 A+B review M-3.)
   2. ConditionalAI drives its condition list from real dispatch (no hand
      calls), via a PriorityListAI whose picked child changes.
   3. AddCondition on a not-yet-active node must NOT activate the condition;
@@ -25,10 +29,11 @@ This file proves:
 """
 import App
 from engine.appc.ai import (
-    ArtificialIntelligence, ConditionalAI, ConditionalAI_Create,
-    PriorityListAI_Create, TGCondition,
+    ArtificialIntelligence, ConditionalAI, ConditionalAI_Create, ConditionScript,
+    PlainAI, PriorityListAI_Create, TGCondition,
 )
 from engine.appc.ai_driver import tick_ai
+from tests.helpers import ai_fields
 
 US_ACTIVE = ArtificialIntelligence.US_ACTIVE
 US_DORMANT = ArtificialIntelligence.US_DORMANT
@@ -36,35 +41,62 @@ US_DORMANT = ArtificialIntelligence.US_DORMANT
 
 # ── 1. Base edge guard ───────────────────────────────────────────────────────
 
-class _Probe(ArtificialIntelligence):
-    def __init__(self):
-        super().__init__(None, "probe")
-        self.calls: list = []
+class _Idle:
+    def Update(self):
+        return US_ACTIVE
 
-    def _on_activated(self) -> None:
+    def GetNextUpdateTime(self):
+        return 100.0
+
+
+class _EdgeHooks:
+    """A condition's SDK script instance: its Activate / Deactivate log the
+    activation edges of the ConditionalAI holding it."""
+
+    def __init__(self, calls):
+        self.calls = calls
+
+    def Activate(self):
         self.calls.append("activated")
 
-    def _on_deactivated(self) -> None:
+    def Deactivate(self):
         self.calls.append("deactivated")
 
 
-def test_set_active_fires_on_activated_exactly_once_per_transition():
-    node = _Probe()
-    assert node._is_active_in_tree is False
+def _probe(calls):
+    """A node whose activation edge is observable. Ruling OVR-1: a node
+    subclass's own `_on_activated` is never called by the walk, so the probe
+    is a ConditionalAI: its C hook sets its one ConditionScript condition
+    active, whose SDK instance logs Activate / Deactivate."""
+    cond = ConditionScript()
+    ai_fields.set(cond, "_instance", _EdgeHooks(calls))
+    cond.SetStatus(1)
+    node = ConditionalAI_Create(None, "probe")
+    node.AddCondition(cond)
+    leaf = PlainAI(None, "leaf")
+    ai_fields.set(leaf, "_script_instance", _Idle())
+    node.SetContainedAI(leaf)
+    return node
 
-    node.SetActive()
-    node.SetActive()          # repeated call -- must NOT refire
-    node.SetActive()
-    assert node.calls == ["activated"]
-    assert node._is_active_in_tree is True
+
+def test_the_activation_edge_fires_on_activated_exactly_once_per_transition():
+    calls = []
+    node = _probe(calls)
+    assert ai_fields.attr(node, "_is_active_in_tree") is False
+
+    tick_ai(node, 0.0)
+    tick_ai(node, 1.0)        # reached again -- must NOT refire
+    tick_ai(node, 2.0)
+    assert calls == ["activated"]
+    assert ai_fields.attr(node, "_is_active_in_tree") is True
 
     node.SetInactive()
     node.SetInactive()        # repeated call -- must NOT refire
-    assert node.calls == ["activated", "deactivated"]
-    assert node._is_active_in_tree is False
+    assert calls == ["activated", "deactivated"]
+    assert ai_fields.attr(node, "_is_active_in_tree") is False
 
-    node.SetActive()          # the edge guard resets, so this fires again
-    assert node.calls == ["activated", "deactivated", "activated"]
+    tick_ai(node, 3.0)        # the edge guard resets, so this fires again
+    assert calls == ["activated", "deactivated", "activated"]
 
 
 # ── 2. ConditionalAI driven by real dispatch (no hand-called SetActive) ─────
@@ -93,24 +125,24 @@ def test_conditional_ai_activates_and_deactivates_conditions_via_dispatch():
     root.AddAI(b, 1)
 
     tick_ai(root, 0.0)
-    assert a._is_active_in_tree is True
-    assert b._is_active_in_tree is False
+    assert ai_fields.attr(a, "_is_active_in_tree") is True
+    assert ai_fields.attr(b, "_is_active_in_tree") is False
     assert cond_a.IsActive() == 1
     assert cond_b.IsActive() == 0
 
     # A's EvalFunc goes DORMANT -> the priority list skips it and picks B.
     flags["a"] = False
     tick_ai(root, 1.0)
-    assert a._is_active_in_tree is False
-    assert b._is_active_in_tree is True
+    assert ai_fields.attr(a, "_is_active_in_tree") is False
+    assert ai_fields.attr(b, "_is_active_in_tree") is True
     assert cond_a.IsActive() == 0, "A dropped off the path -> its conditions deactivate"
     assert cond_b.IsActive() == 1, "B was picked back up -> its conditions activate"
 
     # A regains eligibility -> the priority list picks it back up.
     flags["a"] = True
     tick_ai(root, 2.0)
-    assert a._is_active_in_tree is True
-    assert b._is_active_in_tree is False
+    assert ai_fields.attr(a, "_is_active_in_tree") is True
+    assert ai_fields.attr(b, "_is_active_in_tree") is False
     assert cond_a.IsActive() == 1
     assert cond_b.IsActive() == 0
 
@@ -119,11 +151,16 @@ def test_conditional_ai_activates_and_deactivates_conditions_via_dispatch():
 
 def test_add_condition_only_activates_immediately_on_an_already_active_node():
     node = ConditionalAI_Create(None, "n")
+    node.SetEvaluationFunction(lambda *_status: US_ACTIVE)
+    leaf = PlainAI(None, "n.leaf")
+    ai_fields.set(leaf, "_script_instance", _Idle())
+    node.SetContainedAI(leaf)
     cond1 = TGCondition()
     node.AddCondition(cond1)
     assert cond1.IsActive() == 0, "node is not yet active in the tree"
 
-    node.SetActive()   # node becomes active in the tree
+    tick_ai(node, 0.0)   # node becomes active in the tree
+    assert ai_fields.attr(node, "_is_active_in_tree") is True
     assert cond1.IsActive() == 1, "pre-existing condition activates with the node"
 
     cond2 = TGCondition()
@@ -181,14 +218,14 @@ def test_priority_list_reactivation_rearms_real_condition_timer_end_to_end():
 
     # A is active -> B is never reached -> B's tree-activation never fires.
     _advance(root, 0.0)
-    assert b._is_active_in_tree is False
+    assert ai_fields.attr(b, "_is_active_in_tree") is False
 
     # A goes dormant -> the priority list picks B -> B activates in the tree
     # -> ConditionalAI._on_activated -> cs.SetActive() -> Activate() resets
     # the already-running timer to fire 5s from now.
     flags["a"] = False
     _advance(root, 1.0)
-    assert b._is_active_in_tree is True
+    assert ai_fields.attr(b, "_is_active_in_tree") is True
     assert cs.GetStatus() == 0
 
     # Past the (freshly re-armed) 5s delay -> fires.
@@ -200,7 +237,7 @@ def test_priority_list_reactivation_rearms_real_condition_timer_end_to_end():
     # alone -- ConditionTimer has no Deactivate(), only Activate()).
     flags["a"] = True
     _advance(root, 1.0)
-    assert b._is_active_in_tree is False
+    assert ai_fields.attr(b, "_is_active_in_tree") is False
     assert cs.GetStatus() == 1, "deactivation alone does not clear the latched status"
 
     # A goes dormant again -> B is picked back up -> re-activated -> THE
@@ -209,7 +246,7 @@ def test_priority_list_reactivation_rearms_real_condition_timer_end_to_end():
     # forever from here on.
     flags["a"] = False
     _advance(root, 1.0)
-    assert b._is_active_in_tree is True
+    assert ai_fields.attr(b, "_is_active_in_tree") is True
     assert cs.GetStatus() == 0, "re-activation must re-arm the timer"
 
     # Past the newly re-armed delay -> fires again.

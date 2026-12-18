@@ -1,4 +1,5 @@
 """Unit tests for the _SubtitleWindow SDK shim (engine/appc/windows.py)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.windows import _SubtitleWindow, SubtitleWindow_Cast, SubtitleWindow
@@ -28,7 +29,7 @@ def test_set_visible_alias_matches_set_on():
 def test_set_position_for_mode_stores_int():
     sw = _SubtitleWindow()
     sw.SetPositionForMode(SubtitleWindow.SM_TACTICAL)
-    assert sw._mode == SubtitleWindow.SM_TACTICAL
+    assert _sm.get(sw, '_mode') == SubtitleWindow.SM_TACTICAL
 
 
 def test_add_text_records_start_expiry_and_fades(monkeypatch):

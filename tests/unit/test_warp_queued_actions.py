@@ -4,6 +4,7 @@ import sys
 import types
 
 import App
+import _dauntless_host as _h
 from engine.appc import warp
 from engine.appc.actions import TGAction
 from engine.appc.sets import SetClass_Create
@@ -72,7 +73,7 @@ def _flythrough_warp(name, queues, monkeypatch, is_player=False,
                                    queues=queues)
     # Unmapped vantages => T_BASE transit; identity rotation already faces the
     # default heading => the align floor.
-    total = warp._T_ALIGN_MIN + warp._T_BASE
+    total = _h.WARP_T_ALIGN_MIN + warp._T_BASE
     return ship, seq, total
 
 
@@ -229,7 +230,7 @@ def test_npc_flythrough_does_not_hold_the_shared_vfx(monkeypatch):
     ship, seq, total = _flythrough_warp("QNpc", _queues(), monkeypatch,
                                         is_player=False)
     seq.Play()
-    _advance_game_time(warp._T_ALIGN_MIN + 1.0)     # past departure
+    _advance_game_time(_h.WARP_T_ALIGN_MIN + 1.0)     # past departure
     assert _in_set(warp._WARP_TRANSIT_SET_NAME, ship)
     assert warp_vfx.get().is_held() is False
 
@@ -316,7 +317,7 @@ def test_release_lets_go_only_of_a_hold_this_warp_took(monkeypatch):
     vfx.hold()                     # someone else's hold (e.g. the player's)
     seq.Play()
     try:
-        _advance_game_time(warp._T_ALIGN_MIN + 0.5)     # departed, as an NPC
+        _advance_game_time(_h.WARP_T_ALIGN_MIN + 0.5)     # departed, as an NPC
         # The player changes to this ship mid-transit: still not our hold.
         monkeypatch.setattr(App, "Game_GetCurrentPlayer", lambda: ship)
         _advance_game_time(total)

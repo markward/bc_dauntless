@@ -5,6 +5,7 @@
 
 #include <renderer/frame.h>   // renderer::SunDescriptor
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -192,9 +193,14 @@ public:
     bool has_motion_history() const { return have_prev_; }
 
     /// Reseed the per-instance buffer with `count` particles (clamped to
-    /// [0, 50000]). Used by the deferred dynamic-density work; safe to
-    /// call from the same thread as render().
+    /// [0, 50000]). No GL: the count is stored and render() reseeds the
+    /// buffer at its next draw (render-thread spec §4), so any thread may
+    /// call it.
     void set_density(int count);
+
+    /// Particles in the GL instance buffer; -1 before the first draw made
+    /// it. Test seam for set_density's deferred reseed.
+    int instance_buffer_count() const { return buffered_count_; }
 
 private:
     bool       enabled_      = true;
@@ -202,7 +208,10 @@ private:
     glm::vec3  prev_eye_     = glm::vec3(0.0f);
     glm::dvec3 prev_origin_  = glm::dvec3(0.0);   // the render origin prev_eye_ was in
     bool       have_prev_    = false;
-    int        particle_count_ = kSeededCount;
+    // set_density's request (any thread); render() reseeds to it.
+    std::atomic<int> requested_count_{kSeededCount};
+    int        particle_count_ = kSeededCount;   // render side: the draw cap
+    int        buffered_count_ = -1;     // particles in instance_vbo_
     // Accumulated solar-wind drift distance (GU), wrapped to [0, 2*kVolumeRadius)
     // so it stays precise over long sessions. Multiplied by the outward
     // direction and folded into the toroidal wrap each frame.

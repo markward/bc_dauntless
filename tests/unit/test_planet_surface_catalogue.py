@@ -5,6 +5,7 @@ import pytest
 
 from engine.planets import atmosphere as atmo
 from engine.planets import surface as surf
+from tests.helpers.planet_stems import STOCK_STEMS
 
 
 @pytest.fixture
@@ -177,6 +178,6 @@ def test_shipped_catalogue_seeds_every_stock_stem():
             assert s is not None and s.type == t, stem
             assert (s.ocean is not None) == (stem in WITH_OCEAN), stem
             seen.add(stem)
-    assert seen == set(atmo.STOCK_STEMS)
-    for stem in atmo.STOCK_STEMS:   # air untouched by the edit
+    assert seen == set(STOCK_STEMS)
+    for stem in STOCK_STEMS:   # air untouched by the edit
         atmo.resolve("", "", f"{stem}.nif")

@@ -12,7 +12,7 @@ from array import array
 
 import pytest
 
-from engine.appc.transform_store import PythonTransformStore, StaleHandleError
+from engine.appc.transform_store import StaleHandleError
 
 try:
     import _dauntless_host as _h
@@ -27,16 +27,13 @@ def _native():
     return NativeTransformStore(_h)
 
 
-BACKENDS = [
-    pytest.param(PythonTransformStore, id="python"),
-    pytest.param(_native, id="native", marks=pytest.mark.skipif(
-        not _HAS_NATIVE, reason="native transform_proximity_report not built")),
-]
+pytestmark = pytest.mark.skipif(
+    not _HAS_NATIVE, reason="native transform_proximity_report not built")
 
 
-@pytest.fixture(params=BACKENDS)
-def store(request):
-    s = request.param()
+@pytest.fixture
+def store():
+    s = _native()
     made = []
     yield s, made
     for h in made:

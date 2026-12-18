@@ -2,23 +2,25 @@
 state, Task 5; spec docs/superpowers/specs/2026-11-02-native-weapon-state-
 design.md §4.3).
 
-Each scenario runs twice on fresh real ships -- native combat off (today's
-Python: `host_loop._advance_weapons` -> passive_weapons.advance) and on
-(native_combat.k0_weapons: K0 steps every weapon, Python runs only its
-records) -- and compares, after every tick, every weapon's charging and
-reload state by float.hex() (types kept: a bool written where Python writes
-an int differs) plus the ordered event log (ET_TORPEDO_RELOAD,
-ET_CHARGE_TOGGLE, ET_WEAPON_FIRED, ET_TORPEDO_FIRED).
+Each scenario runs on fresh real ships through the C K0 step
+(native_combat.k0_weapons: K0 steps every weapon, or refuses one it cannot
+represent, with no Python mid-kernel) and is held, after every tick, to
+the run of K0's frozen Python oracle recorded while it still agreed
+(tests/fixtures/k0_kernel_vectors.json.gz, tests/helpers/k0_vectors.py; C
+runtime phase 2 hygiene slice 2.4, the oracle since deleted): every
+weapon's charging and reload state by float.hex() (types kept: a bool
+written where Python writes an int differs) plus the ordered event log
+(ET_TORPEDO_RELOAD, ET_CHARGE_TOGGLE, ET_WEAPON_FIRED, ET_TORPEDO_FIRED).
 
 One tick is the host's order: the weapons' own update (`_advance_weapons`,
-K0 on the native arm), then the held-weapon pump in a combat step block (K1
-on the native arm), so banks fire, drain, deplete and recharge and tubes
-fire and reload. Both run inside the combat effect queue's scope, opened in
-BOTH arms (as the script before them, in its own): the queued weapon events
-and sounds (spec 2026-11-02-combat-fire-events §4.2) are delivered at the
-scope's end in both, so their handlers run at the same point and the one
-event log compares (ruling F4; host_loop opens it with native combat on).
+K0), then the held-weapon pump in a combat step block (K1), so banks fire,
+drain, deplete and recharge and tubes fire and reload. Both run inside the
+combat effect queue's scope (as the script before them, in its own): the
+queued weapon events and sounds (spec 2026-11-02-combat-fire-events §4.2)
+are delivered at the scope's end, so their handlers run at that point
+(ruling F4; host_loop opens it with native combat on).
 """
+import contextlib
 import importlib
 import math
 import sys
@@ -28,11 +30,13 @@ import App
 from engine import host_loop
 from engine.appc import effect_queue
 from engine.appc import native_combat as nc
-from engine.appc import weapon_subsystems as ws
 from engine.appc.math import TGMatrix3
 from engine.core import step_memo
+from tests.helpers import event_posts
+from tests.helpers.attr_view import AttrView
+from tests.helpers import game_clock
+from tests.helpers import ship_members
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 DT = 1.0 / 60.0
 GALAXY_VORCHA = (("Galaxy", "galaxy", (0.0, 0.0, 0.0), 0.0),
                  ("Vorcha", "vorcha", (10.0, 240.0, 5.0), math.pi))
@@ -73,12 +77,12 @@ class World:
     def __init__(self, mp, native, tag, ships=GALAXY_VORCHA):
         nc.reset()
         if native:
-            nc.configure(ON)
-            assert nc.enabled()
+            nc.configure({})
+            assert nc._h.combat_live()
         self.native = native
         self.mp = mp
-        self.clock = [100.0]
-        mp.setattr(ws, "_game_time", lambda: self.clock[0])
+        # The game clock itself (plan P2): the K1 session reads it in C.
+        self.clock = game_clock.pin(mp, 100.0)
         self.set = App.SetClass_Create()
         self.tag = tag
         App.g_kSetManager.AddSet(self.set, tag)
@@ -123,7 +127,7 @@ class World:
                 hook(evt)
             return result
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def label(self, obj):
         if obj is None:
@@ -132,18 +136,21 @@ class World:
 
     def weapons(self, ship_name, group_index):
         """The weapons of one group (0 phaser, 1 pulse, 2 tractor, 3
-        torpedo), read from the ship's own attributes."""
-        d = self.ships[ship_name].__dict__
-        g = d[("_phaser_system", "_pulse_weapon_system",
-               "_tractor_beam_system", "_torpedo_system")[group_index]]
+        torpedo), read from the ship's record slots."""
+        # The slots are the ship's native record's (Stage 7b Task 3, C
+        # runtime phase 2 Task 13): the test-only raw read by name.
+        g = ship_members.get(self.ships[ship_name],
+                    ("_phaser_system", "_pulse_weapon_system",
+                     "_tractor_beam_system", "_torpedo_system")[group_index])
         return [g.GetWeapon(i) for i in range(g.GetNumWeapons())]
 
     def close(self):
         App.g_kSetManager.DeleteSet(self.tag)
 
     def state(self, w):
-        """One weapon's charging / reload state, every bit."""
-        d = w.__dict__
+        """One weapon's charging / reload state, every bit. Read as
+        attributes: the row owns these fields since Stage 3b."""
+        d = AttrView(w)
         watcher = d.get("_charge_watcher")
         return (
             self.label(w),
@@ -152,7 +159,7 @@ class World:
             hx(d.get("_cooldown_remaining")), hx(d.get("_num_ready")),
             tuple(hx(v) for v in d.get("_reload_timers", ())),
             tuple(hx(v) for v in d.get("_reload_advanced_at", ())),
-            None if watcher is None else hx(watcher._value),
+            None if watcher is None else hx(watcher.GetWatchedVariable()),
         )
 
     def record(self):
@@ -171,42 +178,40 @@ class World:
         self.record()
 
 
-def run_both(mp_factory, script, ticks, ships=GALAXY_VORCHA, setup=None,
-             passive=True):
-    """`script(world, tick)` before each of `ticks` ticks, native off then
-    on; every tick's state and the event log must be equal. Returns
-    (reference world, native world, native counts).
+def run(mp_factory, case, script, ticks, ships=GALAXY_VORCHA, setup=None,
+        build=None, also=None):
+    """`script(world, tick)` before each of `ticks` ticks, through the C K0
+    step; every tick's state and the event log are held to case `case` of
+    tests/fixtures/k0_kernel_vectors.json.gz (tests/helpers/k0_vectors.py),
+    with ``also(world)`` (a value the scene's own handlers logged) when
+    given. Returns (world, counts). REPLAY ONLY: the oracle that recorded
+    the cases is deleted."""
+    from tests.helpers import k0_vectors
+    box = {}
 
-    `passive=False` runs both arms with passive state off, so the reference
-    is the per-tick model K0 reproduces call for call (with passive state
-    on, an at-rest weapon's update is skipped, not called: the states are
-    the same, but a test counting calls of an override would differ)."""
-    from engine.appc import passive_state
-    worlds = []
-    counts = None
-    for native in (False, True):
+    def live():
         with mp_factory() as mp:
-            w = World(mp, native, "k0_%d" % native, ships)
-            passive_state.configure(
-                {} if passive else {"DAUNTLESS_PASSIVE_STATE": "0"})
+            # `build()`: a context the world is built inside (T20 slice
+            # 20-Xb X-6: an object of a subclass constructed as it,
+            # tests/helpers/built_as.py).
+            with (build() if build is not None
+                  else contextlib.nullcontext()):
+                w = World(mp, True, "k0_1", ships)
             try:
                 if setup is not None:
                     setup(w)
                 for t in range(ticks):
                     w.tick(before=lambda w, t=t: script(w, t))
-                if native:
-                    counts = nc.counts()
-                    nc.audit_mirror()
-                    assert nc.audit_failures() == [], nc.audit_failures()
-                    assert not nc._h.combat_k0_open()
+                box["counts"] = nc.counts()
+                assert not nc._h.combat_k0_open()
             finally:
                 w.close()
-            worlds.append(w)
-    ref, nat = worlds
-    assert len(ref.log) == len(nat.log) == ticks
-    for i, (a, b) in enumerate(zip(ref.log, nat.log), start=1):
-        for x, y in zip(a, b):
-            assert x == y, "tick %d differs:\n python %r\n native %r" % (
-                i, x, y)
-    assert nat.events == ref.events
-    return ref, nat, counts
+        assert len(w.log) == ticks
+        box["w"] = w
+        tr = k0_vectors.trace(w.log, w.events)
+        if also is not None:
+            tr.at_end("also", also(w))
+        return tr
+
+    k0_vectors.hold(case, live)
+    return box["w"], box["counts"]

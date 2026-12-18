@@ -11,12 +11,14 @@ Exercises the real SDK Bridge/HelmMenuHandlers population path end-to-end:
     the player does not exist when the menu handlers are registered, so this is
     the event that actually fills the menu.
 """
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
 from engine.appc.sets import SetClass
 from engine.appc.planet import Planet_Create, Sun_Create
 from engine.core.game import Game, _set_current_game
+from tests.helpers import game_clock
 from tests.helpers.sensor_time import settle_identification
 import Bridge.HelmMenuHandlers as H
 
@@ -27,8 +29,8 @@ def _player_and_set():
     s = SetClass()
     player = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._condition = 100.0
-    sensors._max_condition = 100.0
+    _sm.put(sensors, _condition=100.0)
+    _sm.put(sensors, _max_condition=100.0)
     sensors.SetBaseSensorRange(5000.0)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")
@@ -56,8 +58,8 @@ def test_setup_orbit_menu_adds_planet_excludes_sun():
     H.SetupOrbitMenuFromSet(orbit, s)
 
     # Exactly one button, for the planet — the sun is filtered by IsTypeOf(CT_SUN).
-    assert len(orbit._children) == 1
-    assert orbit._children[0].GetLabel() == "Haven"
+    assert len(_sm.get(orbit, '_children')) == 1
+    assert _sm.get(orbit, '_children')[0].GetLabel() == "Haven"
     assert orbit.IsOpenable() == 1
     assert orbit.IsEnabled() == 1
     # The planet is force-identified so the player can target it.
@@ -77,7 +79,7 @@ def test_setup_orbit_menu_empty_set_is_not_openable():
     orbit = App.STMenu_CreateW("Orbit Planet")
     H.SetupOrbitMenuFromSet(orbit, s)
 
-    assert len(orbit._children) == 0
+    assert len(_sm.get(orbit, '_children')) == 0
     assert orbit.IsOpenable() == 0
     assert orbit.IsEnabled() == 0
 
@@ -97,8 +99,8 @@ def test_click_haven_button_runs_orbit_planet_handler(monkeypatch):
     s = SetClass()
     player = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._condition = 100.0
-    sensors._max_condition = 100.0
+    _sm.put(sensors, _condition=100.0)
+    _sm.put(sensors, _max_condition=100.0)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")
     haven = Planet_Create(200.0, "colony.nif")
@@ -116,8 +118,8 @@ def test_click_haven_button_runs_orbit_planet_handler(monkeypatch):
     H.SetupOrbitAndNavMenuHandlers(orbit, nav)
     game.SetPlayer(player)
 
-    assert len(orbit._children) == 1
-    button = orbit._children[0]
+    assert len(_sm.get(orbit, '_children')) == 1
+    button = _sm.get(orbit, '_children')[0]
     assert button.GetLabel() == "Haven"
     assert player.GetAI() is None
 
@@ -135,8 +137,8 @@ def test_set_player_event_repopulates_orbit_menu():
     s = SetClass()
     player = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._condition = 100.0
-    sensors._max_condition = 100.0
+    _sm.put(sensors, _condition=100.0)
+    _sm.put(sensors, _max_condition=100.0)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")
     haven = Planet_Create(200.0, "colony.nif")
@@ -155,13 +157,13 @@ def test_set_player_event_repopulates_orbit_menu():
     orbit = App.STMenu_CreateW("Orbit Planet")
     nav = App.STMenu_CreateW("Nav Points")
     H.SetupOrbitAndNavMenuHandlers(orbit, nav)
-    assert len(orbit._children) == 0   # nothing to populate yet (no player)
+    assert len(_sm.get(orbit, '_children')) == 0   # nothing to populate yet (no player)
 
     # Player assigned (already in its set, as MissionLib.CreatePlayerShip does).
     game.SetPlayer(player)
 
-    assert len(orbit._children) == 1
-    assert orbit._children[0].GetLabel() == "Haven"
+    assert len(_sm.get(orbit, '_children')) == 1
+    assert _sm.get(orbit, '_children')[0].GetLabel() == "Haven"
     assert orbit.IsOpenable() == 1
     assert orbit.IsEnabled() == 1
 
@@ -203,8 +205,8 @@ def _set_with_starbase_nav():
     s = SetClass()
     player = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._condition = 100.0
-    sensors._max_condition = 100.0
+    _sm.put(sensors, _condition=100.0)
+    _sm.put(sensors, _max_condition=100.0)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")
 
@@ -226,12 +228,12 @@ def test_setup_nav_points_menu_enables_and_populates_the_row(monkeypatch):
     """THE E1M1 repro, through the real SDK function."""
     # SetupNavPointsMenuFromSet:1124 calls pSensors.IdentifyObject(pNavPoint),
     # which ARMS a deferred identification relative to the REAL game clock
-    # (sensor_contacts._now()) rather than committing immediately. Pin that
+    # (the game clock) rather than committing immediately. Pin that
     # clock so settle_identification's own tick()s below are measured against
     # a known baseline, not whatever game time happened to leak in from
     # earlier tests in a full-suite run.
     from engine.appc import sensor_contacts
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 0.0)
+    game_clock.pin(monkeypatch, 0.0)
 
     helm, nav = _helm_menu_with_nav_submenu()
     s, player, sensors, nav_point = _set_with_starbase_nav()
@@ -240,8 +242,8 @@ def test_setup_nav_points_menu_enables_and_populates_the_row(monkeypatch):
 
     # One button, for the flagged waypoint only — the DockingCam mark has
     # SetNavPoint(0) and must not reach the player's Helm menu.
-    assert len(nav._children) == 1
-    assert nav._children[0].GetLabel() == "Starbase Nav"
+    assert len(_sm.get(nav, '_children')) == 1
+    assert _sm.get(nav, '_children')[0].GetLabel() == "Starbase Nav"
     # The two calls that decide whether the row can be clicked at all.
     assert nav.IsOpenable() == 1
     assert nav.IsEnabled() == 1
@@ -266,7 +268,7 @@ def test_setup_nav_points_menu_disables_the_row_when_the_set_has_none():
 
     H.SetupNavPointsMenuFromSet(s)
 
-    assert len(nav._children) == 0
+    assert len(_sm.get(nav, '_children')) == 0
     assert nav.IsOpenable() == 0
     assert nav.IsEnabled() == 0
 
@@ -283,8 +285,8 @@ def test_flagging_a_nav_point_at_runtime_rebuilds_the_menu():
     s.SetName("Starbase12")
     player = ShipClass_Create("Galaxy")
     sensors = SensorSubsystem("Sensors")
-    sensors._condition = 100.0
-    sensors._max_condition = 100.0
+    _sm.put(sensors, _condition=100.0)
+    _sm.put(sensors, _max_condition=100.0)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")
     later = Waypoint()
@@ -301,7 +303,7 @@ def test_flagging_a_nav_point_at_runtime_rebuilds_the_menu():
 
     later.SetNavPoint(1)          # what MissionLib.AddNavPoints does
 
-    assert len(nav._children) == 1
-    assert nav._children[0].GetLabel() == "Starbase Nav"
+    assert len(_sm.get(nav, '_children')) == 1
+    assert _sm.get(nav, '_children')[0].GetLabel() == "Starbase Nav"
     assert nav.IsOpenable() == 1
     assert nav.IsEnabled() == 1

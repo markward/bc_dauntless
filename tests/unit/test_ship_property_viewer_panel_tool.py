@@ -53,3 +53,14 @@ def test_close_resets_tool():
     p.dispatch_event("set_tool:scale")
     p.close()
     assert p.active_tool is None
+
+
+def test_the_pose_sync_with_no_ship_poses_nothing():
+    """The player ship gone while a part pose was applied (the getter now
+    answers None): the pose sync has nothing to pose, records that no pose
+    is applied, and does not hand None to articulation, which refuses
+    anything that is not a ship."""
+    p = _panel()
+    p._applied_part_pose = ("warp", ())
+    p._sync_part_pose()
+    assert p._applied_part_pose is None

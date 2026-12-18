@@ -6,6 +6,7 @@ from engine.appc.ai import (
 )
 from engine.appc.ai_driver import tick_ai
 from engine.appc.ships import ShipClass
+from tests.helpers import ai_fields
 
 
 class _FakeLeaf:
@@ -14,7 +15,7 @@ class _FakeLeaf:
     def __init__(self, next_update=1.0, status=ArtificialIntelligence.US_ACTIVE):
         self.calls = 0
         self._next_update = next_update
-        self._status = status
+        ai_fields.set(self, "_status", status)
 
     def GetNextUpdateTime(self):
         return self._next_update
@@ -26,7 +27,7 @@ class _FakeLeaf:
 
 def _make_plain(ship, leaf):
     pai = PlainAI(ship, "fake")
-    pai._script_instance = leaf  # bypass SetScriptModule for unit tests
+    ai_fields.set(pai, "_script_instance", leaf)  # bypass SetScriptModule for unit tests
     return pai
 
 
@@ -84,7 +85,7 @@ def test_plain_ai_status_propagates():
     leaf = _FakeLeaf(status=ArtificialIntelligence.US_DONE)
     pai = _make_plain(ShipClass(), leaf)
     tick_ai(pai, game_time=0.01)
-    assert pai._status == ArtificialIntelligence.US_DONE
+    assert ai_fields.attr(pai, "_status") == ArtificialIntelligence.US_DONE
 
 
 def test_priority_list_runs_highest_priority_active():
@@ -102,7 +103,7 @@ def test_priority_list_runs_highest_priority_active():
 def test_priority_list_skips_dormant_child():
     high = _make_plain(ShipClass(), _FakeLeaf())
     low = _make_plain(ShipClass(), _FakeLeaf())
-    high._status = ArtificialIntelligence.US_DORMANT
+    ai_fields.set(high, "_status", ArtificialIntelligence.US_DORMANT)
     p = PriorityListAI(ShipClass(), "P")
     p.AddAI(high, priority=1)
     p.AddAI(low, priority=10)
@@ -130,7 +131,7 @@ def test_sequence_completes_when_all_done():
     s.AddAI(a); s.AddAI(b)
     tick_ai(s, game_time=0.01)  # a -> DONE; advance
     tick_ai(s, game_time=0.02)  # b -> DONE; sequence done
-    assert s._status == ArtificialIntelligence.US_DONE
+    assert ai_fields.attr(s, "_status") == ArtificialIntelligence.US_DONE
 
 
 def test_conditional_runs_when_condition_active():
@@ -153,7 +154,7 @@ def test_conditional_does_not_run_when_condition_inactive():
     cai.AddCondition(cond)
     tick_ai(cai, game_time=0.01)
     assert leaf.calls == 0
-    assert cai._status == ArtificialIntelligence.US_DORMANT
+    assert ai_fields.attr(cai, "_status") == ArtificialIntelligence.US_DORMANT
 
 
 def test_conditional_ai_propagates_contained_done():
@@ -175,8 +176,8 @@ def test_conditional_ai_propagates_contained_done():
     cai.AddCondition(cond)
     cai.SetEvaluationFunction(lambda *args: ArtificialIntelligence.US_ACTIVE)
     tick_ai(cai, game_time=0.01)
-    assert child._status == ArtificialIntelligence.US_DONE
-    assert cai._status == ArtificialIntelligence.US_DONE
+    assert ai_fields.attr(child, "_status") == ArtificialIntelligence.US_DONE
+    assert ai_fields.attr(cai, "_status") == ArtificialIntelligence.US_DONE
 
 
 class _FakePreprocessor:
@@ -214,7 +215,7 @@ def test_preprocessing_skip_active_does_not_run_child():
     tick_ai(pp, game_time=0.01)
     assert inst.calls == 1
     assert leaf.calls == 0
-    assert pp._status == ArtificialIntelligence.US_ACTIVE
+    assert ai_fields.attr(pp, "_status") == ArtificialIntelligence.US_ACTIVE
 
 
 def test_preprocessing_skip_dormant_marks_dormant():
@@ -223,7 +224,7 @@ def test_preprocessing_skip_dormant_marks_dormant():
     pp, inst = _make_pp(PreprocessingAI.PS_SKIP_DORMANT, child)
     tick_ai(pp, game_time=0.01)
     assert leaf.calls == 0
-    assert pp._status == ArtificialIntelligence.US_DORMANT
+    assert ai_fields.attr(pp, "_status") == ArtificialIntelligence.US_DORMANT
 
 
 def test_preprocessing_done_marks_the_node_done_and_stops_the_child():
@@ -242,11 +243,11 @@ def test_preprocessing_done_marks_the_node_done_and_stops_the_child():
     child = _make_plain(ShipClass(), leaf)
     pp, inst = _make_pp(PreprocessingAI.PS_DONE, child)
     tick_ai(pp, game_time=0.01)
-    assert pp._status == ArtificialIntelligence.US_DONE
+    assert ai_fields.attr(pp, "_status") == ArtificialIntelligence.US_DONE
     assert leaf.calls == 0, "PS_DONE must not fall through to the contained AI"
     # Still done on a later tick; the child is never reached.
     tick_ai(pp, game_time=1.0)
-    assert pp._status == ArtificialIntelligence.US_DONE
+    assert ai_fields.attr(pp, "_status") == ArtificialIntelligence.US_DONE
     assert leaf.calls == 0
 
 
@@ -256,7 +257,8 @@ def test_random_ai_ticks_a_child():
     SDK semantics (docs/.../ai-architecture.md RandomAI): picks one child
     at random and runs it. Proves the missing dispatch branch is wired.
     """
-    random.seed(0)
+    import App
+    App.g_kSystemWrapper.SetRandomSeed(0)   # the C game stream draws the pick
     leaves = [_FakeLeaf(next_update=0.0) for _ in range(4)]
     children = [_make_plain(ShipClass(), leaf) for leaf in leaves]
     rai = RandomAI(ShipClass(), "R")
@@ -266,14 +268,15 @@ def test_random_ai_ticks_a_child():
     # Exactly one child was ticked (the random pick).
     assert sum(leaf.calls for leaf in leaves) == 1
     # RandomAI stays active while a child runs (infinite maneuver picker).
-    assert rai._status == ArtificialIntelligence.US_ACTIVE
+    assert ai_fields.attr(rai, "_status") == ArtificialIntelligence.US_ACTIVE
 
 
 def test_random_ai_repicks_after_child_done():
     """When the current child reaches US_DONE, the next tick re-picks a new
     random child (SDK: 'on completion, picks another'). The RandomAI itself
     does NOT terminate."""
-    random.seed(0)
+    import App
+    App.g_kSystemWrapper.SetRandomSeed(0)   # the C game stream draws the pick
     # All children report DONE immediately so we exercise the re-pick path.
     leaves = [
         _FakeLeaf(next_update=0.0, status=ArtificialIntelligence.US_DONE)
@@ -284,12 +287,12 @@ def test_random_ai_repicks_after_child_done():
     for child in children:
         rai.AddAI(child)
     tick_ai(rai, game_time=0.01)   # pick + tick child -> child DONE
-    first_pick = rai._current_child
+    first_pick = ai_fields.attr(rai, "_current_child")
     assert sum(leaf.calls for leaf in leaves) == 1
     tick_ai(rai, game_time=0.02)   # child was DONE -> re-pick + tick again
     assert sum(leaf.calls for leaf in leaves) == 2
     # RandomAI never terminates just because one child finished.
-    assert rai._status == ArtificialIntelligence.US_ACTIVE
+    assert ai_fields.attr(rai, "_status") == ArtificialIntelligence.US_ACTIVE
     assert first_pick is not None
 
 
@@ -302,26 +305,26 @@ def test_random_ai_repick_rearms_a_previously_done_child():
     rai = RandomAI(ShipClass(), "R")
     rai.AddAI(child)
     tick_ai(rai, game_time=0.01)
-    child._status = ArtificialIntelligence.US_DONE  # simulate completion
+    ai_fields.set(child, "_status", ArtificialIntelligence.US_DONE)  # simulate completion
     tick_ai(rai, game_time=0.02)                    # re-pick re-arms it
-    assert child._status == ArtificialIntelligence.US_ACTIVE
+    assert ai_fields.attr(child, "_status") == ArtificialIntelligence.US_ACTIVE
     assert leaf.calls == 2
 
 
 def test_random_ai_repick_is_seeded_deterministic():
     """With a seeded RNG the picks are reproducible — guards against the
-    branch silently no-op'ing."""
-    random.seed(1)
+    branch silently no-op'ing. The pick is CPython's choice drawn from the
+    C game stream (C runtime phase 2 Task 4)."""
+    import App
     leaves = [_FakeLeaf(next_update=0.0) for _ in range(3)]
     children = [_make_plain(ShipClass(), leaf) for leaf in leaves]
     rai = RandomAI(ShipClass(), "R")
     for child in children:
         rai.AddAI(child)
-    random.seed(1)
-    expected = random.choice(children)
-    random.seed(1)
+    expected = random.Random(1).choice(children)
+    App.g_kSystemWrapper.SetRandomSeed(1)
     tick_ai(rai, game_time=0.01)
-    assert rai._current_child is expected
+    assert ai_fields.attr(rai, "_current_child") is expected
 
 
 def test_random_ai_empty_is_done():
@@ -329,7 +332,7 @@ def test_random_ai_empty_is_done():
     rai = RandomAI(ShipClass(), "R")
     status = tick_ai(rai, game_time=0.01)
     assert status == ArtificialIntelligence.US_DONE
-    assert rai._status == ArtificialIntelligence.US_DONE
+    assert ai_fields.attr(rai, "_status") == ArtificialIntelligence.US_DONE
 
 
 def test_random_ai_get_ais_returns_children():

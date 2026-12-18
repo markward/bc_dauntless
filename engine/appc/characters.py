@@ -14,9 +14,11 @@ plus per-character menu state).  Phase 1 model:
   to the character.
 * Explicit methods for the dozen or so most-called accessors
   (GetMenu, GetCharacterName, AddFacialImage, GetYesSir, ...).
-* Data-bag fallback for the long tail of setters (SetGender, SetSize,
-  SetBlinkChance, SetRandomAnimationChance, ...) so SDK round-trip
-  works without per-method boilerplate.
+* Data-bag methods for the long tail of BC setters/getters (SetGender,
+  SetSize, SetBlinkChance, SetRandomAnimationChance, ...) so SDK round-trip
+  works without per-method boilerplate: one per BC name, installed by
+  engine/core/app_surface.py (`_bag_method`); a name BC's CharacterClass
+  never had raises AttributeError, as in BC.
 
 GetMenu returns a STTopLevelMenu instance with real submenu/button
 children — the bridge dialog tree is built up by hardpoint scripts
@@ -158,12 +160,44 @@ class STMenu(ObjectClass):
         self._focus = False
         # BC puts SetHighlighted on the TGUIObject base (sdk App.py:1293), so
         # submenu rows are highlightable too, not just leaf buttons. Without
-        # this, TGObject.__getattr__ answered SetHighlighted() with a silent
-        # _Stub and a submenu target could never light up.
+        # this, TGObject's catch-all (removed in Stage 4d) answered
+        # SetHighlighted() with a silent _Stub and a submenu target could
+        # never light up.
         self._highlighted = False
         self._event = None
+        # The container this menu was added to (engine.appc.windows._adopt);
+        # same field and meaning as TGPane's.
+        self._visibility_parent = None
 
     def GetLabel(self) -> str:                    return self._label
+
+    def GetConceptualParent(self):
+        """The window (or pane) this menu was added to, or None.
+
+        SDK-forced: TacticalControlWindow.ResizeUI:419-427 does
+        `STStylizedWindow_Cast(pMenu.GetConceptualParent()).GetHeight()` for
+        the open officer menu with no None guard; every officer menu is
+        AddChild-ed to its own STStylizedWindow (HelmMenuHandlers:175 and its
+        four siblings). Was an explicit App stub."""
+        return self._visibility_parent
+
+    def GetContainingWindow(self):
+        """The nearest STStylizedWindow above this menu, or None.
+
+        SDK-forced: Setup<View><Officer> calls
+        `pMenu.GetContainingWindow().SetUseFocusGlass(...)` unguarded, and
+        ResizeUI:419-421 sizes the tactical menu's window through it. Was an
+        explicit App stub (docs/stub_heatmap.md: 1166 hits). Our design: walk
+        up the recorded containers, so a menu nested in a pane in a window
+        still finds it; for every SDK caller the window is the direct
+        parent."""
+        from engine.appc.windows import _STStylizedWindow
+        node = self._visibility_parent
+        while node is not None:
+            if isinstance(node, _STStylizedWindow):
+                return node
+            node = getattr(node, "_visibility_parent", None)
+        return None
 
     def SetActivationEvent(self, evt) -> None:
         self._event = evt
@@ -181,6 +215,17 @@ class STMenu(ObjectClass):
             self._buttons[child.GetLabel()] = child
         elif isinstance(child, STMenu):
             self._submenus[child.GetLabel()] = child
+        # The child's container, read by GetConceptualParent (a button's is
+        # its menu: HelmMenuHandlers.FSTH_CheckDisabled:2118) and walked by
+        # GetContainingWindow.
+        if isinstance(child, (TGPane, STMenu)):
+            child._visibility_parent = self
+
+    def _release(self, children) -> None:
+        for child in children:
+            if (isinstance(child, (TGPane, STMenu))
+                    and child._visibility_parent is self):
+                child._visibility_parent = None
 
     def InsertChildAfter(self, child, after) -> None:
         """Engine-only (the SDK has no insert; BC menus only ever AddChild):
@@ -259,10 +304,12 @@ class STMenu(ObjectClass):
                 (deleted if hasattr(c, "GetLabel") and c.GetLabel() == child_or_name
                  else kept).append(c)
             self._children = kept
+            self._release(deleted)
             hold_tree_weakly(deleted)       # BC deletes them (ids.hold_tree_weakly)
         else:
             if child_or_name in self._children:
                 self._children.remove(child_or_name)
+                self._release((child_or_name,))
                 hold_tree_weakly((child_or_name,))
             # Drop the label lookups that point at THIS object too, or a
             # later GetButtonW/GetSubmenuW still "finds" the deleted child --
@@ -281,7 +328,8 @@ class STMenu(ObjectClass):
         (tools/probes/results/q13b_method_surface.txt) carries RemoveItem +
         RemoveItemW on STMenu and every ST menu subclass; SWIG binds them at
         sdk/Build/scripts/App.py:7728-7729. Neither existed here, so both fell
-        through TGObject.__getattr__ to a truthy _Stub.
+        through TGObject's catch-all __getattr__ (since removed) to a truthy
+        _Stub.
 
         Bridge/ScienceMenuHandlers.ExitedSet:227 removes a departed object's
         row from Science -> "Scan Object" with this, and PropertyChange:277
@@ -330,6 +378,7 @@ class STMenu(ObjectClass):
         self._children.clear()
         self._buttons.clear()
         self._submenus.clear()
+        self._release(killed)
         hold_tree_weakly(killed)            # BC deletes them (ids.hold_tree_weakly)
 
     def SetEnabled(self, *args) -> None:          self._enabled = True
@@ -412,7 +461,10 @@ def STMenu_Cast(obj):
     casting would return None and crash the next call.  Pass-through keeps
     the chain alive: real STMenu instances cast cleanly, NamedStub-style
     objects flow through unchanged so their ``__getattr__`` absorbs the
-    subsequent ``Close()`` / ``SetDisabled()`` calls.
+    subsequent ``Close()`` / ``SetDisabled()`` calls. Any other object also
+    flows through, and since Stage 4d answers only its own class's BC names:
+    a follow-up call outside them raises AttributeError (BC would crash on
+    that wrong-class cast too).
     """
     if isinstance(obj, STMenu):
         return obj
@@ -445,7 +497,65 @@ def STTopLevelMenu_Cast(obj):
 
 # ── CharacterClass ───────────────────────────────────────────────────────────
 
+# The data bag for CharacterClass's long tail of BC setters/getters
+# (SetGender, SetSize, SetBlinkChance, SetRandomAnimationChance,
+# SetBlinkStages, SetAnimatedSpeaking, SetAudioMode, AddSoundToQueue, ...):
+# one method per BC name the class has and does not implement, installed by
+# engine/core/app_surface.py (Stage 4d: it replaced a catch-all __getattr__,
+# which answered EVERY name and kept CPython from specialising the class's
+# method loads). The answers are the old bag's, by name (our design):
+#   Set* / Add*  store data[name[3:]] (one argument, else the tuple)
+#   Get*         data.get(name[3:])
+#   Is*          1 if data.get(name[2:]) else 0
+#   anything else (Print, Destroy, MorphBody, ...): a no-op answering None.
+# A name BC's CharacterClass never had raises AttributeError, as in BC.
+_BAG_METHODS: dict = {}
+
+
+def _bag_method(name: str):
+    fn = _BAG_METHODS.get(name)
+    if fn is not None:
+        return fn
+    from engine.core import app_surface
+    from engine.core import stub_telemetry
+    if name.startswith("Set") or name.startswith("Add"):
+        field = name[3:]
+
+        def fn(self, *args, **kwargs):
+            if stub_telemetry.ENABLED:
+                stub_telemetry.record_attr(type(self).__name__, name)
+            self._data[field] = args[0] if len(args) == 1 else args
+        answer = "the data bag's store of %r" % field
+    elif name.startswith("Get"):
+        field = name[3:]
+
+        def fn(self, *args, **kwargs):
+            if stub_telemetry.ENABLED:
+                stub_telemetry.record_attr(type(self).__name__, name)
+            return self._data.get(field)
+        answer = "the data bag's %r (None if unset)" % field
+    elif name.startswith("Is"):
+        field = name[2:]
+
+        def fn(self, *args, **kwargs):
+            if stub_telemetry.ENABLED:
+                stub_telemetry.record_attr(type(self).__name__, name)
+            return 1 if self._data.get(field) else 0
+        answer = "1 if the data bag's %r is set, else 0" % field
+    else:
+        def fn(self, *args, **kwargs):
+            if stub_telemetry.ENABLED:
+                stub_telemetry.record_attr(type(self).__name__, name)
+            return None
+        answer = "None (a no-op)"
+    fn = _BAG_METHODS[name] = app_surface.mark(fn, name, answer)
+    return fn
+
+
 class CharacterClass(ObjectClass):
+    # The data bag above, for every BC name the class does not implement.
+    _app_stub_factory = staticmethod(_bag_method)
+
     # State constants from sdk/.../App.py:4617-4660.  These drive
     # IsStanding / IsTurned / IsHidden / etc. boolean queries.
     # CS_* state flags — a BITFIELD (m_flags @ +0x80). Values from
@@ -574,7 +684,9 @@ class CharacterClass(ObjectClass):
         self._random_animations: list = []
         self._phonemes: list = []
         self._flags: int = 0              # CS_* bitfield (m_flags @ +0x80)
-        self._hidden: bool = False        # CS_HIDDEN/CS_VISIBLE cull toggle
+        # CS_HIDDEN/CS_VISIBLE cull toggle: the native record's hidden flag
+        # (objects_native.h; C runtime phase 2 Task 8).
+        ObjectClass.SetHidden(self, False)
         self._status_map = StatusMap(self)   # SP4: keyed 0..5 status (tier-0 4.6)
         # ── Animation queue (SP2 — the CAT_* record queue; brain) ──────────
         self._anim_current = None        # AnimRec | None (BC +0x15C)
@@ -970,10 +1082,10 @@ class CharacterClass(ObjectClass):
         if mask == 0:
             return
         if mask == self.CS_HIDDEN:        # 0x10 — not stored; hide (pull model)
-            self._hidden = True
+            ObjectClass.SetHidden(self, True)
             return
         if mask == self.CS_VISIBLE:       # 0x100 — not stored; show
-            self._hidden = False
+            ObjectClass.SetHidden(self, False)
             return
         self._flags |= mask
         # BC menu suppression: becoming busy (0x8) drops an open menu.
@@ -985,10 +1097,10 @@ class CharacterClass(ObjectClass):
         if mask == 0:
             return
         if mask == self.CS_HIDDEN:        # ClearFlags(0x10) -> show
-            self._hidden = False
+            ObjectClass.SetHidden(self, False)
             return
         if mask == self.CS_VISIBLE:       # ClearFlags(0x100) -> hide
-            self._hidden = True
+            ObjectClass.SetHidden(self, True)
             return
         self._flags &= ~mask
 
@@ -1011,8 +1123,9 @@ class CharacterClass(ObjectClass):
 
     # ── Visibility (pull model): mutate _hidden; host loop culls per-frame ──
     def SetHidden(self, hidden=1) -> None:
-        self._hidden = bool(hidden)
-    def IsHidden(self) -> int:                    return 1 if self._hidden else 0
+        ObjectClass.SetHidden(self, hidden)
+    def IsHidden(self) -> int:
+        return 1 if ObjectClass.IsHidden(self) else 0
 
     def SetStanding(self, value=None) -> None:
         if value is None:
@@ -1294,9 +1407,8 @@ class CharacterClass(ObjectClass):
         # targeting the CHARACTER (kind="character") — distinguishable from a
         # bridge-set node (kind="object"). A multi-action TurnCaptain sequence
         # interleaves the officer's body clip (character node) with the chair
-        # clip (bridge node); capture picks the character action. (__dict__.get
-        # avoids TGObject.__getattr__ returning a truthy _Stub for the unset
-        # attribute.)
+        # clip (bridge node); capture picks the character action. (__dict__.get:
+        # the unset attribute reads None.)
         node = self.__dict__.get("_anim_node")
         if node is None:
             from engine.appc.anim_node import TGAnimNode
@@ -1305,8 +1417,8 @@ class CharacterClass(ObjectClass):
         return node
 
     # ── Speaking-state queries (Phase 1: never speaking) ────────────────────
-    # NOTE: this explicit method must exist — the Get* data-bag in __getattr__
-    # (below) would otherwise intercept GetLastTalkTime and return None, so the
+    # NOTE: this explicit method must exist — the Get* data-bag stub
+    # (_bag_method, above) would otherwise answer GetLastTalkTime with None, so the
     # SDK idiom `GetGameTime() - GetLastTalkTime()` becomes `float - None`
     # (TypeError, swallowed by event dispatch) and the idle-chatter gate is
     # silently defeated. The bus stamps _last_talk on every accepted line.
@@ -1314,8 +1426,8 @@ class CharacterClass(ObjectClass):
         from engine.appc import crew_speech
         return crew_speech.last_talk_time(self._character_name)
 
-    # Explicit numeric getters. WITHOUT these the __getattr__ data-bag returns
-    # None for a never-set field, and `GetGameTime() - GetBlinkChance()` becomes
+    # Explicit numeric getters. WITHOUT these the data-bag stub (_bag_method)
+    # returns None for a never-set field, and `GetGameTime() - GetBlinkChance()` becomes
     # `float - None` (TypeError, swallowed by event dispatch). BC's defaults:
     # BlinkChance 0.1f (ctor), RandomAnimationChance per-character (0.75 for
     # station officers, 0.01 for guests/extras — MissionLib.py:1578).
@@ -1470,33 +1582,6 @@ class CharacterClass(ObjectClass):
         except Exception:
             pass
 
-    # ── Data-bag fallback for the long tail of setters/getters ──────────────
-    # Catches SetGender, SetSize, SetBlinkChance, SetRandomAnimationChance,
-    # SetBlinkStages, SetAnimatedSpeaking, SetAudioMode, SetCurrentAnimation,
-    # SetAnimationDoneEvent, SetCurrentAnimation, SetFlags, ClearFlags,
-    # MorphBody, AddSoundToQueue, etc.
-    # Returns hard zeros / empty for layout-style getters where Phase 1
-    # has no real value.
-    def __getattr__(self, name: str):
-        if name.startswith("_"):
-            raise AttributeError(name)
-        from engine.core import stub_telemetry
-        stub_telemetry.record_attr("CharacterClass", name)
-        data = self._data
-        if name.startswith("Set") or name.startswith("Add"):
-            field = name[3:]
-            def setter(*args, **kwargs):
-                data[field] = args[0] if len(args) == 1 else args
-            return setter
-        if name.startswith("Get"):
-            field = name[3:]
-            return lambda *args, **kwargs: data.get(field)
-        if name.startswith("Is"):
-            field = name[2:]
-            return lambda *args, **kwargs: 1 if data.get(field) else 0
-        # Methods like ToolTip, MorphBody, etc. — silent no-op.
-        return lambda *args, **kwargs: None
-
 
 # ── Factories ────────────────────────────────────────────────────────────────
 
@@ -1591,11 +1676,20 @@ def dispatch_character_menu(character, is_open) -> None:
     character.ProcessEvent(ev)
 
 
-def CharacterClass_GetCharacterFromMenu(menu_id, candidates=None):
-    """Return the bridge character whose menu id matches menu_id, or None
-    (tier-0 reference sec 4.12: search the "bridge" set, first member whose
-    +0x14c == menuId). `candidates` overrides the search set (tests); default
-    is the live "bridge" set's CharacterClass members."""
+def CharacterClass_GetCharacterFromMenu(menu, candidates=None):
+    """Return the bridge character whose menu is `menu`, or None (tier-0
+    reference sec 4.12: search the "bridge" set, first member whose
+    +0x14c == menuId).
+
+    The SDK passes the menu object itself (SWIG `CharacterClass_GetCharacterFromMenu
+    (*args)`; TacticalControlWindow.GetTacticalControlWindowCharacterName:1768
+    passes the open menu or `STTopLevelMenu_Cast(pTacticalMenu)`). An int is
+    taken as a menu id (MenuState.menu_id()). None, the falsy NULL menu and id
+    0 match nobody. `candidates` overrides the search set (tests); default is
+    the live "bridge" set's CharacterClass members."""
+    if not menu:
+        return None
+    menu_id = menu if isinstance(menu, int) else id(menu)
     if candidates is None:
         try:
             import App
@@ -1605,7 +1699,7 @@ def CharacterClass_GetCharacterFromMenu(menu_id, candidates=None):
             candidates = []
     for ch in candidates:
         ms = getattr(ch, "_menu_state", None)
-        if ms is not None and ms.menu_id() == int(menu_id) and int(menu_id) != 0:
+        if ms is not None and ms.menu_id() == menu_id:
             return ch
     return None
 
@@ -1731,10 +1825,18 @@ def DropCharacterToolTips():
 
 
 class _NullMenuClass(STTopLevelMenu):
-    """The NULL menu handle — falsy like a SWIG null pointer, but with the
-    full (inert) menu surface so SDK code that dereferences it without a
-    null-check (DetachMenuFrom*'s RemoveHandlerForInstance / GetSubmenuW
-    chains) no-ops instead of crashing. See CharacterClass.GetMenu."""
+    """The NULL menu handle — falsy like a SWIG null pointer, but with
+    STTopLevelMenu's (inert) surface so SDK code that dereferences it
+    without a null-check (DetachMenuFrom*'s RemoveHandlerForInstance /
+    GetSubmenuW chains) no-ops instead of crashing. See
+    CharacterClass.GetMenu.
+
+    Only STTopLevelMenu's: the class maps to no BC class of its own, so a
+    name only SortedRegionMenu has (SetPlacementName, ClearInfo, ...) raises
+    AttributeError on it, as BC would crash on a null there. E6M3.py:438's
+    SortedRegionMenu_Cast(...GetSubmenu(...)).SetPlacementName(...) would
+    raise if Helm's menu were this handle; in play it never is (stubs
+    final review M1)."""
 
     def __bool__(self) -> bool:
         return False

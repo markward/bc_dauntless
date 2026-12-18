@@ -357,7 +357,8 @@ def test_tick_safely_swallows_one_wing_and_runs_the_rest(monkeypatch):
         ran.append(w.wing_id)
         real(w)
     monkeypatch.setattr(brain, "tick_wing", tick)
-    brain.tick_all()
+    for w in roster.wings():
+        brain.tick_safely(w)
     assert ran == ["blue"]
 
 

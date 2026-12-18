@@ -1,147 +1,74 @@
 // native/src/host/combat_write_apply.h
 //
-// C-applied write logs (spec 2026-11-02-native-weapon-state-design.md §4.1,
-// weapon-state-map.md §4). A kernel record's write log -- the decision-path
-// writes the kernel already made in the mirror -- is applied by the binding
-// straight into the Python objects, in order, before the record is returned,
-// exactly as engine/appc/native_combat.py `apply_writes` (THE REFERENCE,
-// kept) applies the Python-encoded log: same order, same apply kind per
-// (class, field), same values and value types, same exceptions.
+// The handle -> object resolver the combat queue entries use (our design).
+// It was the damage-write applier: since native App layer Stage 3b the
+// kernels K0, K1 and K2 deliver no write to Python, and since Stage 3d
+// (spec 2026-11-14 §4.1) neither does the native damage chain (the rows own
+// `_condition`, `_threshold_state` and every condition watcher's value), so
+// its write half is deleted. What stays resolves the handles a kernel's or
+// a damage call's queue entries name into the objects the entries hold from
+// emission: K1Held (a launch's operands), in kernel_bindings.cc,
+// k2_present_rest (a drained resting contact), in k2_beam_bindings.cc, and
+// damage_append_entries (the damage kinds' R operands), in
+// damage_bindings.cc. The file keeps its name (renaming is churn with no
+// gain).
 //
-// THE CONTEXT (combat_set_applier). The driver hands the binding, once per
-// session, a 6-tuple
-//   (pins, registry, walk, kinds, wake, python_setters)
-//   pins            the walk's handle -> object dict (`_K1Walk.pins`)
-//   registry        native_combat._registry (`.get(h)`: object or None)
-//   walk            the `_K1Walk` (its `materialise(n, h)`, its `walk`)
-//   kinds           a mapping (type, field) -> apply kind; the binding asks
-//                   it once per (type, field) and caches the answer until a
-//                   context with ANOTHER kinds object is set
-//   wake            passive_state.wake
-//   python_setters  (type, field) -> (setter, value kind PLAIN/REF/REFS),
-//                   read for a PYTHON-kind field
-// and restores the previous one when the session ends (the K1 sessions
-// nest). With no context set, the bindings return the log as before.
+// THE CONTEXT (combat_applier_install). The driver hands the binding a 2-tuple
+//   (pins, registry)
+//   pins      the walk's handle -> object dict (`_K1Walk.pins`): what a
+//             resolution found is pinned there for the session
+//   registry  None: THE ROW OBJECT TABLE below (native_combat's own
+//             context); anything else is asked `.get(h)` (object or None;
+//             a test's registry, where Python may run)
+// and restores the previous one when its session ends (sessions nest).
 //
-// THE APPLY KINDS (combat_apply_kinds; native_combat.APPLY_*), each what
-// `_apply_write` does through `_quiet_setter`:
-//   PLAIN    obj.__dict__[field] = value
-//   REF      value = walk.obj(value) (pins, else registry checked by
-//            `_nslot`; -1 is None), then PLAIN
-//   REFS     value = a NEW list [walk.obj(h) for h in value], then PLAIN
-//   WAKE     PLAIN, then passive_state.wake(obj) when
-//            obj.__dict__.get("_passive_asleep", False) is true
-//            (WakeField.__set__)
-//   PYTHON   the reference's quiet setter, setter(obj, value), its value
-//            converted first by the setter's value kind
-//   SLOT     in place: obj.__dict__[field][index] = value (K0)
-//   WATCHER  obj.__dict__[field].__dict__["_value"] = value, `field` the
-//            attribute holding the FloatRangeWatcher, "_charge_watcher" (K0)
-// The first five are a property of (type, field) (the kinds mapping); SLOT
-// and WATCHER are a property of the WRITE: its value is an ApplySlot or an
-// ApplyWatcher (below), whatever the field's descriptor. A walk-offset
-// marker (combat::K1WalkOffset) is a value too: walk.materialise(walk,
-// system), the walk's own offset object, then stored by the field's kind.
+// THE ROW OBJECT TABLE (Stage 7e Task 3; C runtime phase 2 Task 5; our
+// design). ONE handle -> object table for every mirror row kind, owned
+// here: per kind a vector indexed by the handle's index, each entry
+// (handle, registration order, the row's BACK-POINTER to its shadow, a
+// NativeBase: native_base.h). The shadow owns its row; the back-pointer
+// owns nothing. It is a callback-less weak reference that the collector
+// does NOT track (Task 5: untracked at bind; it references no Python
+// object, so it can sit in no cycle), so a row costs the collector nothing
+// beyond its object (the census, tests/unit/test_native_row_cost_census.py)
+// while CPython itself clears it: at the shadow's refcount death AFTER its
+// __del__ (a lookup from inside that __del__ finds the object being
+// finalised: the finaliser resurrected it for the call), and at a CYCLIC
+// collection BEFORE any finaliser or callback runs (a lookup from any
+// finaliser of that collection finds nothing, so it never hands out cyclic
+// trash: tests/unit/test_ai_id_registry.py pins both; a plain borrowed
+// pointer cleared at dealloc could not keep the second). Filled at
+// registration (bind: combat_row_bind; an AI record's C __init__,
+// ai_native_objects.cc), which sets the
+// shadow's handle in the same step; emptied for a handle by forget
+// (combat_unregister, the drain's free; combat_row_forget, a row taken
+// back) and wholly by clear (combat_rows_clear, native_combat.forget_rows),
+// both of which set a live shadow's handle back to -1. A lookup answers the
+// object only while the entry names exactly that handle (THE GENERATION
+// RULE: a stale handle, or one of another kind at the same index, finds
+// nothing) and the referent is alive. It replaced native_combat._registry
+// (a WeakValueDictionary: a KeyedRef a row), aitree's row table (AI rows'
+// second weakref) and, at Task 5, the entry's tracked weakref beside the
+// dict-held RowToken. GIL held for every touch; no lookup runs Python or
+// raises. The handle layout is decoded through mirror.h's helpers.
 //
-// THE NATIVE REPRESENTATIONS. K1 / K2 log K1Write / K2Write; a Python log
-// (combat_apply_log, tests) parses to ApplyWrite (combat/write_log.h), whose
-// slot write is ApplyWrite{handle, "<list attribute>", ApplySlot{index,
-// scalar}} and watcher write ApplyWrite{handle, "_charge_watcher",
-// ApplyWatcher{scalar}}; every other write uses the K1Value alternatives
-// (ApplyValue lists them first, in K1Value's order). Every name is a
-// string_view of static (or pooled, never freed) storage: its interned str
-// is cached by address. K0 logs combat::K0Write (k0_charging.h): its Field
-// (or the watcher) maps to an interned str through a table, its value is a
-// float, bool, int, slot element or watcher value -- the same writes as the
-// SLOT / WATCHER encodings, applied by the same rules. The Python encoding
-// is the reference's plus two tagged tuples: ("slot", index, value) and
-// ("watcher", value).
-//
-// THE REGISTRY. `walk.obj` reads `registry.get(h)`; for the real registry
-// (an exact weakref.WeakValueDictionary) the applier reads its `data` dict
-// and the KeyedRef's referent in C, exactly as `.get` does (a dead ref is
-// None), with no Python call. Any other registry is asked through `.get`.
-//
-// EXCEPTIONS (apply_writes / _apply_rest): when a write raises, every later
-// write of the range is still applied, in order -- a later walk-offset
-// marker of a walk whose materialise raised is skipped; another walk's
-// materialise raising (an Exception) adds the note "combat K1: walk %d's
-// offset also raised %r" to the first exception -- and the first exception
-// is re-raised. Any other raise among the rest propagates instead, its
-// __context__ the first. While the rest runs, the first exception is the
-// one being handled (as inside apply_writes' `except`).
-//
-// The GIL is held throughout; Python runs inside (materialise, the PYTHON
-// setters, wake's hook), exactly the Python the reference runs.
-//
-// THE LEAN K0 APPLY (phase 6 A2). A K0 record's log is applied by its own
-// path, write for write what the general one does, in the style of the
-// subsystem stage's applier (subsystem_write_apply.h):
-//   - one registry lookup per run of consecutive writes to one handle: the
-//     live object carrying the handle as its `_nslot`, and its __dict__,
-//     held for the run. No pins dict (the objects are held by the run, and
-//     a RUN_PYTHON record's weapon is found through the registry anyway);
-//   - the field's apply kind asked once per (type, field) and kept by type,
-//     not looked up per write; PLAIN and WAKE stores go straight into the
-//     dict, a slot into its list, a watcher value into its `_value`;
-//   - a WAKE field's wake check (`_passive_asleep`) always made: K0 never
-//     puts a weapon to sleep, but one the Python walk put to sleep (an
-//     audit tick, a whole-ship hand-back) may still be asleep. Within a run
-//     a falsy answer is kept until Python next runs (a wake, a general-path
-//     write);
-//   - a write whose value Python already holds -- an exact float with the
-//     same bits (-0.0 is not 0.0), the same bool, the same exact int -- is
-//     not stored (K0ApplyStats::identical); a WAKE field's wake check still
-//     runs (WakeField.__set__ wakes on an equal value too). Python's object
-//     is the reference, not the mirror: an int equal to the float is
-//     replaced by the float, as Python's arithmetic replaces it.
-// Anything else -- a run whose handle the registry does not answer with a
-// live, matching object, a REF / REFS / PYTHON kind, a stop's Ref or Null
-// write, a slot list or watcher of an unexpected shape -- takes the general
-// path for that write (walk.obj with its pins, its exceptions). A raise
-// stops the lean loop and the rest is applied as EXCEPTIONS says.
+// The resolver's GIL is held throughout. Nothing here writes a Python
+// object: its one store is the pin into the context's own pins dict.
 #pragma once
 
 #include <Python.h>
 
-#include <cstddef>
-#include <cstdint>
-#include <span>
-#include <string>
-#include <variant>
-#include <vector>
+#include "dauntless/combat/mirror.h"
+#include "gil_guard.h"
 
-#include "dauntless/combat/k0_charging.h"
-#include "dauntless/combat/k1_fire_control.h"
-#include "dauntless/combat/k2_beams.h"
-#include "dauntless/combat/write_log.h"
+#include <cstdint>
+#include <vector>
 
 namespace dauntless::host {
 
-enum class ApplyKind : int {
-    PLAIN = 0,
-    REF,
-    REFS,
-    WAKE,
-    PYTHON,
-    SLOT,
-    WATCHER,
-    kCount
-};
-const char* apply_kind_name(ApplyKind k);
-
-// The write representation is the combat library's (write_log.h), so the K0
-// kernel logs exactly what this applies: combat::K1Value's alternatives,
-// then K0's two (a slot or watcher value: None, bool, int or float).
-using ApplyScalar = combat::WriteScalar;
-using ApplySlot = combat::SlotWrite;
-using ApplyWatcher = combat::WatcherWrite;
-using ApplyValue = combat::LoggedValue;
-using ApplyWrite = combat::LoggedWrite;
-
 class WriteApplier {
 public:
-    // Install `ctx` (the 6-tuple above, or None to remove it). Returns the
+    // Install `ctx` (the 2-tuple above, or None to remove it). Returns the
     // previous context (a new reference; None when there was none), or
     // nullptr with a Python error set (nothing changed) for a bad ctx.
     PyObject* set_context(PyObject* ctx);
@@ -150,67 +77,113 @@ public:
     // native damage entries' "is my reused context in use" check.
     PyObject* context() const { return ctx_; }
 
-    // Apply writes[from, to) (see EXCEPTIONS). False: a Python error is set.
-    bool apply(const std::vector<combat::K1Write>& w, size_t from, size_t to);
-    bool apply(const std::vector<combat::K2Write>& w, size_t from, size_t to);
-    bool apply(const std::vector<ApplyWrite>& w, size_t from, size_t to);
-    // A K0 record's writes (a view of the session's log), all of them.
-    bool apply(std::span<const combat::K0Write> w);
-
-    // `walk.live(h)` on the context's walk (_K1Walk.live): the object the
-    // handle names, pinned on the way, or None (-1, or a row freed since).
-    // A new reference; nullptr with a Python error set (also when no
-    // context is installed: RuntimeError).
+    // `walk.live(h)` on the context (_K1Walk.live): the object the handle
+    // names, pinned on the way, or None (-1, or a row freed since). A new
+    // reference; nullptr with a Python error set (also when no context is
+    // installed: RuntimeError).
     PyObject* live(std::int64_t h);
 
-    // The Python encoding (a list of (handle, field, value)) -> `out`.
-    // False: a Python error is set (TypeError / OverflowError).
-    static bool parse_log(PyObject* log, std::vector<ApplyWrite>* out);
-
-    // Writes applied by this path since the last reset_counts().
-    std::uint64_t applied() const { return applied_; }
-    void reset_counts() { applied_ = 0; }
-
-    // Drop the (type, field) kind cache and the kinds mapping it holds,
-    // with their strong references (native_combat.reset). Without it a
-    // class a session wrote through stays alive until another mapping is
-    // handed in; the next set_context rebuilds the cache.
-    void forget_kinds();
-
-    // Implementation hooks (combat_write_apply.cc).
-    struct Impl;
-
 private:
-    template <class W>
-    bool apply_range(const W* w, size_t size, size_t from, size_t to);
-
-    PyObject* ctx_ = nullptr;  // owned: the 6-tuple
-    std::uint64_t applied_ = 0;
+    PyObject* ctx_ = nullptr;  // owned: the 2-tuple
 };
 
-// The process-wide applier (never destroyed: it owns Python references).
+// The process-wide resolver (never destroyed: it owns Python references).
 WriteApplier& write_applier();
 
-// `registry.get(h)` (native_combat._registry, keyed by int handle `h`), as
-// THE REGISTRY above reads it: a new reference (None when absent or dead),
-// or nullptr with a Python error set. Shared with the subsystem stage's
-// applier (subsystem_write_apply.h).
-PyObject* registry_lookup(PyObject* registry, PyObject* h);
+namespace rowobj {
 
-// The lean K0 apply's tallies (combat_k0_apply_stats), since the last
-// reset: K0 writes applied, runs (registry lookups), writes not stored
-// because Python already held the value, writes taken by the general path.
-struct K0ApplyStats {
-    std::uint64_t writes = 0;
-    std::uint64_t runs = 0;
-    std::uint64_t identical = 0;
-    std::uint64_t general = 0;
+struct Entry {
+    std::int64_t handle = -1;
+    std::uint64_t seq = 0;    // registration order (combat_row_objects)
+    PyObject* ref = nullptr;  // owned, UNTRACKED, callback-less weakref; nullptr: empty
 };
-K0ApplyStats& k0_apply_stats();
 
-// The attribute a K0 write stores into: its Field's name (interned, never
-// freed: a borrowed reference), or "_charge_watcher" for a watcher write.
-// nullptr with SystemError for a Field id out of range.
-PyObject* k0_field_name(const combat::K0FieldWrite& w);
+// One vector per possible kind field (mirror.h: 7 bits).
+constexpr int kKinds = dauntless::combat::kHandleKindLimit;
+
+struct Table {
+    std::vector<Entry> kinds[kKinds];
+    std::uint64_t next_seq = 0;
+};
+
+// Heap-held and never destroyed: a lookup at interpreter teardown never
+// meets a destroyed static.
+Table& table();
+
+// The entry naming exactly `h`, or nullptr. Every lookup comes through
+// here: GIL held, outside any NoPythonScope (THE DEBUG GIL GUARD,
+// gil_guard.h; the entries own weak references).
+inline const Entry* entry(std::int64_t h) {
+    DAUNTLESS_REQUIRE_GIL("rowobj lookup");
+    if (h < 0) return nullptr;
+    const std::vector<Entry>& v = table().kinds[dauntless::combat::handle_kind(h)];
+    const auto i = dauntless::combat::handle_index(h);
+    if (i >= v.size()) return nullptr;
+    const Entry& e = v[i];
+    return e.handle == h && e.ref != nullptr ? &e : nullptr;
+}
+
+// `e`'s shadow, BORROWED, or nullptr (gone, or cleared by a collection).
+inline PyObject* referent(const Entry* e) {
+    // Platform: CPython 3.11 has no PyWeakref_GetRef (3.13+).
+    PyObject* o = PyWeakref_GetObject(e->ref);
+    return o == nullptr || o == Py_None ? nullptr : o;
+}
+
+// The live object under `h`, BORROWED, or nullptr: no row of that handle in
+// the table, or its object is gone. Never sets an error.
+inline PyObject* borrowed(std::int64_t h) {
+    const Entry* e = entry(h);
+    return e == nullptr ? nullptr : referent(e);
+}
+
+// borrowed() as a NEW reference, or nullptr (no error set).
+inline PyObject* get(std::int64_t h) {
+    PyObject* o = borrowed(h);
+    return o != nullptr ? Py_NewRef(o) : nullptr;
+}
+
+// combat_row_object(h)'s body, its one copy (T20 slice 20-Z2 B5; 20-I2b X
+// m3): the live object of the row Python int `h` names, NEW, or None (no
+// such row; an int outside int64 names none, as `_registry.get` answered:
+// review M6); nullptr with the error for a non-int.
+inline PyObject* object_or_none(PyObject* h) {
+    int overflow = 0;
+    const long long v = PyLong_AsLongLongAndOverflow(h, &overflow);
+    if (overflow != 0) return Py_NewRef(Py_None);
+    if (v == -1 && PyErr_Occurred()) return nullptr;
+    PyObject* o = get(v);
+    return o != nullptr ? o : Py_NewRef(Py_None);
+}
+
+// Row `h`'s entry is a back-pointer to `obj`, replacing what its index
+// held, and `obj`'s handle is `h` (native_base::bind). 0, or -1 with a
+// Python error set (nothing changed): ValueError for a handle that is not a
+// live mirror row or an object already carrying another handle, TypeError
+// for an object that is no NativeBase or cannot be weakly referenced,
+// MemoryError. Making the weakref may run a collection (and so Python):
+// the vector is touched only after it.
+int bind(std::int64_t h, PyObject* obj);
+
+// `obj` lets go of row `h` while it lives (native_set_handle): the entry's
+// back-pointer dropped if it names `obj`. Runs no Python.
+void release_shadow(std::int64_t h, PyObject* obj) noexcept;
+
+// The entry emptied if it names exactly `h` (a freed row). `drop`: a live
+// shadow's handle goes back to -1 (a row taken back,
+// native_combat._take_back_rows); else it keeps the now-stale handle, as
+// the drain's free of a dead shadow's row and a direct combat_unregister
+// leave it (a stale handle reads as one: every reader refuses it).
+void forget(std::int64_t h, bool drop = false);
+
+// Every entry emptied (native_combat.forget_rows); every live shadow's
+// handle goes back to -1.
+void clear();
+
+// [(handle, object)] for every entry whose object is alive, in
+// registration order. A new reference, or nullptr with an error set.
+PyObject* live_list();
+
+}  // namespace rowobj
 
 }  // namespace dauntless::host

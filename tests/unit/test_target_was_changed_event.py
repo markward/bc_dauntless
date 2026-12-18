@@ -22,23 +22,24 @@ import App
 from engine.appc.ai import PreprocessingAI_Create, PlainAI_Create
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import HullSubsystem
+from tests.helpers import ship_members
 
 
 def _reset_app_state():
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
 
 def _kitted_ship(name):
     s = ShipClass()
-    s._hull = HullSubsystem("H")
-    s._hull.SetMaxCondition(1000.0)
+    ship_members.put(s, _hull=HullSubsystem("H"))
+    s.GetHull().SetMaxCondition(1000.0)
     s.SetName(name)
     return s
 
 
 import pytest
+from tests.helpers import ai_fields
 
 
 @pytest.fixture(autouse=True)
@@ -184,7 +185,7 @@ def test_use_ship_target_preprocessor_reacts_end_to_end():
         def SetObj(self, name):
             received.append(name)
 
-    leaf._script_instance = _Inst()
+    ai_fields.set(leaf, "_script_instance", _Inst())
     leaf.RegisterExternalFunction("SetTarget", {"FunctionName": "SetObj"})
     pp.SetContainedAI(leaf)
 

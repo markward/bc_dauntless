@@ -4,8 +4,8 @@ import App
 
 
 def setup_function(_):
-    from engine.sdk_ui.widgets.ship_display import _reset_create_count
-    _reset_create_count()
+    from engine.sdk_ui.widgets.ship_display import _reset_for_bridge_teardown
+    _reset_for_bridge_teardown()
     from engine.ui.panel_registry import PanelRegistry
     from engine.sdk_ui.widgets.ship_display import set_panel_registry
     set_panel_registry(PanelRegistry())
@@ -57,9 +57,9 @@ def test_set_panel_registry_routes_factory_to_live_registry():
     ShipDisplay_Create calls must register with that registry."""
     from engine.ui.panel_registry import PanelRegistry
     from engine.sdk_ui.widgets.ship_display import (
-        set_panel_registry, ShipDisplay_Create, _reset_create_count,
+        set_panel_registry, ShipDisplay_Create, _reset_for_bridge_teardown,
     )
-    _reset_create_count()
+    _reset_for_bridge_teardown()
     live = PanelRegistry()
     set_panel_registry(live)
     p = ShipDisplay_Create(0.0, 0.0)
@@ -74,9 +74,9 @@ def test_reset_for_bridge_teardown_clears_counter_and_registry():
     from engine.ui.panel_registry import PanelRegistry
     from engine.sdk_ui.widgets.ship_display import (
         set_panel_registry, _reset_for_bridge_teardown, _active_registry,
-        _reset_create_count, ShipDisplay_Create,
+        ShipDisplay_Create,
     )
-    _reset_create_count()
+    _reset_for_bridge_teardown()
     first_registry = PanelRegistry()
     set_panel_registry(first_registry)
     ShipDisplay_Create()
@@ -106,9 +106,9 @@ def test_third_create_call_raises_explicit_error():
     import pytest
     from engine.ui.panel_registry import PanelRegistry
     from engine.sdk_ui.widgets.ship_display import (
-        set_panel_registry, ShipDisplay_Create, _reset_create_count,
+        set_panel_registry, ShipDisplay_Create, _reset_for_bridge_teardown,
     )
-    _reset_create_count()
+    _reset_for_bridge_teardown()
     set_panel_registry(PanelRegistry())
     ShipDisplay_Create()
     ShipDisplay_Create()

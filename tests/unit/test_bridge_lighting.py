@@ -243,3 +243,60 @@ def test_host_loop_asks_the_runtime_for_the_room_light():
     import inspect, engine.host_loop as hl
     src = inspect.getsource(hl)
     assert "bridge_ambient_scale(" in src and "DAUNTLESS_BRIDGE_AMBIENT" not in src
+
+
+# ── room colour (spec 2026-12-16): the bridge's own colour per state ────────
+
+WHITE = (1.0, 1.0, 1.0)
+RED_TINT = (1.0, 0.1, 0.1)
+
+
+def test_the_ambient_tint_is_white_with_no_bridge_data(no_special):
+    assert bl.bridge_ambient_tint(_Player(alert=2)) == WHITE
+    assert bl.bridge_ambient_tint(None) == WHITE
+    assert bl.bridge_ambient_tint(_Player(alert=2), preview=0) == WHITE
+
+
+def test_the_ambient_tint_is_the_bridges_colour_for_the_players_state(no_special):
+    own = {2: RED_TINT}.get
+    assert bl.bridge_ambient_tint(_Player(alert=2), tint=own) == RED_TINT
+    assert bl.bridge_ambient_tint(_Player(alert=0), tint=own) == WHITE     # no colour -> white
+    assert bl.bridge_ambient_tint(_Player(0, _Power(disabled=True)),
+                                  tint={bl.OFFLINE: RED_TINT}.get) == RED_TINT
+
+
+def test_the_editor_preview_state_picks_the_ambient_tint(no_special):
+    """Review focus 4: the previewed status's colour, not the player's."""
+    own = {2: RED_TINT}.get
+    assert bl.bridge_ambient_tint(_Player(alert=0), preview=2, tint=own) == RED_TINT
+    assert bl.bridge_ambient_tint(_Player(alert=2), preview=0, tint=own) == WHITE
+
+
+def test_no_player_uses_the_green_tint_and_an_unreadable_state_is_white(no_special):
+    assert bl.bridge_ambient_tint(None, tint={0: RED_TINT}.get) == RED_TINT
+
+    class Broken:
+        def GetPowerSubsystem(self):
+            return None
+
+        def GetAlertLevel(self):
+            raise RuntimeError("no alert")
+    assert bl.bridge_ambient_tint(Broken(), tint=lambda level: RED_TINT) == WHITE
+
+
+def test_host_loop_pushes_the_ambient_tint_beside_the_scale():
+    """The tint takes the same preview and runtime as the scale it follows."""
+    import ast, inspect, engine.host_loop as hl
+    tree = ast.parse(inspect.getsource(hl))
+    pushes = {}
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("set_bridge_ambient_scale", "set_bridge_ambient_tint")):
+            pushes[node.func.attr] = node
+    assert set(pushes) == {"set_bridge_ambient_scale", "set_bridge_ambient_tint"}
+    scale, tint = pushes["set_bridge_ambient_scale"].args[0], pushes["set_bridge_ambient_tint"].args[0]
+    assert tint.func.attr == "bridge_ambient_tint"
+    assert ast.dump(tint.args[0]) == ast.dump(scale.args[0])
+    assert ast.dump(tint.args[1]) == ast.dump(scale.args[1])
+    assert "ambient_tint" in ast.dump(tint.args[2]) and "_bridge_rt" in ast.dump(tint.args[2])
+    assert pushes["set_bridge_ambient_tint"].lineno > pushes["set_bridge_ambient_scale"].lineno

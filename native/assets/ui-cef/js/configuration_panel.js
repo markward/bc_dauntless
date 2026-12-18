@@ -204,8 +204,8 @@ function _cpRenderGraphicsBody(state, focusables) {
     });
     // Camera Realism — three-way segmented control (Off / Medium / High) over
     // HDR, filmic, motion blur, modern lens flares and depth of field. Medium
-    // (the default) leaves DOF off and halves the lens flare. Mirrors
-    // CAMERA_REALISM_LABELS in configuration_panel.py.
+    // (the default) leaves DOF off and halves the lens flare. Indexed by
+    // configuration_panel.py's CAMERA_REALISM_* levels.
     const crLabels = ['Off', 'Medium', 'High'];
     const cr = (typeof s.camera_realism === 'number') ? s.camera_realism : 1;
     html += '<div class="cp-row' + (isFoc('camera_realism') ? ' cp-focused' : '') + '">'

@@ -1,6 +1,7 @@
 """The native subsystem stage's busy combat scene (phase 6 A1): combat_stress
 at 16 ships under a seeded op stream, plus the shield-watcher handler that
-writes mid-stage (Review Focus 1). Moved out of
+writes to the next ship from inside the stage, after its walks (Review
+Focus 1; spec §2.3). Moved out of
 tests/integration/test_native_subsystems_scene.py so the golden A/B tool and
 the test share one scene; `run()` returns the per-tick log and the counters
 the test asserts on, `canonical_rows(log)` the golden_fight row shape.
@@ -10,6 +11,7 @@ module ``random``), the clock and ``random`` reset before each load, the ops
 from their own seeded Random.
 """
 import random
+from types import MappingProxyType
 from typing import NamedTuple
 
 import App
@@ -17,13 +19,15 @@ import pytest
 
 from engine.appc import articulation, effect_queue
 from engine.appc import native_combat as nc
-from engine.appc import native_subsystems, passive_state
-from engine.appc.ship_iter import iter_non_rock_ships
-from engine.appc.subsystems import (ShipSubsystem, _notify_key,
-                                    iter_subsystems)
+from engine.appc import native_subsystems
+from tests.helpers.rosters import iter_non_rock_ships
+import _dauntless_host as _h
+from engine.appc.subsystems import ShipSubsystem, iter_subsystems
 from engine.core import loop as game_loop
+from engine.core.ids import TGObject
 from engine.core.loop import TICK_DELTA
-from tests.helpers import golden_rows, headless_mission
+from tests.helpers import dynamic_event_types, event_posts
+from tests.helpers import golden_rows, headless_mission, state_probe
 
 SHIPS = "16"
 TICKS = 600
@@ -38,9 +42,18 @@ KINDS = ("shield_dip", "shield_dip", "damage", "destroy", "repair_full",
 _HANDLER = {}
 
 
+def _notify_key(sub):
+    """A queued subsystem's key in its bay's notified set: its mirror handle
+    (the native repair piece keys the set by it), else its id() (the deleted
+    subsystems._notify_key)."""
+    h = _h.handle_of(sub)
+    return id(sub) if h is None else h
+
+
 def ShieldWatcherHandler(_dest, evt):
-    """A shield-watcher crossing on a source ship: write to the ship after it
-    in the walk (Review Focus 1)."""
+    """A shield-watcher crossing on a source ship, delivered after the
+    stage's walks: write to the ship after it in the walk (Review Focus 1;
+    the write lands for that ship's next stage)."""
     world = _HANDLER.get("world")
     if world is None:
         return
@@ -62,7 +75,8 @@ def _ser(v, label):
         return [_ser(x, label) for x in v]
     if isinstance(v, (set, frozenset)):
         return sorted(repr(_ser(x, label)) for x in v)
-    if isinstance(v, dict):
+    if isinstance(v, (dict, MappingProxyType)):
+        # A mapping proxy: an owned pose map's read (Stage 3c Task 13).
         return sorted([repr(_ser(k, label)), _ser(x, label)]
                       for k, x in v.items())
     if hasattr(v, "x") and hasattr(v, "y") and hasattr(v, "z"):
@@ -91,22 +105,20 @@ TRACKED = (_SHIELD + _PLANT + _CONSUMER + _CLOAK + _SUBSYSTEM + _SHIP
 class _World:
     def __init__(self, mp):
         mp.setenv("DAUNTLESS_COMBAT_SHIPS", SHIPS)
-        mp.delenv("DAUNTLESS_PASSIVE_STATE", raising=False)
-        mp.delenv("DAUNTLESS_PASSIVE_AUDIT", raising=False)
         App.g_kTimerManager._time = 0.0
         random.seed(0)
         headless_mission.clear_in_flight()
+        # Live before the load, as production (setup_sdk, Stage 7a).
+        nc.configure({})
         headless_mission.load("engine.dev_missions.combat_stress")
-        passive_state.configure({})
-        nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
         self.tick = 0
         self.in_stage = False
         self.handled = {"in_stage": 0, "outside": 0}
         self.events = []
         self.dynamic = {}
         self.ships = list(iter_non_rock_ships())
-        # Rigged ships run tick_ship every tick; a rigless ship's is found
-        # rigless once and then skipped natively (Task 6).
+        # Rigged ships are articulated natively every tick (Stage 3c Task
+        # 12); a rigless ship's piece does nothing.
         self.rigged = sum(1 for s in self.ships
                           if articulation.rig_for(articulation.leaf_for(s)))
         assert len(self.ships) == int(SHIPS) + 1
@@ -144,7 +156,7 @@ class _World:
             return "watcher"            # our range checks' type
         if et == getattr(self, "bet", None):
             return "battery"            # ... on the battery watchers
-        if isinstance(et, int) and 1200 <= et < 0x10000:
+        if et in dynamic_event_types.DYNAMIC:
             return self.dynamic.setdefault(et, "dyn#%d" % len(self.dynamic))
         return et
 
@@ -158,13 +170,19 @@ class _World:
                     payload = _hex(evt.GetFloat())
                 except Exception:   # noqa: BLE001 -- not a float event
                     payload = None
+            elif isinstance(evt, (TGObject, App._TGTypedEvent)):
+                # An App event with no GetFloat (a plain TGEvent, a
+                # TGObjPtrEvent): the payload the catch-all's stub
+                # coerced to (0.0) before Stage 4d, kept so a scene's rows
+                # stay byte-identical across it (tools/golden_ab.py).
+                payload = _hex(0.0)
             self.events.append((self.tick, self.in_stage,
                                 self._etype(evt.GetEventType()),
                                 self.label(evt.GetSource()),
                                 self.label(evt.GetDestination()), payload))
             return _orig(evt)
 
-        mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+        event_posts.observe(mp, add_event)
 
     def _install_handler(self):
         self.et = App.Game_GetNextEventType()
@@ -186,7 +204,7 @@ class _World:
                 shields.GetShieldWatcher(face).AddRangeCheck(
                     THRESHOLD, App.FloatRangeWatcher.FRW_BOTH, evt)
         assert len(self.registered) >= 3, self.registered
-        # The battery watchers (Task 4: the power piece's EVENTs): both of
+        # The battery watchers (Task 4: the power piece's crossings): both of
         # each source's plant, at half charge, either way.
         self.bet = App.Game_GetNextEventType()
         App.g_kEventManager.AddBroadcastPythonFuncHandler(
@@ -241,7 +259,7 @@ class _World:
     def op(self, rng):
         kind = rng.choice(KINDS)
         ship = self.ships[rng.randrange(len(self.ships))]
-        consumers = ship._powered_consumers
+        consumers = state_probe.read(ship, "_powered_consumers")
         consumer = consumers[rng.randrange(len(consumers))]
         if kind == "shield_dip":
             ship = self.registered[rng.randrange(len(self.registered))]
@@ -256,8 +274,8 @@ class _World:
         elif kind in ("damage", "destroy", "repair_full", "nick"):
             subs = self._damageable(ship)
             bay = ship.GetRepairSubsystem()
-            queued = [] if bay is None else [s for s in bay._queue
-                                             if s in subs]
+            queued = [] if bay is None else [
+                s for s in state_probe.read(bay, "_queue") if s in subs]
             if kind == "destroy" and queued:
                 # A queued item destroyed: the bay's CANNOT_BE_COMPLETED.
                 subs = queued
@@ -300,10 +318,13 @@ class _World:
     # ── The snapshot ─────────────────────────────────────────────────────────
 
     def _fields(self, obj, names):
-        d = obj.__dict__
+        # Through tests/helpers/state_probe (today attribute reads, not
+        # __dict__: a field the C++ row owns, Stage 3a, native_combat.
+        # OwnedField, has no __dict__ entry; its read is the row's value. No
+        # stub: TGObject raises for a missing `_` name.)
         out = []
         for n in names:
-            v = d.get(n)
+            v = state_probe.read(obj, n, None)
             if v is not None:
                 self.seen.add(n)
             out.append(_ser(v, self.label))
@@ -312,10 +333,11 @@ class _World:
     def _watchers(self, sub):
         out = []
         for attr in _WATCHERS:
-            w = sub.__dict__.get(attr)
+            w = state_probe.read(sub, attr, None)
             if w is not None:
                 self.seen.add(attr)
-            out.append(None if w is None else _hex(w._value))
+            out.append(None if w is None
+                       else _hex(state_probe.read(w, "_value")))
         return out
 
     def snapshot(self):
@@ -333,14 +355,18 @@ class _World:
             if shields is not None:
                 rows.append(["shield", name]
                             + self._fields(shields, _SHIELD)
-                            + [_hex(w._value)
-                               for w in shields._shield_watchers])
+                            + [_hex(state_probe.read(w, "_value"))
+                               for w in state_probe.read(
+                                   shields, "_shield_watchers")])
             plant = ship.GetPowerSubsystem()
             if plant is not None:
                 rows.append(["plant", name] + self._fields(plant, _PLANT)
-                            + [_hex(plant._main_battery_watcher._value),
-                               _hex(plant._backup_battery_watcher._value)])
-            for c in ship._powered_consumers:
+                            + [_hex(state_probe.read(state_probe.read(
+                                   plant, "_main_battery_watcher"), "_value")),
+                               _hex(state_probe.read(state_probe.read(
+                                   plant, "_backup_battery_watcher"),
+                                   "_value"))])
+            for c in state_probe.read(ship, "_powered_consumers"):
                 rows.append(["consumer", self.label(c)]
                             + self._fields(c, _CONSUMER))
             cloak = ship.GetCloakingSubsystem()
@@ -349,9 +375,11 @@ class _World:
             bay = ship.GetRepairSubsystem()
             if bay is not None:
                 rows.append(["repair", name,
-                             [self.label(s) for s in bay._queue],
+                             [self.label(s)
+                              for s in state_probe.read(bay, "_queue")],
                              sorted(labels.get(i, "?") for i in
-                                    bay._cannot_complete_notified)])
+                                    state_probe.read(
+                                        bay, "_cannot_complete_notified"))])
         return rows
 
     # ── Run ──────────────────────────────────────────────────────────────────
@@ -382,7 +410,6 @@ class Result(NamedTuple):
     events: dict
     skips: dict
     rigged: int
-    audit: list
 
 
 def run():
@@ -390,9 +417,6 @@ def run():
         world = _World(mp)
         try:
             log = world.run()
-            nc._failures.clear()
-            nc.audit_mirror()
-            audit = list(nc._failures)
         finally:
             world.close()
         assert world.seen == set(TRACKED), (
@@ -400,7 +424,7 @@ def run():
             % sorted(set(TRACKED) - world.seen))
         return Result(log, dict(world.handled), native_subsystems.counts(),
                       native_subsystems.event_counts(),
-                      native_subsystems.skip_counts(), world.rigged, audit)
+                      native_subsystems.skip_counts(), world.rigged)
 
 
 def canonical_rows(log):

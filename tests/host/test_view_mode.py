@@ -117,17 +117,17 @@ def test_space_toggle_works_when_control_removed_but_no_cutscene():
     assert vm.is_exterior is True
 
 
-def test_tactical_hud_hidden_during_cutscene():
+def test_tactical_hud_hidden_with_the_tcw():
     from engine.host_loop import _tactical_hud_visible
-    # Shown in exterior, no SPV, no cutscene.
+    # Shown in exterior, no SPV, TCW shown.
     assert _tactical_hud_visible(
-        is_exterior=True, spv_open=False, cutscene_active=False) is True
-    # Hidden during a cutscene even in exterior view.
+        is_exterior=True, spv_open=False, tcw_visible=True) is True
+    # Hidden with the TCW (a cutscene hides it) even in exterior view.
     assert _tactical_hud_visible(
-        is_exterior=True, spv_open=False, cutscene_active=True) is False
+        is_exterior=True, spv_open=False, tcw_visible=False) is False
     # Already hidden in bridge view regardless.
     assert _tactical_hud_visible(
-        is_exterior=False, spv_open=False, cutscene_active=False) is False
+        is_exterior=False, spv_open=False, tcw_visible=True) is False
 
 
 def test_bridge_freelook_suppressed_during_cutscene():
@@ -294,26 +294,15 @@ def test_apply_input_in_bridge_keeps_ship_moving_under_real_player_control():
     from engine.appc.math import TGPoint3, TGMatrix3
     top_window.reset_for_tests()
 
-    class _FakeShip:
-        def __init__(self):
-            self._loc = TGPoint3(0.0, 0.0, 0.0)
-            self._rot = TGMatrix3()
-            self._vel = TGPoint3(0.0, 0.0, 0.0)
-        def GetWorldRotation(self): return self._rot
-        def GetTranslate(self):     return self._loc
-        def SetMatrixRotation(self, R): self._rot = R
-        def SetTranslateXYZ(self, x, y, z):
-            self._loc = TGPoint3(x, y, z)
-        def SetVelocity(self, v): self._vel = TGPoint3(v.x, v.y, v.z)
-        def GetVelocity(self):    return self._vel
-        # No ImpulseEngineSubsystem → _PlayerControl falls back to legacy
-        # IMPULSE_UNIT * level for target speed.
-        GetImpulseEngineSubsystem = None
+    # A real ship (the helm's flight is the C motion law over its native
+    # record, C runtime phase 2 Task 14): a bare ShipClass, no impulse
+    # engine, so the legacy IMPULSE_UNIT * level is the target speed.
+    from engine.appc.ships import ShipClass
 
     pc = _PlayerControl()
     pc.impulse_level = 5
     pc._current_speed = 5 * _PlayerControl.IMPULSE_UNIT  # already at target
-    ship = _FakeShip()
+    ship = ShipClass()
 
     vm = _ViewModeController()
 
@@ -330,7 +319,7 @@ def test_apply_input_in_bridge_keeps_ship_moving_under_real_player_control():
 
     # Ship-Y is forward in body frame. Identity rotation → world +Y.
     # 10 ticks × (1/60 s) × 250 units/s ≈ 41.67 units along Y.
-    assert ship._loc.y > 40.0
+    assert ship.GetTranslate().y > 40.0
     # Throttle setting is preserved across bridge toggle.
     assert pc.impulse_level == 5
 

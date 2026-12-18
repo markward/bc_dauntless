@@ -1,21 +1,21 @@
 """Drift and spin for rocks: the only motion a rock has.
 
-Ships move through ship_motion's setpoint integrator, which a rock skips
-(it has no AI and no engines). Missions give rocks motion with SetVelocity /
+Ships move through the motion stage's setpoint law, which a rock skips (it
+has no AI and no engines). Missions give rocks motion with SetVelocity /
 SetAngularVelocity (E1M2 CreateMovingAsteroids), which the shim only STORES,
 so without this step a scripted rock never moves.
 
-The actual integration is shared with any other setpoint-less ship (see
-engine.appc.drift -- same gap, same fix, one implementation).
+The integration is kernel M's drift step (native_motion.drift_rocks). The
+Python drift step was deleted in native App layer Stage 3e Task 11 (no
+engine caller); its answers are recorded in
+tests/fixtures/motion_kernel_vectors.json.gz.
 """
-from engine.appc import drift
-
-
-def step(rock, dt: float) -> None:
-    drift.step(rock, dt)
 
 
 def tick_all(dt: float) -> None:
-    from engine.appc.ship_iter import iter_rocks
-    for rock in iter_rocks():
-        step(rock, dt)
+    """Every rock's drift and spin for one tick: kernel M's drift step over
+    the native rock roster (``native_motion.drift_rocks``; Stage 3c, Task
+    8). A rock with no mirror row is a refusal (``motion_refusals
+    ["no_row"]``: it holds still; Stage 3e Task 6), never Python."""
+    from engine.appc import native_motion
+    native_motion.drift_rocks(dt)

@@ -8,6 +8,9 @@ from engine.bridge_editor import lighting_doc as ld
 from engine.bridge_editor import (behaviour, glow, light_shapes, lights, materials,
                                   probe_layers)
 
+_WHITE = (1.0, 1.0, 1.0)
+_WHITE_TINTS = (_WHITE,) * 5
+
 
 class BridgeRuntime:
     def __init__(self, io=host_io, eye=None, alert=None):
@@ -26,6 +29,13 @@ class BridgeRuntime:
         self._t = 0.0          # the bridge clock (spec §11.3): paused-aware dt
         # The probe scales last pushed; the default until a bridge says otherwise.
         self._probe_scales = bridge_lighting.probe_scales()
+        # The probe tints last pushed (spec 2026-12-16): white until a bridge
+        # sets a room colour.
+        self._probe_tints = _WHITE_TINTS
+        # The overhead shadow (strength, excluded meshes) last pushed for
+        # this attach (spec 2026-12-16-bridge-overhead-shadow §5.4); None
+        # until one is.
+        self._shadow = None
         self._frames = {}
         # The latest push()'s warnings, whoever made it (an editor edit,
         # attach, or tick's quality re-plan, spec 2026-10-17 §4.4): the
@@ -63,6 +73,8 @@ class BridgeRuntime:
             self._io.set_bridge_probe_origin(tuple(self._eye()))
             self._probe_scales = bridge_lighting.probe_scales()
             self._io.set_bridge_probe_scales(self._probe_scales)
+            self._probe_tints = _WHITE_TINTS
+            self._io.set_bridge_probe_tints(self._probe_tints)
             h = info.get("content_hash", "")
             if not h:
                 self.detach()
@@ -88,14 +100,17 @@ class BridgeRuntime:
 
     def _clear_io(self):
         """Everything a bridge leaves in the renderer that C++ never clears
-        itself: overrides, lights, glow, and the probe plan's glow captures
-        and layers."""
+        itself: overrides, lights, glow, the probe plan's glow captures and
+        layers, and the overhead shadow (last: a failure there must not
+        leave the old bridge's lights live)."""
         self._io.set_bridge_material_overrides(None, [])
         self._io.set_bridge_spots([])
         self._io.set_bridge_area_lights([])
         self._io.set_bridge_glow(None, [])
         self._io.set_bridge_glow_captures(None, [])
         self._io.set_bridge_probe_layers([], [])
+        self._shadow = None
+        self._io.set_bridge_shadow(None, ld.DEFAULT_SHADOW, [])
 
     def push(self, doc, matched=None):
         """Re-push overrides, the static spot and area-light lists (geometry +
@@ -163,7 +178,14 @@ class BridgeRuntime:
             for w in warnings:
                 dev_mode.log_swallowed(
                     "bridge lighting emitters", ld.BridgeLightingError(w))
-            dropped = self._io.set_bridge_spots(spot_list)
+            # A projecting spot goes with its projection in ONE call (spec
+            # 2026-12-14-bridge-spot-texture-projection): rows are named by
+            # their index in spot_list. Nothing projecting: the plain call.
+            if built.spot_projections:
+                dropped = self._io.set_bridge_spots(
+                    spot_list, self._iid, built.spot_projections)
+            else:
+                dropped = self._io.set_bridge_spots(spot_list)
             if dropped:
                 msg = f"{dropped} bridge light(s) dropped as invalid (non-finite values)"
                 warnings.append(msg)
@@ -177,10 +199,33 @@ class BridgeRuntime:
                 dev_mode.log_swallowed(
                     "bridge lighting area lights dropped", ld.BridgeLightingError(msg))
             self._push_live()
+            # Last, so a failure here costs only the shadow. The excluded
+            # set is part of the shadow maps' signature: the same pair again
+            # is not sent.
+            shadow = (ld.shadow_strength(doc), ld.shadow_excluded(doc, self._matched))
+            if shadow != self._shadow:
+                self._shadow = shadow
+                self._io.set_bridge_shadow(self._iid, shadow[0], shadow[1])
         except Exception as e:  # noqa: BLE001 - see docstring
             dev_mode.log_swallowed("bridge runtime push", e)
         self.last_warnings = warnings
         return warnings
+
+    def model_reloaded(self):
+        """The bridge model was built again from disk under the same instance
+        (the editor's Refresh, host_io.reload_bridge_model): which sibling
+        maps each mesh has may have changed, and a changed mesh fix may have
+        moved geometry. Read the identity again and forget the measured
+        frames; the caller pushes its document next. Never raises; a no-op
+        when detached."""
+        if self._iid is None:
+            return
+        try:
+            info = self._io.model_identity(self._iid) or {}
+            self._meshes = info.get("meshes", [])
+            self._frames = {}
+        except Exception as e:  # noqa: BLE001 - never let bridge data kill the frame
+            dev_mode.log_swallowed("bridge runtime model reloaded", e)
 
     def _frame_for(self, mesh):
         """The object's light_shapes.Frame (spec §16.2), fetched once per mesh
@@ -210,10 +255,18 @@ class BridgeRuntime:
             return None
         return ld.room_light(self._doc, behaviour.state_name(level))
 
+    def ambient_tint(self, level) -> Optional[tuple]:
+        """The room colour (r, g, b) for bridge state `level` (0-4): this
+        bridge's own (lighting_doc.room_colour), or None with no doc or no
+        colour for that state (white, bridge_lighting.bridge_ambient_tint)."""
+        if self._doc is None:
+            return None
+        return ld.room_colour(self._doc, behaviour.state_name(level))
+
     def _push_probe_scales(self, doc):
         """Each state's reflection probe is captured under the room light of
-        that state (the bridge's own, else the default). The scales are a
-        probe-signature input: a changed one queues only its own state's base,
+        that state (the bridge's own, else the default) and its room colour.
+        The scales are a probe-signature input: a changed one queues only its own state's base,
         so no capture is requested here."""
         default = bridge_lighting.probe_scales()
         scales = tuple(d if v is None else v for v, d in
@@ -222,6 +275,13 @@ class BridgeRuntime:
         if scales != self._probe_scales:
             self._probe_scales = scales
             self._io.set_bridge_probe_scales(scales)
+        # The room colour of each state rides beside its level (spec
+        # 2026-12-16): white for a state with none; also a signature input.
+        tints = tuple(ld.room_colour(doc, behaviour.state_name(i)) or _WHITE
+                      for i in range(len(default)))
+        if tints != self._probe_tints:
+            self._probe_tints = tints
+            self._io.set_bridge_probe_tints(tints)
 
     def on_alert(self, level):
         """Start the cross-fade to a new bridge state (0-4, spec 2026-10-08-

@@ -12,6 +12,7 @@ Full CloakAttackWrapper combat tactics ride on the not-yet-dispatched
 BasicAttack compound (ai_driver.py:153) and remain follow-on; this covers the
 preprocessor itself, which is what BasicAttack/CloakAttack ultimately drive.
 """
+from tests.helpers import sub_members as _sm
 from AI.Preprocessors import CloakShip
 
 from engine.appc.ai import PreprocessingAI_Create
@@ -48,7 +49,7 @@ def test_cloak_completes_and_holds_under_driver():
     inst, pp, ship = _wire_cloakship(bCloakOn=1)
     cloak = ship.GetCloakingSubsystem()
     tick_ai(pp, game_time=0.0)
-    tick_subsystem(cloak, cloak._transition_duration + 0.01)
+    tick_subsystem(cloak, _sm.get(cloak, '_transition_duration') + 0.01)
     assert cloak.IsCloaked() == 1
     tick_ai(pp, game_time=1.0)
     assert cloak.IsCloaked() == 1
@@ -60,7 +61,7 @@ def test_lost_focus_force_decloaks():
     inst, pp, ship = _wire_cloakship(bCloakOn=1)
     cloak = ship.GetCloakingSubsystem()
     tick_ai(pp, game_time=0.0)
-    tick_subsystem(cloak, cloak._transition_duration + 0.01)
+    tick_subsystem(cloak, _sm.get(cloak, '_transition_duration') + 0.01)
     assert cloak.IsCloaked() == 1
     inst.LostFocus()
     assert cloak.IsDecloaking() == 1

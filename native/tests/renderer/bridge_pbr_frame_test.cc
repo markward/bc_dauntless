@@ -17,6 +17,7 @@
 #include <renderer/frame.h>
 #include <renderer/hdr_target.h>
 #include <renderer/pipeline.h>
+#include <renderer/ray_trace.h>
 #include <renderer/window.h>
 #include <scenegraph/camera.h>
 #include <scenegraph/instance.h>
@@ -177,11 +178,17 @@ protected:
         return v;
     }
 
-    /// Give the corner's material a solid-colour texture in `slot`.
-    void set_map(assets::Material::StageSlot slot, glm::vec4 rgba) {
+    /// Give material `material_index` a solid-colour texture in `slot` (on
+    /// the red-wall corner: 0 = the floor, 1 = the wall).
+    void set_map_on(int material_index, assets::Material::StageSlot slot, glm::vec4 rgba) {
         model->textures.push_back(solid_1x1(rgba));
-        model->materials[0].stages[static_cast<std::size_t>(slot)].texture_index =
+        model->materials[static_cast<std::size_t>(material_index)]
+            .stages[static_cast<std::size_t>(slot)].texture_index =
             static_cast<int>(model->textures.size()) - 1;
+    }
+    /// Give the corner's material 0 (the floor) a solid-colour texture in `slot`.
+    void set_map(assets::Material::StageSlot slot, glm::vec4 rgba) {
+        set_map_on(0, slot, rgba);
     }
     void set_base(glm::vec4 rgba) { set_map(assets::Material::StageSlot::Base, rgba); }
 
@@ -218,6 +225,12 @@ protected:
         const glm::vec2 ndc = glm::vec2(clip) / clip.w;
         const int cx = static_cast<int>((ndc.x * 0.5f + 0.5f) * kWin);
         const int cy = static_cast<int>((ndc.y * 0.5f + 0.5f) * kWin);
+        // The whole block must be on screen: a sample point outside the view
+        // would index outside `px` (it read the heap before it, or crashed).
+        if (clip.w <= 0.0f || cx < 4 || cy < 4 || cx + 4 >= kWin || cy + 4 >= kWin) {
+            ADD_FAILURE() << "sample point off screen: pixel " << cx << ", " << cy;
+            return glm::vec3(-1.0f);
+        }
         glm::vec3 sum(0.0f);
         int n = 0;
         for (int y = cy - 4; y <= cy + 4; ++y)
@@ -282,7 +295,7 @@ TEST_F(BridgePbrFrame, DefaultMaterialMatchesLegacyWithinFresnel) {
 TEST_F(BridgePbrFrame, MetalnessMapDarkensTheDiffuse) {
     set_base({0.6f, 0.6f, 0.6f, 1.0f});
     const glm::vec3 dielectric = render_floor();
-    set_map(assets::Material::StageSlot::Metalness, {1, 1, 1, 1});
+    set_map(assets::Material::StageSlot::Orm, {1, 1, 1, 1});   // G rough 1, B metal 1
     const glm::vec3 metal = render_floor();   // no probe yet: a metal has ~no diffuse
     EXPECT_LT(metal.r, dielectric.r * 0.5f);
 }
@@ -305,7 +318,7 @@ TEST_F(BridgePbrFrame, OverrideForAnotherModelDoesNotApply) {
 
 TEST_F(BridgePbrFrame, MapBeatsOverride) {
     set_base({0.6f, 0.6f, 0.6f, 1.0f});
-    set_map(assets::Material::StageSlot::Metalness, {0, 0, 0, 1});   // map says dielectric
+    set_map(assets::Material::StageSlot::Orm, {1, 1, 0, 1});   // B: map says dielectric
     const glm::vec3 by_map = render_floor();
     pass->set_material_overrides(handle(), {{0, -1.0f, 1.0f}});        // override says metal
     EXPECT_NEAR(render_floor().r, by_map.r, 1e-4f);
@@ -351,7 +364,7 @@ TEST_F(BridgePbrFrame, CommSetAndOfficersDrawCleanWithPbrOn) {
 // comm set's floor exactly the legacy colour.
 TEST_F(BridgePbrFrame, CommSetKeepsLegacyShading) {
     set_base({0.6f, 0.6f, 0.6f, 1.0f});
-    set_map(assets::Material::StageSlot::Metalness, {1, 1, 1, 1});
+    set_map(assets::Material::StageSlot::Orm, {1, 1, 1, 1});   // G rough 1, B metal 1
     pass->set_pbr_enabled(false);
     const glm::vec3 legacy = render_floor();
     pass->set_pbr_enabled(true);
@@ -383,15 +396,232 @@ TEST_F(BridgePbrFrame, RoughnessAndMetalnessViewsShowTheResolvedChannel) {
     pass->set_debug_view(renderer::BridgeDebugView::Off);
 }
 
-// Units 1/5/6 are unbound when render() returns: the next pass never inherits
+// The packed `_orm` map: roughness is its green channel, metalness its blue
+// (R is occlusion: the OrmOcclusion tests below).
+TEST_F(BridgePbrFrame, OrmMapDrivesRoughnessFromGreenAndMetalnessFromBlue) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {0.0f, 0.5f, 1.0f, 1.0f});
+    pass->set_debug_view(renderer::BridgeDebugView::Roughness);
+    EXPECT_NEAR(render_floor().r, 0.5f, 2.0f / 255.0f);
+    pass->set_debug_view(renderer::BridgeDebugView::Metalness);
+    EXPECT_NEAR(render_floor().r, 1.0f, 2.0f / 255.0f);
+    pass->set_debug_view(renderer::BridgeDebugView::Off);
+}
+
+// ── `_orm` red: baked occlusion (spec 2026-12-14-bridge-orm-occlusion) ──────
+// occ = mix(1, red, BridgeAoTuning::map_occlusion), on the PBR paths only.
+
+// Red darkens the floor's diffuse; the dial at 0 switches it off exactly.
+TEST_F(BridgePbrFrame, OrmOcclusionDarkensDiffuse) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 open = render_floor();
+    set_map(assets::Material::StageSlot::Orm, {0.5f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 half = render_floor();
+    EXPECT_GT(open.r, 0.1f);
+    // Applied after the ceiling, in display space: about half.
+    EXPECT_NEAR(half.r, open.r * 0.5f, 0.03f);
+    renderer::BridgeAoTuning off;
+    off.map_occlusion = 0.0f;
+    pass->set_ao_tuning(off);
+    const glm::vec3 dial0 = render_floor();
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(dial0[i], open[i]) << i;
+}
+
+// The anti-goal: with the dial at 0 a fully occluded (red 0) map draws
+// exactly as an open (red 1) one.
+TEST_F(BridgePbrFrame, OrmOcclusionDialAtZeroIgnoresABlackMap) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    renderer::BridgeAoTuning off;
+    off.map_occlusion = 0.0f;
+    pass->set_ao_tuning(off);
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 open = render_floor();
+    set_map(assets::Material::StageSlot::Orm, {0.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 black = render_floor();
+    EXPECT_GT(open.r, 0.1f);
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(black[i], open[i]) << i;
+}
+
+// Red at 1 (255) is today's picture at any dial value.
+TEST_F(BridgePbrFrame, OrmOcclusionAtFullRedChangesNothing) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 dial1 = render_floor();
+    renderer::BridgeAoTuning t;
+    t.map_occlusion = 0.5f;
+    pass->set_ao_tuning(t);
+    const glm::vec3 dial_half = render_floor();
+    t.map_occlusion = 0.0f;
+    pass->set_ao_tuning(t);
+    const glm::vec3 dial0 = render_floor();
+    EXPECT_GT(dial1.r, 0.1f);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ(dial_half[i], dial1[i]) << i;
+        EXPECT_EQ(dial0[i], dial1[i]) << i;
+    }
+}
+
+// A half-strength dial lands halfway: mix(1, red, dial).
+TEST_F(BridgePbrFrame, OrmOcclusionDialScalesTheMap) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 open = render_floor();
+    set_map(assets::Material::StageSlot::Orm, {0.0f, 1.0f, 0.0f, 1.0f});
+    renderer::BridgeAoTuning t;
+    t.map_occlusion = 0.5f;
+    pass->set_ao_tuning(t);
+    const glm::vec3 half = render_floor();
+    EXPECT_GT(open.r, 0.1f);
+    EXPECT_NEAR(half.r, open.r * 0.5f, 0.03f);
+    t.map_occlusion = 1.0f;                     // as baked: red 0 is black
+    pass->set_ao_tuning(t);
+    EXPECT_LT(render_floor().r, 1e-3f);
+}
+
+// Red lowers the probe reflection on a smooth metal floor (specular
+// occlusion). The floor is fully metal, so it has no diffuse: all that is
+// read here is the reflection of the red wall. The probes are recaptured
+// before each compared render, as in the capture test below.
+TEST_F(BridgePbrFrame, OrmOcclusionLowersTheReflection) {
+    use_red_wall_corner();
+    pass->set_probe_origin({60.0f, 0.0f, 40.0f});
+    ASSERT_TRUE(pass->pbr_enabled());
+    auto reflected = [&](float red) {
+        set_map(assets::Material::StageSlot::Orm, {red, 0.05f, 1.0f, 1.0f});
+        pass->request_probe_capture();
+        return render_floor();
+    };
+    const glm::vec3 open = reflected(1.0f);
+    const glm::vec3 occluded = reflected(0.3f);
+    EXPECT_GT(open.r, 0.05f);
+    EXPECT_GT(open.r, open.g * 1.5f);           // the floor shows the red wall
+    EXPECT_LT(occluded.r, open.r * 0.8f);
+    EXPECT_GT(occluded.r, 0.0f);
+    // The dial at 0 gives the open reflection back exactly.
+    renderer::BridgeAoTuning off;
+    off.map_occlusion = 0.0f;
+    pass->set_ao_tuning(off);
+    const glm::vec3 dial0 = reflected(0.3f);
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(dial0[i], open[i]) << i;
+}
+
+// Emission is not occluded: with no received light the floor shows its
+// emissive map alone, the same under a red-0 map as under a red-1 one.
+TEST_F(BridgePbrFrame, OrmOcclusionNeverDarkensEmission) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Emissive, {0.5f, 0.5f, 0.5f, 1.0f});
+    renderer::Lighting dark;
+    dark.ambient = glm::vec3(0.0f);
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 open = render_floor_with(dark);
+    set_map(assets::Material::StageSlot::Orm, {0.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 occluded = render_floor_with(dark);
+    EXPECT_NEAR(open.r, 0.5f * renderer::kEmissiveScale, 3e-3f);
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(occluded[i], open[i]) << i;
+    // And in a lit room the glow survives a fully occluded texel whole.
+    const glm::vec3 lit = render_floor();
+    for (int i = 0; i < 3; ++i) EXPECT_NEAR(lit[i], open[i], 1e-5f) << i;
+}
+
+// An _orm map on a UV-less mesh is harmless: every uv is 0, so the whole
+// mesh reads the map's one texel there. Finite, non-negative, not black,
+// and the plain mix of that texel.
+TEST_F(BridgePbrFrame, OrmOcclusionOnAUvLessMeshIsHarmless) {
+    model = make_corner(/*with_uvs=*/false);
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    const glm::vec3 no_map = render_floor();
+    set_map(assets::Material::StageSlot::Orm, {0.5f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 with_map = render_floor();
+    EXPECT_GT(no_map.r, 0.1f);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(std::isfinite(with_map[i])) << i;
+        EXPECT_GT(with_map[i], 0.0f) << i;
+        // G 1 / B 0 are the channel defaults, so only the occlusion differs.
+        EXPECT_NEAR(with_map[i], no_map[i] * 0.5f, 0.03f) << i;
+    }
+}
+
+// "AO Only" (debug view 3) shows the map's occlusion on the PBR path, and
+// never on the legacy one.
+TEST_F(BridgePbrFrame, AoOnlyViewShowsTheMapOcclusionOnThePbrPathOnly) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {0.5f, 1.0f, 0.0f, 1.0f});
+    pass->set_debug_view(renderer::BridgeDebugView::AoOnly);
+    EXPECT_NEAR(render_floor().r, 0.5f, 2.0f / 255.0f);   // screen-space AO is off: 1 x occ
+    pass->set_pbr_enabled(false);
+    EXPECT_EQ(render_floor().r, 1.0f);
+    pass->set_pbr_enabled(true);
+    pass->set_debug_view(renderer::BridgeDebugView::Off);
+}
+
+// Comm sets (legacy shading) never read the occlusion: a red-0 map leaves a
+// comm set's floor exactly as a red-1 map does.
+TEST_F(BridgePbrFrame, OrmOcclusionNeverReachesACommSet) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 open = render_as_comm_set();
+    set_map(assets::Material::StageSlot::Orm, {0.0f, 1.0f, 0.0f, 1.0f});
+    const glm::vec3 occluded = render_as_comm_set();
+    EXPECT_GT(open.r, 0.1f);
+    for (int i = 0; i < 3; ++i) EXPECT_EQ(occluded[i], open[i]) << i;
+}
+
+// The probe CAPTURE path reads metalness from the ORM map's blue channel and
+// occlusion from its red. The WALL carries the map and the smooth metal floor
+// shows the wall only through the probe, recaptured before each compared
+// render. Positive control: a fully metal wall (B 1) has no diffuse in the
+// capture, so the reflected red drops; that is the capture branch being seen.
+// Then a wall whose red is 0.5 reflects less than the same wall with red 1:
+// the capture applies the map after its own ceiling, as the view does, so a
+// reflected surface agrees with the surface itself. (The capture's roughness
+// read feeds only the discarded specular of its spots/area lights, so it
+// cannot show in a probe; nothing to test there.)
+TEST_F(BridgePbrFrame, ProbeCaptureReadsMetalnessFromBlueAndOcclusionFromRed) {
+    use_red_wall_corner();
+    set_floor_override(/*rough=*/0.05f, /*metal=*/1.0f);
+    pass->set_probe_origin({60.0f, 0.0f, 40.0f});
+    ASSERT_TRUE(pass->pbr_enabled());
+    auto reflected = [&](glm::vec4 wall_orm) {
+        set_map_on(1, assets::Material::StageSlot::Orm, wall_orm);
+        pass->request_probe_capture();
+        return render_floor();
+    };
+    const glm::vec3 dielectric = reflected({1.0f, 0.5f, 0.0f, 1.0f});
+    const glm::vec3 metal = reflected({1.0f, 0.5f, 1.0f, 1.0f});
+    EXPECT_GT(dielectric.r, 0.05f);
+    EXPECT_GT(dielectric.r, dielectric.g * 1.5f);   // the floor shows the red wall
+    EXPECT_LT(metal.r, dielectric.r * 0.5f);        // a metal wall drops out of the probe
+    const glm::vec3 bright_r = reflected({1.0f, 0.5f, 0.5f, 1.0f});
+    const glm::vec3 dark_r = reflected({0.5f, 0.5f, 0.5f, 1.0f});
+    EXPECT_LT(dark_r.r, bright_r.r * 0.8f);         // an occluded wall reflects less
+    EXPECT_GT(dark_r.r, 0.01f);                     // and still some
+}
+
+// With no `_orm` map the white fallback on unit 5 is never read as a map:
+// the channels fall to the per-shape override, then the defaults.
+TEST_F(BridgePbrFrame, NoOrmMapUsesOverrideThenDefault) {
+    set_base({0.6f, 0.6f, 0.6f, 1.0f});
+    pass->set_debug_view(renderer::BridgeDebugView::Roughness);
+    EXPECT_NEAR(render_floor().r, 1.0f, 1e-3f);    // default roughness 1
+    pass->set_debug_view(renderer::BridgeDebugView::Metalness);
+    EXPECT_NEAR(render_floor().r, 0.0f, 1e-3f);    // default metalness 0
+    pass->set_material_overrides(handle(), {{0, 0.3f, 0.7f}});
+    pass->set_debug_view(renderer::BridgeDebugView::Roughness);
+    EXPECT_NEAR(render_floor().r, 0.3f, 1e-3f);
+    pass->set_debug_view(renderer::BridgeDebugView::Metalness);
+    EXPECT_NEAR(render_floor().r, 0.7f, 1e-3f);
+    pass->set_debug_view(renderer::BridgeDebugView::Off);
+}
+
+// Units 1/5 are unbound when render() returns: the next pass never inherits
 // a bridge map.
 TEST_F(BridgePbrFrame, MapUnitsAreUnboundAfterRender) {
     set_base({0.6f, 0.6f, 0.6f, 1.0f});
     set_map(assets::Material::StageSlot::Bump, {0.5f, 0.5f, 1.0f, 1.0f});
-    set_map(assets::Material::StageSlot::Roughness, {0.5f, 0.5f, 0.5f, 1.0f});
-    set_map(assets::Material::StageSlot::Metalness, {0.0f, 0.0f, 0.0f, 1.0f});
+    set_map(assets::Material::StageSlot::Orm, {1.0f, 0.5f, 0.0f, 1.0f});
     render_floor();
-    for (GLenum unit : {GL_TEXTURE1, GL_TEXTURE5, GL_TEXTURE6}) {
+    for (GLenum unit : {GL_TEXTURE1, GL_TEXTURE5}) {
         glActiveTexture(unit);
         GLint bound = -1;
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
@@ -726,6 +956,49 @@ TEST_F(BridgePbrFrame, OfficerDiffuseHasNoFresnelLoss) {
     const float want = renderer::pbr::encode(glm::vec3(lambert)).g;
     EXPECT_NEAR(c.g, want, 0.004f);
     EXPECT_LT(c.r + c.b, 1e-4f);
+}
+
+// The Bridge Editor's Refresh swaps a rebuilt model in under the same handle.
+// Textures are no probe-signature input, so the pass is told: every probe
+// recaptures, and the box is measured again from the model drawn now.
+TEST_F(BridgePbrFrame, AReloadedModelRecapturesEveryProbe) {
+    use_red_wall_corner();
+    pass->set_probe_origin({60.0f, 0.0f, 40.0f});
+    pass->request_probe_capture();
+    render_floor();
+    ASSERT_TRUE(pass->probes_settled());
+    const std::vector<int> first = completed();
+    pass->model_reloaded(handle());
+    EXPECT_FALSE(pass->probes_settled());
+    render_floor();
+    EXPECT_TRUE(pass->probes_settled());
+    EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    const std::vector<int> second = completed();
+    ASSERT_EQ(first.size(), second.size());
+    for (std::size_t i = 0; i < first.size(); ++i) EXPECT_EQ(second[i], first[i] + 1) << i;
+}
+
+// A map_occlusion step requeues the probes (the capture reads it); a step of
+// a dial the capture does not read leaves them settled.
+TEST_F(BridgePbrFrame, AMapOcclusionChangeRecapturesTheProbes) {
+    use_red_wall_corner();
+    pass->set_probe_origin({60.0f, 0.0f, 40.0f});
+    pass->request_probe_capture();
+    render_floor();
+    ASSERT_TRUE(pass->probes_settled());
+    const std::vector<int> first = completed();
+    renderer::BridgeAoTuning t;
+    t.radius = 12.0f;
+    pass->set_ao_tuning(t);
+    EXPECT_TRUE(pass->probes_settled());
+    t.map_occlusion = 0.5f;
+    pass->set_ao_tuning(t);
+    EXPECT_FALSE(pass->probes_settled());
+    render_floor();
+    EXPECT_TRUE(pass->probes_settled());
+    const std::vector<int> second = completed();
+    ASSERT_EQ(first.size(), second.size());
+    for (std::size_t i = 0; i < first.size(); ++i) EXPECT_EQ(second[i], first[i] + 1) << i;
 }
 
 // A request made before any bridge is drawn (the host requests at bridge
@@ -1710,6 +1983,24 @@ TEST_F(BridgePbrFrame, GlowLevelDipsTheReceivedLight) {
     EXPECT_LT(render_floor().r, 1e-3f);
 }
 
+// The dip is for DIFFUSE only: a glowing screen is still glass, and keeps its
+// reflection at any level. A smooth metal floor shows the red wall through
+// the probe; a black glow at level 1 on it changes nothing.
+TEST_F(BridgePbrFrame, GlowLevelNeverDimsTheReflection) {
+    use_red_wall_corner();
+    set_floor_override(/*rough=*/0.05f, /*metal=*/1.0f);
+    pass->set_probe_origin({60.0f, 0.0f, 40.0f});
+    pass->request_probe_capture();
+    ASSERT_TRUE(pass->pbr_enabled());
+    render_floor();   // first render captures the probes; compare settled frames
+    const glm::vec3 plain = render_floor();
+    ASSERT_GT(plain.r, 0.05f);
+    ASSERT_GT(plain.r, plain.g * 1.5f);                  // the floor shows the red wall
+    pass->set_glow(handle(), {{0, 2, {0.0f, 0.0f, 0.0f}, 1.0f}});
+    const glm::vec3 glowing = render_floor();
+    for (int i = 0; i < 3; ++i) EXPECT_NEAR(glowing[i], plain[i], 1e-4f) << i;
+}
+
 TEST_F(BridgePbrFrame, GlowAppliesOnlyToItsMeshAndModel) {
     set_base({0, 0, 0, 1});
     pass->set_glow(handle(), {{1, 2, {0.5f, 0.5f, 0.5f}, 0.0f}});   // another mesh
@@ -1891,4 +2182,408 @@ TEST_F(BridgePbrFrame, JoinedStripHalvesMatchOneStripAtTheJoint) {
     // 0.0025) to 0.008 -- two 8-bit colour steps (1/255 ~ 0.0039 each).
     EXPECT_NEAR(joined, one, 0.008f);
     EXPECT_GT(unjoined, joined + 0.01f);                  // the doubling this guards against
+}
+
+// ── A spot projects its surface's texture ──────────────────────────────────
+// Spec 2026-12-14-bridge-spot-texture-projection.
+namespace {
+
+// A 2x2 RGBA8 texture, NEAREST: (u<.5, v<.5) red, (u>.5, v<.5) green,
+// (u<.5, v>.5) blue, (u>.5, v>.5) white.
+assets::Texture quadrant_2x2() {
+    GLuint t = 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    const unsigned char px[16] = {255, 0, 0, 255,   0, 255, 0, 255,
+                                  0, 0, 255, 255,   255, 255, 255, 255};
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return assets::Texture(t, 2, 2, false);
+}
+
+// Grey floor (mesh 0) and a "lamp" quad on the wall x = 0 (mesh 1): y in
+// [-50, 50] -> U 0..1, z in [10, 110] -> V 0..1, textured with `lamp`.
+// with_uvs false: every uv of the lamp is 0 (a mesh authored without UVs).
+std::unique_ptr<assets::Model> make_lamp_room(assets::Texture lamp, bool with_uvs = true) {
+    auto m = make_two_mesh_corner({0.6f, 0.6f, 0.6f}, {0.0f, 0.0f, 0.0f});
+    const glm::vec3 c[4] = {{0, -50, 10}, {0, 50, 10}, {0, 50, 110}, {0, -50, 110}};
+    assets::MeshCpu cpu;
+    append_quad(cpu, c, {1, 0, 0}, glm::ivec2(-1));
+    for (auto& v : cpu.vertices)
+        v.uv = with_uvs ? glm::vec2((v.position.y + 50.0f) / 100.0f,
+                                    (v.position.z - 10.0f) / 100.0f)
+                        : glm::vec2(0.0f);
+    cpu.material_index = 1;
+    cpu.node_index = 0;
+    m->meshes[1] = assets::upload_mesh(cpu);
+    m->meshes[1].set_cpu_data(cpu);
+    m->textures[1] = std::move(lamp);
+    return m;
+}
+
+bool finite3(glm::vec3 v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+}  // namespace
+
+class BridgeSpotProjectionFrame : public BridgePbrFrame {
+protected:
+    const glm::vec3 spot_pos_{1.0f, 0.0f, 60.0f};
+    const glm::vec3 centre_{25.0f, 0.0f, 0.0f};   // where the beam meets the floor
+    renderer::BridgeSpot spot() const {
+        return {spot_pos_, glm::normalize(centre_ - spot_pos_),
+                std::cos(glm::radians(20.0f)), std::cos(glm::radians(30.0f)),
+                300.0f, glm::vec3(4000.0f)};
+    }
+    /// spot(), projecting the lamp (mesh 1) with the frame the binding
+    /// would resolve for it.
+    renderer::BridgeSpot projecting(float soft = 0.0f, float roll = 0.0f) const {
+        const renderer::MeshUvFrame f =
+            renderer::mesh_uv_frame(*model, glm::mat3(1.0f), 1);
+        EXPECT_TRUE(f.valid);
+        renderer::BridgeSpot sp = spot();
+        sp.project_mesh = 1;
+        sp.project_soft = soft;
+        sp.project_roll = roll;
+        sp.project_uv_min = f.uv_min;
+        sp.project_uv_max = f.uv_max;
+        sp.project_u = f.u_dir;
+        sp.project_v = f.v_dir;
+        return sp;
+    }
+    void project(float soft = 0.0f, float roll = 0.0f) {
+        pass->set_spots({projecting(soft, roll)}, handle());
+    }
+    glm::vec3 at(glm::vec3 floor_point) {
+        sample_ = floor_point;
+        renderer::Lighting dark;
+        dark.ambient = {0.0f, 0.0f, 0.0f};
+        return render_floor_with(dark);
+    }
+    void expect_same(glm::vec3 a, glm::vec3 b) {
+        for (int i = 0; i < 3; ++i) EXPECT_EQ(a[i], b[i]) << i;
+    }
+};
+
+TEST_F(BridgeSpotProjectionFrame, TheLampsUvFrameFollowsItsSurface) {
+    model = make_lamp_room(quadrant_2x2());
+    const renderer::MeshUvFrame f = renderer::mesh_uv_frame(*model, glm::mat3(1.0f), 1);
+    ASSERT_TRUE(f.valid);
+    EXPECT_NEAR(f.uv_min.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(f.uv_max.y, 1.0f, 1e-5f);
+    EXPECT_GT(f.u_dir.y, 0.99f);     // U runs along world +y on the lamp
+    EXPECT_GT(f.v_dir.z, 0.99f);     // V runs along world +z
+    EXPECT_FALSE(renderer::mesh_uv_frame(*model, glm::mat3(1.0f), 7).valid);
+    EXPECT_FALSE(renderer::mesh_uv_frame(*model, glm::mat3(1.0f), -1).valid);
+}
+
+// Each quadrant of the lamp's texture lands on the floor the same way up as
+// it sits on the lamp: more U toward world +y, more V further from the wall
+// (the lamp's +z, tipped onto the floor by the spot's downward axis).
+TEST_F(BridgeSpotProjectionFrame, EachTextureQuadrantLandsWhereTheSurfaceShowsIt) {
+    model = make_lamp_room(quadrant_2x2());
+    pass->set_spots({spot()});
+    const glm::vec3 plain = at({17.0f, -10.0f, 0.0f});
+    ASSERT_GT(plain.r, 0.05f);
+    EXPECT_NEAR(plain.r, plain.g, 1e-3f);
+    project();
+    const glm::vec3 red = at({17.0f, -10.0f, 0.0f});
+    const glm::vec3 green = at({17.0f, 10.0f, 0.0f});
+    const glm::vec3 blue = at({33.0f, -10.0f, 0.0f});
+    const glm::vec3 white = at({33.0f, 10.0f, 0.0f});
+    EXPECT_NEAR(red.r, plain.r, 1e-3f);          // a full-bright texel passes all the light
+    EXPECT_LT(red.g, 1e-3f);   EXPECT_LT(red.b, 1e-3f);
+    EXPECT_GT(green.g, 0.05f); EXPECT_LT(green.r, 1e-3f); EXPECT_LT(green.b, 1e-3f);
+    EXPECT_GT(blue.b, 0.05f);  EXPECT_LT(blue.r, 1e-3f);  EXPECT_LT(blue.g, 1e-3f);
+    EXPECT_GT(white.r, 0.05f);
+    EXPECT_NEAR(white.r, white.g, 1e-3f);
+    EXPECT_NEAR(white.r, white.b, 1e-3f);
+    // A plain list replaces it: the frame without the option, exactly.
+    pass->set_spots({spot()});
+    expect_same(at({17.0f, -10.0f, 0.0f}), plain);
+}
+
+// A black texture blocks the light; a white one changes nothing.
+TEST_F(BridgeSpotProjectionFrame, BlackBlocksAndWhitePasses) {
+    model = make_lamp_room(solid_1x1({1, 1, 1, 1}));
+    pass->set_spots({spot()});
+    const glm::vec3 plain = at(centre_);
+    project(0.3f);
+    const glm::vec3 white = at(centre_);
+    for (int i = 0; i < 3; ++i) EXPECT_NEAR(white[i], plain[i], 1e-4f) << i;
+    model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
+    project(0.3f);
+    const glm::vec3 black = at(centre_);
+    EXPECT_LT(black.r, 1e-3f);
+    ASSERT_GT(plain.r, 0.05f);
+}
+
+// The option is a probe-signature input: turning it on queues a recapture,
+// and the capture itself shows the projected (here: blocked) light. Pushing
+// the same list again queues nothing.
+TEST_F(BridgeSpotProjectionFrame, TheOptionRecapturesTheProbesOnce) {
+    model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
+    pass->set_spots({spot()});
+    pass->request_probe_capture();
+    at(centre_);
+    ASSERT_TRUE(pass->probes_settled());
+    project();
+    EXPECT_FALSE(pass->probes_settled());
+    at(centre_);
+    EXPECT_TRUE(pass->probes_settled());
+    project();
+    EXPECT_TRUE(pass->probes_settled());
+}
+
+// Every projection input moves the signature (so any change recaptures).
+TEST_F(BridgeSpotProjectionFrame, EveryProjectionInputIsInTheProbeSignature) {
+    model = make_lamp_room(quadrant_2x2());
+    const renderer::BridgeSpot base = projecting(0.25f, 10.0f);
+    pass->set_spots({base}, handle());
+    const std::uint64_t sig = pass->probe_signature(0);
+    auto differs = [&](renderer::BridgeSpot sp, unsigned long long h, const char* what) {
+        pass->set_spots({sp}, h);
+        EXPECT_NE(pass->probe_signature(0), sig) << what;
+    };
+    renderer::BridgeSpot sp = base;
+    sp.project_mesh = 0;                 differs(sp, handle(), "mesh");
+    sp = base; sp.project_soft = 0.5f;   differs(sp, handle(), "soft");
+    sp = base; sp.project_roll = 20.0f;  differs(sp, handle(), "roll");
+    sp = base; sp.project_uv_min.x = 0.25f; differs(sp, handle(), "uv min x");
+    sp = base; sp.project_uv_min.y = 0.25f; differs(sp, handle(), "uv min y");
+    sp = base; sp.project_uv_max.x = 0.75f; differs(sp, handle(), "uv max x");
+    sp = base; sp.project_uv_max.y = 0.75f; differs(sp, handle(), "uv max y");
+    sp = base; sp.project_u = {0, 0, 1};  differs(sp, handle(), "u axis");
+    sp = base; sp.project_v = {0, 1, 0};  differs(sp, handle(), "v axis");
+    differs(base, handle() + 8, "model (the texture's identity)");
+    differs(spot(), handle(), "off");
+    pass->set_spots({base}, handle());
+    EXPECT_EQ(pass->probe_signature(0), sig);
+}
+
+// Roll and softness are held to the ranges the lighting document accepts.
+TEST_F(BridgeSpotProjectionFrame, RollAndSoftnessAreClamped) {
+    model = make_lamp_room(quadrant_2x2());
+    auto sig = [&](float soft, float roll) {
+        project(soft, roll);
+        return pass->probe_signature(0);
+    };
+    EXPECT_EQ(sig(0.0f, 400.0f), sig(0.0f, 90.0f));
+    EXPECT_EQ(sig(0.0f, -400.0f), sig(0.0f, -90.0f));
+    EXPECT_NE(sig(0.0f, 90.0f), sig(0.0f, -90.0f));
+    EXPECT_EQ(sig(7.0f, 0.0f), sig(1.0f, 0.0f));
+    EXPECT_EQ(sig(-3.0f, 0.0f), sig(0.0f, 0.0f));
+    // ...and in the frame: a roll past the range draws as the range's end.
+    project(0.0f, 90.0f);
+    const glm::vec3 quarter = at({17.0f, -10.0f, 0.0f});
+    project(0.0f, 135.0f);
+    expect_same(at({17.0f, -10.0f, 0.0f}), quarter);
+}
+
+// A projection that cannot be used leaves an ordinary spot: never a NaN.
+TEST_F(BridgeSpotProjectionFrame, AnUnusableProjectionLightsPlain) {
+    model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
+    pass->set_spots({spot()});
+    const glm::vec3 plain = at(centre_);
+    ASSERT_GT(plain.r, 0.05f);
+    const std::uint64_t plain_sig = pass->probe_signature(0);   // after a draw: the room's box is known
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    auto expect_plain = [&](renderer::BridgeSpot sp, unsigned long long h, const char* what) {
+        pass->set_spots({sp}, h);
+        EXPECT_EQ(pass->probe_signature(0), plain_sig) << what;
+        const glm::vec3 c = at(centre_);
+        for (int i = 0; i < 3; ++i) EXPECT_EQ(c[i], plain[i]) << what << " " << i;
+    };
+    renderer::BridgeSpot sp = projecting();
+    expect_plain(sp, 0, "no model");
+    sp.project_roll = nan;      expect_plain(sp, handle(), "roll nan");
+    sp = projecting(); sp.project_soft = inf;    expect_plain(sp, handle(), "soft inf");
+    sp = projecting(); sp.project_uv_max.x = nan; expect_plain(sp, handle(), "uv nan");
+    sp = projecting(); sp.project_u.y = nan;      expect_plain(sp, handle(), "u nan");
+    sp = projecting(); sp.project_v.z = inf;      expect_plain(sp, handle(), "v inf");
+    // A mesh the model does not have, or a model that is gone: plain light.
+    sp = projecting(); sp.project_mesh = 99;
+    pass->set_spots({sp}, handle());
+    expect_same(at(centre_), plain);
+    pass->set_spots({projecting()}, handle() + 8);     // lookup() finds nothing
+    expect_same(at(centre_), plain);
+}
+
+// Five projecting spots: the first four project, the fifth lights plain, and
+// the draw stays clean.
+TEST_F(BridgeSpotProjectionFrame, OnlyFourSpotsProject) {
+    model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
+    const renderer::BridgeSpot sp = projecting();
+    pass->set_spots({sp, sp, sp, sp, sp}, handle());
+    const glm::vec3 five = at(centre_);
+    pass->set_spots({spot()});
+    const glm::vec3 one_plain = at(centre_);
+    ASSERT_GT(one_plain.r, 0.05f);
+    // Four blocked by the black texture, the fifth lights plain.
+    for (int i = 0; i < 3; ++i) EXPECT_NEAR(five[i], one_plain[i], 1e-4f) << i;
+}
+
+// Roll 90 turns the picture a quarter turn about the beam (clockwise seen
+// from the light): each quadrant's colour moves to the neighbouring one.
+// Roll 0 is the frame without the field.
+TEST_F(BridgeSpotProjectionFrame, RollTurnsThePictureAboutTheBeam) {
+    model = make_lamp_room(quadrant_2x2());
+    const glm::vec3 pts[4] = {{17.0f, -10.0f, 0.0f}, {17.0f, 10.0f, 0.0f},
+                              {33.0f, -10.0f, 0.0f}, {33.0f, 10.0f, 0.0f}};
+    renderer::BridgeSpot unset = projecting();
+    pass->set_spots({unset}, handle());                       // roll left at its default
+    glm::vec3 unrolled[4];
+    for (int i = 0; i < 4; ++i) unrolled[i] = at(pts[i]);     // red, green, blue, white
+    project(0.0f, 0.0f);
+    for (int i = 0; i < 4; ++i) expect_same(at(pts[i]), unrolled[i]);
+    project(0.0f, 90.0f);
+    const glm::vec3 a = at(pts[0]), b = at(pts[1]), c = at(pts[2]), d = at(pts[3]);
+    EXPECT_GT(a.b, 0.05f); EXPECT_LT(a.r, 1e-3f); EXPECT_LT(a.g, 1e-3f);   // was red: now blue
+    EXPECT_GT(b.r, 0.05f); EXPECT_LT(b.g, 1e-3f); EXPECT_LT(b.b, 1e-3f);   // was green: now red
+    EXPECT_GT(c.r, 0.05f); EXPECT_NEAR(c.r, c.g, 1e-3f); EXPECT_NEAR(c.r, c.b, 1e-3f);  // white
+    EXPECT_GT(d.g, 0.05f); EXPECT_LT(d.r, 1e-3f); EXPECT_LT(d.b, 1e-3f);   // was white: now green
+}
+
+// A mesh authored without UVs projects the whole texture through a stable
+// frame: with a flat texture that is a uniform tint, never black or NaN.
+TEST_F(BridgeSpotProjectionFrame, AMeshWithoutUvsTintsTheLight) {
+    model = make_lamp_room(solid_1x1({1.0f, 0.5f, 0.0f, 1.0f}), /*with_uvs=*/false);
+    const renderer::MeshUvFrame f = renderer::mesh_uv_frame(*model, glm::mat3(1.0f), 1);
+    ASSERT_TRUE(f.valid);
+    EXPECT_EQ(f.uv_min, glm::vec2(0.0f));
+    EXPECT_EQ(f.uv_max, glm::vec2(1.0f));
+    EXPECT_EQ(f.u_dir, glm::vec3(0.0f));
+    EXPECT_EQ(f.v_dir, glm::vec3(0.0f));
+    pass->set_spots({spot()});
+    const glm::vec3 plain = at(centre_);
+    project(0.5f);
+    const glm::vec3 tinted = at(centre_);
+    ASSERT_TRUE(finite3(tinted));
+    EXPECT_NEAR(tinted.r, plain.r, 1e-3f);       // red passes whole
+    EXPECT_GT(tinted.g, 0.02f);                  // green in part
+    EXPECT_LT(tinted.g, plain.g - 0.02f);
+    EXPECT_LT(tinted.b, 1e-3f);                  // blue not at all
+}
+
+// A zero-area UV box (handed in directly) is one texel for the whole cone.
+TEST_F(BridgeSpotProjectionFrame, AZeroAreaUvBoxIsAUniformTint) {
+    model = make_lamp_room(quadrant_2x2());
+    renderer::BridgeSpot sp = projecting();
+    sp.project_uv_min = sp.project_uv_max = {0.75f, 0.25f};   // the green texel
+    pass->set_spots({sp}, handle());
+    for (glm::vec3 pt : {glm::vec3{17.0f, -10.0f, 0.0f}, glm::vec3{33.0f, 10.0f, 0.0f}}) {
+        const glm::vec3 c = at(pt);
+        ASSERT_TRUE(finite3(c));
+        EXPECT_GT(c.g, 0.05f);
+        EXPECT_LT(c.r, 1e-3f);
+        EXPECT_LT(c.b, 1e-3f);
+    }
+}
+
+// The cone's extremes (a needle, a half-space, an axis along the surface)
+// and a degenerate U/V frame never put a NaN in the frame.
+TEST_F(BridgeSpotProjectionFrame, ExtremeConesAndFramesStayFinite) {
+    model = make_lamp_room(quadrant_2x2());
+    // The third is outside the default cone and on screen (pixel 233, 41).
+    const glm::vec3 pts[3] = {centre_, {17.0f, -10.0f, 0.0f}, {60.0f, 40.0f, 0.0f}};
+    auto check = [&](renderer::BridgeSpot sp, const char* what) {
+        pass->set_spots({sp}, handle());
+        for (glm::vec3 pt : pts) {
+            const glm::vec3 c = at(pt);
+            EXPECT_TRUE(finite3(c)) << what;
+            EXPECT_GE(std::min({c.r, c.g, c.b}), 0.0f) << what;
+        }
+    };
+    renderer::BridgeSpot sp = projecting();
+    sp.cos_inner = sp.cos_outer = 1.0f;          check(sp, "outer 0 degrees");
+    sp = projecting(); sp.cos_inner = 0.5f; sp.cos_outer = 0.0f;   check(sp, "outer 90 degrees");
+    sp = projecting(); sp.cos_inner = 0.0f; sp.cos_outer = -1.0f;  check(sp, "outer 180 degrees");
+    sp = projecting(); sp.direction = {1.0f, 0.0f, 0.0f};          check(sp, "axis along the floor");
+    sp = projecting(); sp.project_u = sp.project_v = sp.direction; check(sp, "U and V along the axis");
+    sp = projecting(); sp.project_v = sp.project_u;                check(sp, "U parallel to V");
+    sp = projecting(); sp.project_u = glm::vec3(0.0f);             check(sp, "no U");
+    sp = projecting(); sp.direction = {0.0f, 0.0f, -1.0f};
+    sp.project_u = sp.project_v = glm::vec3(0.0f);                 check(sp, "no frame, axis down");
+}
+
+// The projected textures' units are the pass's own: nothing stays bound on
+// them, and the passes that never run the spots draw as they did.
+TEST_F(BridgeSpotProjectionFrame, TheProjectionUnitsDoNotLeak) {
+    model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
+    officer = make_green_officer();              // the skinned sub-pass shares the program state
+    project();
+    // Units other passes keep textures on across frames (the hull-decal
+    // masks 8..11, whose "fallback is bound" cache the opaque pass trusts;
+    // the planet atlas 12; the rock-puff hash 13) must come back untouched.
+    const assets::Texture sentinel = solid_1x1({1, 0, 1, 1});
+    for (int unit = 8; unit <= 13; ++unit) {
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
+        glBindTexture(GL_TEXTURE_2D, sentinel.id());
+    }
+    glActiveTexture(GL_TEXTURE0);
+    GLint max_units = 0;
+    glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &max_units);
+    ASSERT_LE(renderer::kBridgeSpotProjUnit0 + renderer::kBridgeMaxSpotProjections, max_units);
+    at(centre_);                                 // render_impl checks glGetError
+    for (int unit = 8; unit <= 13; ++unit) {
+        if (unit == 9 || unit == 10) continue;   // the bridge pass's own BRDF LUT / emissive units
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
+        GLint bound = -1;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+        EXPECT_EQ(static_cast<GLuint>(bound), sentinel.id()) << unit;
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    for (int k = 0; k < renderer::kBridgeMaxSpotProjections; ++k) {
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + renderer::kBridgeSpotProjUnit0 + k));
+        GLint bound = -1;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+        EXPECT_EQ(bound, 0) << k;
+    }
+    glActiveTexture(GL_TEXTURE0);
+}
+
+// Comm sets and the legacy (non-PBR) path never light from the spots, so a
+// projecting spot changes nothing there.
+TEST_F(BridgeSpotProjectionFrame, CommSetsAndTheLegacyPathIgnoreAProjectingSpot) {
+    model = make_lamp_room(solid_1x1({1, 1, 1, 1}));
+    sample_ = centre_;
+    pass->set_spots({});
+    const glm::vec3 comm = render_as_comm_set();
+    pass->set_pbr_enabled(false);
+    const glm::vec3 legacy = render_floor();
+    pass->set_pbr_enabled(true);
+    project();
+    expect_same(render_as_comm_set(), comm);
+    pass->set_pbr_enabled(false);
+    expect_same(render_floor(), legacy);
+}
+
+// clear_spots drops the projection with the spots.
+TEST_F(BridgeSpotProjectionFrame, ClearingTheSpotsClearsTheProjection) {
+    model = make_lamp_room(solid_1x1({0, 0, 0, 1}));
+    at(centre_);                                 // a draw: the room's box is known
+    const std::uint64_t empty_sig = pass->probe_signature(0);
+    project();
+    pass->clear_spots();
+    EXPECT_EQ(pass->probe_signature(0), empty_sig);
+    pass->set_spots({spot()});
+    const glm::vec3 plain = at(centre_);
+    EXPECT_GT(plain.r, 0.05f);                   // not blocked by the old black slide
+}
+
+// The blur level comes from the size of the texture that is bound.
+TEST(BridgeSpotProjectionLod, FollowsTheBoundTexturesSize) {
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(0.5f, 256, 256), 3.5f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(1.0f, 1024, 64), 9.0f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(0.5f, 1024, 1024),
+                    renderer::spot_projection_lod(0.5f, 256, 256) + 1.0f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(0.0f, 512, 512), 0.0f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(1.0f, 1, 1), 0.0f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(1.0f, 2, 2), 0.0f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(1.0f, 0, 0), 0.0f);
+    EXPECT_FLOAT_EQ(renderer::spot_projection_lod(9.0f, 256, 256), 7.0f);
 }

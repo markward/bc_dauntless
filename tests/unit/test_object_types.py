@@ -367,21 +367,7 @@ def test_get_properties_by_type_stays_loud_for_an_unresolvable_type():
         pset.GetPropertiesByType(0x7FFF)
 
 
-# ── 7. Collision avoidance blacklist ──────────────────────────────────────────
-
-def test_dont_avoid_types_resolves_to_real_classes():
-    """SDK lDontAvoidTypes.  If this collapses to an empty tuple, proximity
-    checks / torpedoes / nebulae all become avoidance obstacles -- silently."""
-    from engine.appc.collision_avoidance import (
-        _dont_avoid_types, _DONT_AVOID_TYPE_NAMES)
-    types_ = _dont_avoid_types()
-    assert len(types_) == len(_DONT_AVOID_TYPE_NAMES)
-    assert all(isinstance(t, type) for t in types_)
-    from engine.appc.nebula import Nebula
-    assert isinstance(Nebula(), types_)
-
-
-# ── 8. Memoisation ordering ───────────────────────────────────────────────────
+# ── 7. Memoisation ordering ───────────────────────────────────────────────────
 
 def test_ct_table_cannot_cache_pre_correction_values():
     """`_CT_TABLE_CACHE` is memoised.  Built from live `App.CT_*` it could in

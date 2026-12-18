@@ -10,6 +10,7 @@ at a BOUNDARY (effect_queue.boundary: the tick's combat flush, the host's
 frame-end drain, a host-less GameLoop tick's end). Outside the tick scope
 they are held until then (R8), never delivered at the end of the call.
 """
+from tests.helpers import sub_members as _sm
 import logging
 
 import App
@@ -35,6 +36,10 @@ from engine.appc.subsystems import (HullSubsystem, PowerSubsystem,  # noqa: E402
                                     RepairSubsystem, SensorSubsystem,
                                     ShieldSubsystem)
 from tests.helpers.subsystem_stage import tick_subsystem
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import event_posts  # noqa: E402
+from tests.helpers.effect_operands import (HIT_PRESENT_FIELDS, OPERANDS,
+                                          WEAPON_HIT_FIELDS)
 
 DAMAGE_KINDS = ("COND_WATCH", "SUBSYS_EVENT", "REPAIR_ADD", "ZERO_CROSS",
                 "SPLASH", "HIT_PRESENT", "WEAPON_HIT")
@@ -61,23 +66,19 @@ def events(monkeypatch):
         log.append((evt.GetEventType(), evt.GetDestination()))
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(monkeypatch, add_event)
     return log
 
 
 @pytest.fixture
 def delivered(monkeypatch):
     """Every queue delivery, as (kind name, operands), in delivery order."""
-    log = []
-
-    def wrap(kind, fn):
-        def deliver(*ops):
-            log.append((eq.KIND_NAMES[kind], ops))
-            return fn(*ops)
-        return deliver
-
-    monkeypatch.setattr(eq, "_DELIVER", tuple(
-        wrap(k, fn) for k, fn in enumerate(eq._DELIVER)))
+    # The drain's TEST-ONLY delivery log: every kind, native bodies
+    # included (C runtime phase 2 Task 10). HIT_PRESENT's presentation body
+    # is stood in for (this file is about the queue).
+    from tests.helpers.hit_present_spy import log_deliveries, stub_hit_present
+    log = log_deliveries(monkeypatch)
+    stub_hit_present(monkeypatch, lambda *ops: None)
     return log
 
 
@@ -104,7 +105,7 @@ def _ship(name="Keldon", hull_max=1000.0):
     sensor = SensorSubsystem("Sensor Array")
     sensor.SetMaxCondition(100.0)
     sensor.SetRadius(1.0)
-    sensor._position = TGPoint3(0.0, 10.0, 0.0)
+    _sm.put(sensor, _position=TGPoint3(0.0, 10.0, 0.0))
     ship.SetSensorSubsystem(sensor)
     ship.SetRepairSubsystem(RepairSubsystem("Engineering"))
     ss = ShieldSubsystem("Shield Generator")
@@ -113,7 +114,7 @@ def _ship(name="Keldon", hull_max=1000.0):
         ss.SetMaxShields(f, 1000.0)
         ss.SetCurrentShields(f, 0.0)
     ship.SetShieldSubsystem(ss)
-    ship._radius = 20.0
+    obj_members.put(ship, _radius=20.0)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 
@@ -135,9 +136,10 @@ def _queued():
 
 def _peek():
     """The queue's entries, left queued in their order -- each put back the
-    way it was posted: a Python entry through eq.post, a native one (native
-    damage: objects named by mirror handle) as a native entry typed by its
-    kind's layout, so its delivery still resolves the handles."""
+    way it was posted: a Python entry through combat_effect_post, a native
+    one (native damage: objects named by mirror handle) as a native entry
+    typed by its kind's layout, so its delivery still resolves the
+    handles."""
     taken = _h.combat_effect_take()
     for kind, native, ops in taken:
         if native:
@@ -146,10 +148,10 @@ def _peek():
             # object ("H") there, as the binding took it.
             types = "".join(
                 "H" if t == "R" and not isinstance(v, int) else t
-                for t, v in zip(eq.OPERANDS[kind], ops))
+                for t, v in zip(OPERANDS[kind], ops))
             _h.combat_effect_post_typed(kind, types, *ops)
         else:
-            eq.post(kind, *ops)
+            _h.combat_effect_post(kind, *ops)
     return [(eq.KIND_NAMES[k], ops) for k, _native, ops in taken]
 
 
@@ -204,12 +206,12 @@ def test_each_kind_carries_its_contract_fields():
         entries.setdefault(kind, ops)
     assert entries["COND_WATCH"] == (hull, eq.WATCH_COMBINED, 1.0, 0.2)
     assert entries["ZERO_CROSS"] == (ship, sensor, True, killer)
-    present = dict(zip(eq.HIT_PRESENT_FIELDS, entries["HIT_PRESENT"]))
+    present = dict(zip(HIT_PRESENT_FIELDS, entries["HIT_PRESENT"]))
     assert present["ship"] is ship and present["source"] is killer
     assert present["absorbed_hull"] == 800.0
     assert present["subsystem"] is sensor
     assert present["weapon_type"] == eq.HIT_WEAPON_PHASER
-    hit = dict(zip(eq.WEAPON_HIT_FIELDS, entries["WEAPON_HIT"]))
+    hit = dict(zip(WEAPON_HIT_FIELDS, entries["WEAPON_HIT"]))
     assert hit["ship"] is ship and hit["source"] is killer
     assert hit["damage"] == 800.0
     assert (hit["hit_x"], hit["hit_y"], hit["hit_z"]) == (0.0, 10.0, 0.0)
@@ -249,7 +251,7 @@ def test_handlers_run_at_the_flush_and_see_every_same_tick_hit(events,
             seen.append(hull.GetCondition())
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     with eq.scope():
         apply_hit(ship, 100.0, TGPoint3(0.0, -10.0, 0.0), source=None)
         apply_hit(ship, 100.0, TGPoint3(0.0, -10.0, 0.0), source=None)
@@ -269,7 +271,7 @@ def test_a_handlers_flag_takes_effect_after_the_flush_never_retroactively(
             ship.SetHurtable(0)
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     away = TGPoint3(0.0, -10.0, 0.0)
     apply_hit(ship, 100.0, away, source=None)
     apply_hit(ship, 100.0, away, source=None)
@@ -295,19 +297,22 @@ def test_a_handlers_invincibility_saves_the_ship_from_a_same_tick_kill(
             ship.SetInvincible(1)
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+    event_posts.observe(monkeypatch, spy)
     away = TGPoint3(0.0, -10.0, 0.0)
     with eq.scope():
         apply_hit(ship, 100.0, away, source=None)
         apply_hit(ship, 5000.0, away, source=None)
     assert hull.GetCondition() == 0.0
     assert not ship.IsDying()
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
 
 
-def test_a_condition_watcher_commits_at_once_and_fires_the_checks_at_delivery():
+def test_a_condition_watcher_commits_at_once_and_fires_the_checks_at_delivery(
+        monkeypatch):
     """Ruling E3 for condition watchers: the value is committed in the write;
-    delivery fires the checks crossed, as registered THEN."""
+    delivery fires the checks crossed, as registered THEN. (The fires are
+    seen as the posts they make: the watcher's walk is C since T20 slice
+    20-W.)"""
     ship = _ship()
     hull = ship.GetHull()
     watcher = hull.GetConditionWatcher()
@@ -319,8 +324,12 @@ def test_a_condition_watcher_commits_at_once_and_fires_the_checks_at_delivery():
     evt = App.TGFloatEvent_Create()
     evt.SetEventType(App.ET_AI_SYSTEM_STATUS_WATCHER)
     watcher.AddRangeCheck(0.5, FloatRangeWatcher.FRW_BELOW, evt)
-    orig = watcher._fire
-    watcher._fire = lambda e, v: (fired.append((e, v)), orig(e, v))
+
+    def add_event(e, _orig):
+        if e.GetEventType() == App.ET_AI_SYSTEM_STATUS_WATCHER:
+            fired.append((e, e.GetFloat()))
+        return _orig(e)
+    event_posts.observe(monkeypatch, add_event)
 
     eq.boundary()
 
@@ -329,14 +338,19 @@ def test_a_condition_watcher_commits_at_once_and_fires_the_checks_at_delivery():
 
 def test_a_destroyed_subsystem_queues_its_internal_blast_at_delivery(
         monkeypatch):
+    # The queue is C (death_native.h THE BLAST QUEUE, Task 12 slice 3):
+    # read back, not spied.
+    internal_blast.reset()
     ship = _ship()
     sensor = ship.GetSensorSubsystem()
-    blasts = []
-    monkeypatch.setattr(internal_blast, "queue", blasts.append)
     ship.DamageSystem(sensor, 500.0)
-    assert blasts == []
+    assert internal_blast.entries() == []
     eq.boundary()
-    assert blasts == [sensor]
+    assert [(e["ship"], e["sub"]) for e in internal_blast.entries()] == [
+        (ship, sensor)]
+    assert internal_blast.entries()[0]["radius"] == (
+        sensor.GetRadius() * internal_blast.RADIUS_SCALE)
+    internal_blast.reset()
 
 
 def test_the_repair_list_is_added_to_at_delivery(events):
@@ -344,9 +358,9 @@ def test_the_repair_list_is_added_to_at_delivery(events):
     hull = ship.GetHull()
     bay = ship.GetRepairSubsystem()
     hull.SetCondition(900.0)
-    assert bay._queue == []
+    assert _sm.get(bay, "_queue") == ()                 # owned: a tuple
     eq.boundary()
-    assert bay._queue == [hull]
+    assert _sm.get(bay, "_queue") == (hull,)
     assert (App.ET_ADD_TO_REPAIR_LIST, bay) in events
 
 
@@ -371,7 +385,7 @@ def test_a_repair_bay_tick_emits_no_repair_add():
     bay = ship.GetRepairSubsystem()
     hull.SetCondition(500.0)
     eq.boundary()
-    assert bay._queue == [hull] and hull._in_repair_queue is True
+    assert _sm.get(bay, "_queue") == (hull,) and _sm.get(hull, "_in_repair_queue") is True
     tick_subsystem(bay, 1.0)
     assert 500.0 < hull.GetCondition() < 1000.0      # repaired, still below
     assert "REPAIR_ADD" not in [k for k, _ in _queued()]
@@ -388,15 +402,15 @@ def test_leaving_the_repair_queue_clears_the_membership():
     hull.SetCondition(999.0)
     eq.boundary()
     tick_subsystem(bay, 1.0)                                   # completes it
-    assert bay._queue == [] and hull._in_repair_queue is False
+    assert _sm.get(bay, "_queue") == () and _sm.get(hull, "_in_repair_queue") is False
     hull.SetCondition(500.0)
     assert [k for k, _ in _queued()].count("REPAIR_ADD") == 1
     hull.SetCondition(500.0)
     eq.boundary()
     bay.HandleIncreasePriority(hull)                  # demoted, still queued
-    assert hull._in_repair_queue is True
-    bay._queue.clear()                                # as repair_ship_fully
-    assert hull._in_repair_queue is False
+    assert _sm.get(hull, "_in_repair_queue") is True
+    _sm.put(bay, _queue=())                                   # as repair_ship_fully
+    assert _sm.get(hull, "_in_repair_queue") is False
     hull.SetCondition(400.0)
     assert [k for k, _ in _queued()].count("REPAIR_ADD") == 1
 
@@ -421,7 +435,7 @@ def test_a_ship_hit_again_after_its_killing_hit_dies_once(delivered, events):
     assert kinds.index("SPLASH") > len(kinds) - 1 - kinds[::-1].index(
         "WEAPON_HIT")                             # after both hits' entries
     assert [t for t, _ in events].count(App.ET_OBJECT_EXPLODING) == 1
-    assert sum(1 for rec in ship_death._active if rec["ship"] is ship) == 1
+    assert sum(1 for rec in ship_death.entries() if rec["ship"] is ship) == 1
 
 
 def test_the_killing_hits_death_precedes_its_weapon_hit(events):
@@ -449,9 +463,12 @@ def test_the_splash_is_delivered_after_the_exploding_handlers(monkeypatch):
             order.append("exploding")
         return _orig(evt)
 
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
-    monkeypatch.setattr(splash_damage, "apply",
-                        lambda s, ship_instances=None: order.append("splash"))
+    event_posts.observe(monkeypatch, spy)
+    # The SPLASH body's splash is C (Task 12 slice 3): seen through the
+    # death bodies' seam.
+    import _dauntless_host as _hd
+    _hd._test_death_spy(lambda kind, *a: order.append("splash")
+                        if kind == "splash" else NotImplemented)
     ship.DestroySystem(ship.GetHull())
     eq.boundary()
     assert order == ["exploding", "splash"]
@@ -488,7 +505,7 @@ def test_an_invincible_ship_at_hull_zero_is_not_killed_retroactively():
     eq.boundary()
     assert ship.GetHull().GetCondition() == 0.0
     assert not ship.IsDying()
-    assert subsystem_cascade._active == []
+    assert subsystem_cascade.entries() == []
     ship.SetInvincible(0)
     eq.boundary()
     assert not ship.IsDying()
@@ -508,7 +525,7 @@ def test_a_native_session_outside_the_scope_does_not_deliver_held_damage(
     hull = ship.GetHull()
     hull.SetCondition(0.0)                       # a script's write: held
     with eq.session():
-        eq.post(eq.TORPEDO_RELOAD, _Tube())
+        _h.combat_effect_post(eq.TORPEDO_RELOAD, _Tube())
     assert [k for k, _ in delivered] == ["TORPEDO_RELOAD"]
     assert not ship.IsDying()
     ship.SetInvincible(1)                        # KillGonDev's next line
@@ -522,27 +539,26 @@ class _Tube:
         pass
 
 
-@pytest.mark.parametrize("arm", ["python", "native"])
-def test_damage_held_across_a_sessions_end_keeps_its_order(arm, delivered,
+def test_damage_held_across_a_sessions_end_keeps_its_order(delivered,
                                                           events):
     """Review M1: a whole killing hit is held across a native session's end
     and delivered at the boundary in emission order -- its death (ZERO_CROSS,
-    ET_OBJECT_EXPLODING) before its ET_WEAPON_HIT (R2). Both damage arms:
-    the Python producer (DAUNTLESS_NATIVE_COMBAT=0) and native damage (the
-    default), whose entries name objects by mirror handle."""
+    ET_OBJECT_EXPLODING) before its ET_WEAPON_HIT (R2). Native damage, whose
+    entries name objects by mirror handle (the Python producer's arm went
+    with its frozen reference, tests/helpers/oracle_apply_hit.py, in hygiene
+    slice 2.7)."""
     from engine.appc import native_combat as nc
-    from tests.helpers.native_off import ZERO
-    nc.configure(ZERO if arm == "python" else {})
-    assert nc.enabled() is (arm == "native")
+    nc.configure({})
     before = nc.damage_counts()["hits"]
     ship = _ship()
     ship.SetSplashDamage(100.0, 5.0)
-    apply_hit(ship, 5000.0, _AT, source=None)    # outside the scope: held
-    assert nc.damage_counts()["hits"] - before == (arm == "native")
+    from engine.appc import combat
+    combat.apply_hit(ship, 5000.0, _AT, source=None)  # outside the scope: held
+    assert nc.damage_counts()["hits"] - before == 1
     emitted = [k for k, _ in _peek()]
     assert emitted.index("ZERO_CROSS") < emitted.index("WEAPON_HIT")
     with eq.session():
-        eq.post(eq.TORPEDO_RELOAD, _Tube())
+        _h.combat_effect_post(eq.TORPEDO_RELOAD, _Tube())
     del events[:]
     eq.boundary()
     kinds = [k for k, _ in delivered]
@@ -562,7 +578,7 @@ def test_a_host_less_game_loop_tick_is_a_boundary_and_the_hosts_is_not():
     assert ship.IsDying()
 
 
-# ── I2: the per-tick boundary is "sim.effects" in both switch states ─────────
+# ── I2: the per-tick boundary is "sim.effects" ───────────────────────────────
 
 @pytest.fixture
 def profiler():
@@ -575,33 +591,36 @@ def profiler():
     fp.reset()
 
 
-@pytest.mark.parametrize("native", [False, True])
-def test_the_tick_boundary_is_timed_as_sim_effects_in_both_switch_states(
-        native, profiler, monkeypatch):
-    """Ruling I2: a tick's hits report under "sim.effects" whichever the
-    switch, once per tick -- with it off that is _combat_tick_boundary's own
-    row, with it on the scope's exit flush (the boundary after it is then
-    empty) -- so "sim.combat" is like for like in both states."""
+def test_the_tick_boundary_is_timed_as_sim_effects_in_both_damage_arms(
+        profiler, monkeypatch):
+    """Ruling I2: a tick's hits report under "sim.effects" once per tick,
+    the scope's exit flush (the boundary after it is then empty) -- so
+    "sim.combat" is like for like. The hit is native (its Python damage
+    path's arm went with the frozen reference, tests/helpers/
+    oracle_apply_hit.py, in hygiene slice 2.7). WEAPON_HIT's delivery is
+    native (C runtime phase 2 Task 12): its ET_WEAPON_HIT post samples the
+    scope stack. (The name, kept for the deep tier, is from when the damage
+    path had two arms.)"""
     from engine import host_loop
     from engine.appc import native_combat as nc
     fp = profiler
     stacks = []
-    real = eq._DELIVER[eq.WEAPON_HIT]
-    monkeypatch.setattr(
-        eq, "_DELIVER",
-        eq._DELIVER[:eq.WEAPON_HIT] + (
-            lambda *ops: (stacks.append(list(fp._scope_stack)),
-                          real(*ops)),) + eq._DELIVER[eq.WEAPON_HIT + 1:])
+
+    def add(evt, _orig):
+        if evt.GetEventType() == App.ET_WEAPON_HIT:
+            stacks.append(list(fp._scope_stack))
+        return _orig(evt)
+    event_posts.observe(monkeypatch, add)
     nc.reset()
-    if native:
-        nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
+    nc.configure({})
     try:
         ship = _ship()
         fp.begin_frame()
         with fp.scope("sim"):
             with host_loop._combat_effect_scope():
                 with fp.scope("sim.combat"):
-                    apply_hit(ship, 100.0, _AT, source=None)
+                    from engine.appc import combat
+                    combat.apply_hit(ship, 100.0, _AT, source=None)
             host_loop._combat_tick_boundary()
         fp.end_frame()
     finally:
@@ -628,23 +647,23 @@ def test_a_destroyed_plant_kills_at_the_boundary_through_the_seam():
     breach arms and the ship dies at the boundary, even with a non-critical
     plant (a breach destroys the ship)."""
     ship, plant = _plant_ship(critical=False)
-    plant._condition = 0.0                       # destroyed, unannounced
+    _sm.put(plant, _condition=0.0)                       # destroyed, unannounced
     tick_subsystem(plant, 0.1)
     assert not ship.IsDying()
-    assert warp_core_breach._armed == []
+    assert warp_core_breach.armed() == []
     eq.boundary()
     assert ship.IsDying()
-    assert warp_core_breach._armed == [ship]
+    assert warp_core_breach.armed() == [ship]
 
 
 def test_a_destroyed_plant_on_a_ship_invincible_by_the_boundary_does_nothing():
     ship, plant = _plant_ship(critical=False)
-    plant._condition = 0.0
+    _sm.put(plant, _condition=0.0)
     tick_subsystem(plant, 0.1)
     ship.SetInvincible(1)
     eq.boundary()
     assert not ship.IsDying()
-    assert warp_core_breach._armed == []
+    assert warp_core_breach.armed() == []
 
 
 # ── Decision 13 on the new kinds ─────────────────────────────────────────────
@@ -654,10 +673,10 @@ def test_a_raising_delivery_does_not_stop_the_rest_and_is_raised_under_tests(
     ship = _ship()
     _check(ship.GetHull().GetCombinedPercentageWatcher())
 
-    def boom(self, old, new):
+    def boom(w, old, new, body):
         raise RuntimeError("watcher boom")
 
-    monkeypatch.setattr(FloatRangeWatcher, "_fire_crossed", boom)
+    _h.watcher_set_fire_observer(boom)     # the watcher's C walk (20-W)
     apply_hit(ship, 800.0, _AT, source=None)
     with pytest.raises(RuntimeError, match="watcher boom"):
         eq.boundary()
@@ -670,10 +689,10 @@ def test_in_play_a_raising_delivery_is_logged_and_the_rest_delivered(
     ship = _ship()
     _check(ship.GetHull().GetCombinedPercentageWatcher())
 
-    def boom(self, old, new):
+    def boom(w, old, new, body):
         raise RuntimeError("watcher boom")
 
-    monkeypatch.setattr(FloatRangeWatcher, "_fire_crossed", boom)
+    _h.watcher_set_fire_observer(boom)     # the watcher's C walk (20-W)
     monkeypatch.setattr(eq, "_strict", lambda modules=None: False)
     apply_hit(ship, 800.0, _AT, source=None)
     with caplog.at_level(logging.ERROR, logger=eq.__name__):

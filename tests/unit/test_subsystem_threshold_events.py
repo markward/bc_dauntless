@@ -1,18 +1,19 @@
 """Threshold-crossing events on ShipSubsystem condition changes, delivered
 at the tick boundary (native damage M2): each write is followed by
 effect_queue.boundary(), the boundary a test stands in for."""
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.subsystems import ShipSubsystem, PhaserSystem, PhaserBank
 from engine.appc import effect_queue
+from tests.helpers import event_posts
 
 
 def _capture(monkeypatch):
     fired = []
-    orig = App.g_kEventManager.AddEvent
-    def spy(evt):
+    def spy(evt, _orig):
         fired.append(evt)
-        orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", spy)
+        _orig(evt)
+    event_posts.observe(monkeypatch, spy)
     return fired
 
 
@@ -79,13 +80,13 @@ def _phaser_parent_with_banks(n=2):
     calls here (direct attribute writes only), so building the fixture never
     fires any threshold events on its own."""
     parent = PhaserSystem("Phasers")
-    parent._max_condition = 100.0
-    parent._condition = 100.0
+    _sm.put(parent, _max_condition=100.0)
+    _sm.put(parent, _condition=100.0)
     banks = []
     for i in range(n):
         b = PhaserBank(f"Bank{i}")
-        b._max_condition = 100.0
-        b._condition = 100.0
+        _sm.put(b, _max_condition=100.0)
+        _sm.put(b, _condition=100.0)
         parent.AddChildSubsystem(b)
         banks.append(b)
     return parent, banks
@@ -113,7 +114,7 @@ def test_weapon_parent_destroyed_fires_only_when_all_children_destroyed(monkeypa
     the same call combat.py's splash loop makes every hit)."""
     parent, banks = _phaser_parent_with_banks()
     for b in banks:
-        b._condition = 0.0            # direct write: no event from the child
+        _sm.put(b, _condition=0.0)            # direct write: no event from the child
     assert parent.IsDestroyed() == 1   # aggregate flips once all children are gone
     fired = _capture(monkeypatch)
     # Parent only re-evaluates its own threshold state on ITS OWN

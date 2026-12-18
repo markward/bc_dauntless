@@ -148,10 +148,10 @@ def test_object_types_generation_increases_on_register(): ...
 - The line query uses the same cache and today's Python segment math, reading `GetRadius()` per participant at query time (line queries are about 2% of near queries).
 
 - [ ] **Step 1: Write the failing tests**
-  - A differential, `test_cached_near_query_equals_oracle_on_random_scenes`. Seeded: 200 scenes of ships, planets with radius 0 or > 0, set members also `AddObject`'d, renamed members, removed members and manager ghosts, plus checks. Query points and radii are random, some exactly on the boundary. It asserts the result is **identical by identity and order** to the oracle.
+  - A differential, `test_cached_near_query_is_the_recorded_answer_on_random_scenes`. Seeded: 200 scenes of ships, planets with radius 0 or > 0, set members also `AddObject`'d, renamed members, removed members and manager ghosts, plus checks. Query points and radii are random, some exactly on the boundary. It asserts the result is **identical by identity and order** to the oracle.
   - The same differential for the line query.
   - `test_query_after_remove_in_same_tick_excludes_the_object` (Review Focus 1).
-  - `test_sized_torpedo_set_takes_python_path_and_matches_oracle` (2).
+  - `test_sized_torpedo_set_takes_python_path_and_holds_the_recording` (2).
   - `test_planet_radius_change_between_queries_is_seen` (3).
   - `test_member_also_in_manager_reported_once_at_the_right_slot` (4).
   - `test_cached_query_never_raises_stale_handle` (5): drop external references, `gc.collect()`, query.

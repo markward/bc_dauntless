@@ -136,8 +136,10 @@ _T_MIN, _T_MAX, _T_BASE, _K = 8.0, 40.0, 8.0, 0.08
 # the ship's impulse-engine max angular velocity (so the turn respects the
 # ship's real turn-rate limit — a big swing takes longer than a small one),
 # clamped so a near-zero turn still has a brief beat and a 180 isn't endless.
-_T_ALIGN_MIN, _T_ALIGN_MAX = 0.5, 8.0
-_OMEGA_FALLBACK = 0.5   # rad/s (~29 deg/s) when no impulse subsystem reports one
+import _dauntless_host as _h  # noqa: E402 (the align helpers are C)
+# The align clamp (_dauntless_host.WARP_T_ALIGN_MIN / _MAX) and the turn
+# rate with no impulse subsystem (WARP_OMEGA_FALLBACK, rad/s, ~29 deg/s): the
+# C align's constants (travel_native.h).
 
 # When the flash/whoosh occurs inside "Enter Warp.wav" (s from the clip start).
 # The clip is 2.65s; the old fixed-1.5s align stayed in sync, so the flash sits
@@ -146,49 +148,19 @@ _OMEGA_FALLBACK = 0.5   # rad/s (~29 deg/s) when no impulse subsystem reports on
 _SFX_ENTER_FLASH_AT = 1.5
 
 
-def _align_duration(ship, heading):
-    """Seconds to swing onto `heading` at the ship's max angular velocity."""
-    try:
-        fwd = ship.GetWorldRotation().GetCol(1)
-        dot = fwd.x * heading[0] + fwd.y * heading[1] + fwd.z * heading[2]
-    except Exception:
-        return _T_ALIGN_MIN
-    dot = -1.0 if dot < -1.0 else (1.0 if dot > 1.0 else dot)
-    angle = math.acos(dot)            # radians, 0..pi
-    omega = 0.0
-    try:
-        ies = ship.GetImpulseEngineSubsystem()
-        if ies is not None:
-            omega = ies.GetMaxAngularVelocity()
-    except Exception:
-        omega = 0.0
-    if omega <= 1e-4:
-        omega = _OMEGA_FALLBACK
-    # The manager eases the turn with a smoothstep (peak rate ~1.5x the mean),
-    # so stretch the window by 1.5 to keep the PEAK turn rate <= omega.
-    t = 1.5 * angle / omega
-    return _T_ALIGN_MIN if t < _T_ALIGN_MIN else (_T_ALIGN_MAX if t > _T_ALIGN_MAX else t)
-
-
-def _parts_warp_time(ship):
-    """Earliest burst time that lets `ship`'s articulated parts finish first:
-    the time until they reach their warp pose, plus one sim tick (they start
-    moving on the tick AFTER _WarpVfxBeginAction flips the warp state), plus
-    the full pre-burst boost. The boost -- the last _T_ENTER_BOOST s, ramping
-    cruise -> in-system warp speed -- is what reads as the jump (the camera is
-    locked to the ship, so it never visibly vanishes), so it must not start
-    until the parts have settled. The ship turns at its own rate, then waits
-    aligned for this. Fail-open: 0.0 (no hold) if the rig cannot be read."""
-    try:
-        from engine.appc import articulation
-        t = articulation.time_to_reach(ship, "warp")
-    except Exception:  # noqa: BLE001 - never block a warp on a rig read
-        return 0.0
-    if t <= 0.0:
-        return 0.0
-    from engine.core.loop import TICK_DELTA
-    from engine.warp_vfx import _T_ENTER_BOOST
-    return t + TICK_DELTA + _T_ENTER_BOOST
+# The align length and the parts' hold are C (C runtime phase 2 Task 15 fix
+# round 1; native/src/host/travel_native.h): `_align_duration(ship,
+# heading)` -- seconds to swing onto `heading` at the ship's live max
+# angular velocity (its impulse engine's GetMaxAngularVelocity), stretched
+# 1.5x for the manager's smoothstep (peak rate ~1.5x the mean, so the PEAK
+# stays <= omega), clamped to [WARP_T_ALIGN_MIN, WARP_T_ALIGN_MAX]; and
+# `_parts_warp_time(ship)` -- the earliest burst time that lets the ship's
+# articulated parts finish first (their time to the warp pose, plus one sim
+# tick: they start moving on the tick AFTER _WarpVfxBeginAction flips the
+# warp state; plus the full pre-burst boost, engine.warp_vfx._T_ENTER_BOOST,
+# which is what reads as the jump), fail-open 0.0.
+_align_duration = _h.warp_align_duration
+_parts_warp_time = _h.warp_parts_warp_time
 
 
 # Host-registered VFX hooks (None => instant Stage-1 path, headless-safe).
@@ -532,7 +504,8 @@ class _WarpVfxBeginAction(TGAction):
                 pass
         # Enter BC's warp FSM. This is the state BC's own scripts read
         # (WarpSequence.py:638, HelmMenuHandlers.py:2465), and it is what makes
-        # the ship non-collidable for the flight (collisions._collisions_enabled).
+        # the ship non-collidable for the flight (the collision step's warping
+        # gate).
         try:
             from engine.appc import warp_state
             from engine.appc.subsystems import WarpEngineSubsystem
@@ -853,59 +826,24 @@ class _PlacePlayerAction(TGAction):
         #
         # Before either version, NOTHING set velocity here at all: whatever
         # vector the ship carried in survived the teleport.
-        from engine.appc.math import TGPoint3
-        if hasattr(ship, "SetVelocity"):
-            ship.SetVelocity(TGPoint3(0.0, 0.0, 0.0))
+        #
         # The placement turned the ship and nothing wrote its speed, so the
-        # motion law's vector (ship_motion.step_vector_velocity's re-seed
-        # contract) still holds the pre-warp course: drop it, through the
-        # descriptor so kernel M's mirror drops it too, and the law re-seeds
-        # along the new nose.
-        if "_motion_vel" in ship.__dict__:
-            ship._motion_vel = None
+        # motion law's vector (step_vector_velocity's re-seed contract)
+        # still holds the pre-warp course: it is dropped too, and the law
+        # re-seeds along the new nose. Both are the ship's native state
+        # (C runtime phase 2 Task 15: travel_native.h warp_arrive_at_rest).
+        if hasattr(ship, "_publish_velocity"):
+            import _dauntless_host
+            _dauntless_host.warp_arrive_at_rest(ship)
 
 
-def _silence_ship_weapons(ship):
-    """Stop any looping weapon-fire SFX on a ship's weapon banks.
-
-    Energy banks (phaser/pulse) start a looped _PlayingSound on Fire() and stop
-    it in StopFiring(). Warping out doesn't go through the normal cease-fire, so
-    a mid-fire bank would loop forever in the new system. Walk each weapon
-    system's child banks and StopFiring() any that expose it.
-
-    Ship-only. Both callers hand us every member of the source set — waypoints,
-    light placements and planets included — and only a ShipClass carries weapon
-    systems. isinstance, NOT hasattr: TGObject.__getattr__ returns a truthy
-    _Stub for any missing engine method, so the four getters (and the
-    GetNumChildSubsystems probe on each result) were called on every inert set
-    member on every warp. That is the whole of heatmap ranks 25-28 / 40-43 /
-    53-56 / 78-81 / 99-102 / 115-118."""
-    from engine.appc.ships import ShipClass
-    if not isinstance(ship, ShipClass):
-        return
-    for getter in ("GetPhaserSystem", "GetPulseWeaponSystem",
-                   "GetTorpedoSystem", "GetTractorBeamSystem"):
-        get = getattr(ship, getter, None)
-        if not callable(get):
-            continue
-        try:
-            wsys = get()
-        except Exception:
-            continue
-        if wsys is None or not hasattr(wsys, "GetNumChildSubsystems"):
-            continue
-        try:
-            n = wsys.GetNumChildSubsystems()
-        except Exception:
-            continue
-        for i in range(n):
-            bank = wsys.GetChildSubsystem(i)
-            stop = getattr(bank, "StopFiring", None)
-            if callable(stop):
-                try:
-                    stop()
-                except Exception:
-                    pass
+# Stop any looping weapon-fire SFX on a ship's weapon banks (a mid-fire bank
+# would loop forever in the new system; warping out goes through no
+# cease-fire). Ship-only: both set walks hand it every member of the source
+# set. C since T20 slice 20-WE (native/src/host/travel_native.h
+# silence_ship_weapons); this module name is the alias Python callers call
+# (and tests patch), the dash's C engage calls the C body directly.
+_silence_ship_weapons = _h.warp_silence_ship_weapons
 
 
 class _WarpDepartAction(TGAction):
@@ -1007,7 +945,7 @@ class _WarpDepartAction(TGAction):
         # 3. Drop the source set's RENDER instances. The set itself stands:
         #    departure is not a lifetime operation. BC's region modules delete
         #    a set only in Terminate(), which nothing calls; the bound is the
-        #    mission change (host_loop's _sets.clear()). Returning to this set
+        #    mission change (host_loop's DeleteAllSets()). Returning to this set
         #    re-realizes it through _realize_hook.
         if scene and src is not None and _teardown_hook is not None:
             try:
@@ -1119,6 +1057,20 @@ class WarpSequence(TGSequence):
     def GetDestination(self):   return self._dest_module
     def GetPlacementName(self):  return self._placement
 
+    def GetDestinationSet(self):
+        """The destination SetClass, or None while it is not loaded (and for
+        a destination-less warp).
+
+        SDK AI/PlainAI/FollowThroughWarp.py:125 and :151 read it to find
+        where a target IN TRANSIT (containing set "warp") is going, and the
+        arrival placement inside that set. It is on BC's generated surface,
+        so undefined it answered a truthy _Stub: the follower took the stub
+        for the destination set and never pursued (#43). A real None makes
+        the script's `if not pSet: return 0` retry on its next update."""
+        import App
+        name = _set_name_from_module(self._dest_module)
+        return App.g_kSetManager.GetSet(name) if name else None
+
     def _warp_engine(self):
         ship = self._ship
         get = getattr(ship, "GetWarpEngineSubsystem", None)
@@ -1150,11 +1102,34 @@ class WarpSequence(TGSequence):
         super().Abort()
         self._detach_from_engine()
         self._end_preload()
+        self._release_if_stranded()
 
     def Stop(self) -> None:
         # A stopped warp ends its preload exactly as an aborted one does.
         super().Stop()
         self._end_preload()
+        self._release_if_stranded()
+
+    def _release_if_stranded(self) -> None:
+        """A ship spared when its set was deleted (SetManager.DeleteSet:
+        this sequence owned it, ships_in_transit) and still in that dead
+        set: nothing will carry it out now, so it is released as it would
+        have been at the delete (objects.forget_deleted_all; our design,
+        Stage 4c fixes). A ship that already left (in the warp set or its
+        destination), was never in a set, or no ship at all is untouched."""
+        import App
+        ship = self._ship
+        if ship is None:
+            return
+        import _dauntless_host
+        if _dauntless_host.object_is_deleted(ship):
+            return
+        pSet = ship.GetContainingSet()
+        if pSet is None or any(
+                s is pSet for s in App.g_kSetManager._sets.values()):
+            return
+        from engine.appc.objects import forget_deleted_all
+        forget_deleted_all((ship,))
 
     def _end_preload(self) -> None:
         """End the preload this warp began (the player's), once -- and only
@@ -1191,6 +1166,24 @@ class WarpSequence(TGSequence):
     # condition fire for every warp in the game (heatmap rank 95).
     def GetDestinationMission(self):  return self._dest_mission
     def GetDestinationEpisode(self):  return self._dest_episode
+
+
+def ships_in_transit() -> set:
+    """id()s of the ships a PLAYING WarpSequence holds: from its Play() to
+    its Completed/Abort/Stop, the sequence owns its ship -- _WarpDepartAction
+    re-adds it to the warp set and the arrival places it in the destination,
+    by reference. A set deleted under such a ship (E8M2's DeleteSet while
+    Matan's Keldon departs) must not release it (objects.
+    forget_deleted_with_sets). Read from the sequences' own fields in the id
+    registry, where a playing action stays registered (actions.py): a ship
+    with no warp engine warps too, so its engine's GetWarpSequence() is not
+    the fact."""
+    from engine.core import ids
+    out = set()
+    for o in ids.registered_objects():
+        if isinstance(o, WarpSequence) and o.__dict__.get("_playing") is True:
+            out.add(id(o.__dict__.get("_ship")))  # owned-guard: WarpSequence's
+    return out
 
 
 def WarpSequence_Cast(obj):
@@ -1549,9 +1542,10 @@ def _inherited_name(path, getter):
     return ""
 
 
-def region_menu_for_destination(dest_module, course_menu):
-    """The live SortedRegionMenu offering `dest_module`, or None when the Set
-    Course subtree has no such entry (or doesn't exist yet).
+def _region_menu_path(dest_module, course_menu):
+    """The SortedRegionMenus from the outermost down to the one offering
+    `dest_module`, or [] when none does (or the Set Course subtree doesn't
+    exist yet).
 
     BC keeps the mission's arrival/mission/episode overrides on the menu, not
     on the destination: MissionLib.LinkMenuToPlacement resolves a system (or a
@@ -1565,13 +1559,6 @@ def region_menu_for_destination(dest_module, course_menu):
     Recursive: a system menu can hold per-region submenus, and
     GetSystemOrRegionMenu links either level.
     """
-    path = _region_menu_path(dest_module, course_menu)
-    return path[-1] if path else None
-
-
-def _region_menu_path(dest_module, course_menu):
-    """The SortedRegionMenus from the outermost down to the one offering
-    `dest_module` (see region_menu_for_destination), or [] when none does."""
     from engine.appc.tg_ui.st_widgets import SortedRegionMenu
     if not dest_module or course_menu is None:
         return []
@@ -1581,12 +1568,12 @@ def _region_menu_path(dest_module, course_menu):
         if isinstance(node, SortedRegionMenu):
             if node.GetRegionModule() == target:
                 return [node]
-        # __dict__ read, not getattr: TGObject.__getattr__ hands back a truthy
-        # _Stub for any missing name, and iterating a _Stub never terminates.
+        # __dict__ read, not getattr: the node's own children only (iterating
+        # a _Stub never terminates).
         # STMenu stores children flat; TGPane stores (child, x, y) triples —
         # the Set Course subtree is menus, but it hangs off panes, so accept
         # both rather than depend on which one a caller hands us.
-        for entry in node.__dict__.get("_children", []):
+        for entry in node.__dict__.get("_children", []):  # owned-guard: UI widget, not a subsystem
             child = entry[0] if isinstance(entry, tuple) else entry
             found = _walk(child)
             if found:
@@ -1596,19 +1583,6 @@ def _region_menu_path(dest_module, course_menu):
         return []
 
     return _walk(course_menu)
-
-
-def placement_name_for_destination(dest_module, course_menu):
-    """The arrival placement a mission has linked to `dest_module`, or the
-    default when it has not linked one.
-
-    Fail-soft. Every caller is on the warp path, where the sane degradation is
-    BC's own default arrival rather than an exception — the same reason
-    WarpSequence_Create's `placement` argument has a default at all.
-    """
-    from engine.appc.tg_ui.st_widgets import DEFAULT_ARRIVAL_PLACEMENT
-    menu = region_menu_for_destination(dest_module, course_menu)
-    return menu.GetPlacementName() if menu else DEFAULT_ARRIVAL_PLACEMENT
 
 
 def execute_warp(button, event=None):

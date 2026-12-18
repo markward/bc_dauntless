@@ -1,6 +1,8 @@
 import pytest
 import App
 from engine.core.loop import GameLoop
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 TICK = 1.0 / 60.0
 
@@ -84,7 +86,7 @@ def test_gameloop_ticks_ai_driver_for_ships_with_ai():
 
     ship = ShipClass()
     pai = PlainAI(ship, "T")
-    pai._script_instance = _Leaf()
+    ai_fields.set(pai, "_script_instance", _Leaf())
     ship.SetAI(pai)
 
     pSet = App.SetClass_Create()
@@ -127,7 +129,7 @@ def test_gameloop_runs_ai_before_motion_integrator():
             # When this fires, the integrator has NOT yet run for
             # this tick — _current_speed should still be its prior
             # value (0 on first tick).
-            setpoint_seen_during_update.append(ship._current_speed)
+            setpoint_seen_during_update.append(ship_members.get(ship, "_current_speed"))
             ship.SetImpulse(50.0, TGPoint3_GetModelForward(),
                             App.PhysicsObjectClass.DIRECTION_MODEL_SPACE)
             ship.SetTargetAngularVelocityDirect(TGPoint3(0.0, 0.0, 0.0))
@@ -135,7 +137,7 @@ def test_gameloop_runs_ai_before_motion_integrator():
 
     ship = ShipClass()
     pai = PlainAI(ship, "T")
-    pai._script_instance = _Leaf()
+    ai_fields.set(pai, "_script_instance", _Leaf())
     ship.SetAI(pai)
 
     pSet = App.SetClass_Create()
@@ -156,7 +158,7 @@ def test_gameloop_runs_ai_before_motion_integrator():
         # Assert 3: After tick() returned, the integrator HAS run and
         # ramped _current_speed up — FALLBACK_MAX_ACCEL snaps to 50.0
         # in one tick.
-        assert ship._current_speed == 50.0
+        assert ship_members.get(ship, "_current_speed") == 50.0
     finally:
         App.g_kSetManager._sets.pop("orderoftest", None)
 

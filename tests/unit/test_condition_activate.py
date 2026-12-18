@@ -6,6 +6,7 @@ list. ConditionTimer (65 SDK uses) re-arms its timer in Activate() — without
 the forward it fires once and latches true forever.
 """
 from engine.appc.ai import ConditionScript, ConditionalAI, TGCondition
+from tests.helpers import ai_fields
 
 
 class _Spy(ConditionScript):
@@ -25,7 +26,7 @@ class _Spy(ConditionScript):
             def Deactivate(self):
                 outer.deactivated += 1
 
-        self._instance = _Inst()
+        ai_fields.set(self, "_instance", _Inst())
 
 
 def test_set_active_calls_the_scripts_activate():
@@ -44,12 +45,14 @@ def test_conditional_ai_activates_the_conditions_it_is_given():
     active in the tree (Task 4b) -- ConditionalAI._on_activated is what
     drives SetActive across the condition list, on node activation, not at
     wiring time (see tests/unit/test_ai_activation_lifecycle.py)."""
+    from engine.appc.ai_driver import tick_ai
     cond = _Spy()
     ai = ConditionalAI(None, "gate")
+    ai.SetEvaluationFunction(lambda *_status: 0)    # US_ACTIVE
     ai.AddCondition(cond)
     assert cond.activated == 0, "AddCondition alone must not activate a condition"
 
-    ai.SetActive()   # node becomes active in the tree
+    tick_ai(ai, 0.0)   # node becomes active in the tree
     assert cond.activated == 1, "node activation must activate its conditions"
 
 

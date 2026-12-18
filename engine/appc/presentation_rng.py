@@ -3,9 +3,10 @@
 
 Every cosmetic draw -- a hit sound's pick, a smoke puff, a particle seed, a
 death blast's size, a bridge animation -- comes from here, so that whether
-one happens never shifts a gameplay roll. Gameplay keeps the two streams it
-has always drawn: the SDK's ``App.g_kSystemWrapper.GetRandomNumber`` (S1) and
-Python's process-global ``random`` (S2).
+one happens never shifts a gameplay roll. Gameplay draws ONE stream: the
+SDK's ``App.g_kSystemWrapper.GetRandomNumber``, the C game generator
+(native/src/host/game_rng.h, C runtime phase 2 Task 4), which the engine's
+own gameplay draws join (``_h.rng_*``).
 
 Engine code that presents draws P directly (``rand``, ``random``, ...). An
 SDK script the engine runs ONLY to present (``LoadTacticalSounds
@@ -18,69 +19,65 @@ reaches gameplay is caught rather than silently drawing gameplay numbers
 from P.
 
 The scope is thread-local: presentation is moving to its own queue and the
-Python work to its own thread, and a global flag would leak across them.
+Python work to its own thread, and a global flag would leak across them. Its
+depth lives in C (``_h.presrng_scope_*``) so the C ``GetRandomNumber`` reads
+it.
 
 P has a fixed seed and is reseeded at every mission load
 (host_loop._reset_session_scratch: the initial load, a swap, an in-transit
 mission change), by the test reset and by Damage Preview's seed, so a
 capture of a mission looks the same whatever ran before it.
 
+The generator is NATIVE (native/src/host/presentation_rng.{h,cc}; Stage
+9+10 Task D1, decision 3): xoshiro256** seeded by splitmix64, re-sequenced
+rather than an MT19937 port, since no draw of P is gameplay. The draws below
+ARE the C bindings (no Python frame); native presentation code draws the
+same generator. ``_dauntless_host.presrng_state()`` is an opaque tuple of
+ints for "did it move" tests. The bindings also carry two TEST-ONLY hooks,
+a scripted draw mode and a draw log
+(tests/helpers/contract_vectors.install_p_log).
+
 Spec: docs/superpowers/specs/2026-11-02-presentation-rng-design.md; map:
-docs/reference/engine/native-combat/rng-map.md.
+docs/reference/engine/native-combat/rng-map.md; native:
+docs/superpowers/specs/2026-11-19-native-app-stage9-10-design.md §7.2 D1.
 """
 import contextlib
-import random as _random
 import sys
-import threading
+
+import _dauntless_host as _h
 
 PRESENTATION_SEED = 0x9E5E17   # any constant: P never needs to be unpredictable
 
-_rng = _random.Random(PRESENTATION_SEED)
-_local = threading.local()
-
 
 def reset(seed=PRESENTATION_SEED) -> None:
-    """Reseed P (mission load, tests, Damage Preview's seed)."""
-    _rng.seed(seed)
+    """Reseed P (mission load, tests, Damage Preview's seed): any int."""
+    _h.presrng_reset(seed)
 
 
-def rand(n) -> int:
-    """``GetRandomNumber`` semantics on P: an int in [0, n), 0 for n <= 0."""
-    if n <= 0:
-        return 0
-    return _rng.randrange(int(n))
-
-
-def random() -> float:
-    return _rng.random()
-
-
-def uniform(a, b) -> float:
-    return _rng.uniform(a, b)
-
-
-def gauss(mu, sigma) -> float:
-    return _rng.gauss(mu, sigma)
-
-
-def randrange(*args) -> int:
-    return _rng.randrange(*args)
+#: ``GetRandomNumber`` semantics on P: an int in [0, n), 0 for n <= 0.
+rand = _h.presrng_rand
+random = _h.presrng_random
+uniform = _h.presrng_uniform
+gauss = _h.presrng_gauss
+#: Python's ``randrange`` argument rules and errors, drawn from P.
+randrange = _h.presrng_randrange
 
 
 def in_scope() -> bool:
     """True while a ``scope()`` is open on this thread."""
-    return getattr(_local, "depth", 0) > 0
+    return _h.presrng_scope_depth() > 0
 
 
 @contextlib.contextmanager
 def scope():
     """Run presentation-only code with the SDK's draws answered from P.
-    Nests; an exception inside still closes it."""
-    _local.depth = getattr(_local, "depth", 0) + 1
+    Nests; an exception inside still closes it. The depth is per thread IN
+    C (presentation_rng.h), where the C ``GetRandomNumber`` reads it."""
+    _h.presrng_scope_enter()
     try:
         yield
     finally:
-        _local.depth -= 1
+        _h.presrng_scope_exit()
 
 
 _reported = set()   # call sites --developer has already reported

@@ -8,6 +8,8 @@ bubble's forward semi-axis is sqrt(3) = 1.732. The contact rock sits at
 (3 - 1.732 < 2), so the shielded fixture bounces at the bubble.
 """
 import App
+from tests.helpers import collision_twins
+from engine.appc import collision_state
 import pytest
 
 from engine.appc import combat
@@ -85,7 +87,7 @@ def test_hull_hit_bounces_and_damages(player_moving_up, calls):
     n = hit["normal"]                                  # headless: the outward normal
     assert (n.x, n.y, n.z) == pytest.approx((0.0, 1.0, 0.0))
     # The overlay carries the impulse; the ship de-penetrated along -Y.
-    cv = player_moving_up.__dict__["_collision_velocity"]
+    cv = collision_state.overlay(player_moving_up)
     assert cv.y == pytest.approx(out["impulse"][1])
     assert player_moving_up.GetTranslate().y == pytest.approx(-0.1)
 
@@ -125,15 +127,15 @@ def test_an_immobile_player_is_left_alone(player_moving_up, calls):
     immovable body (inv_mass 0) must never take the impulse, the push or
     _ke_damage (which asserts inv_sum > 0)."""
     player_moving_up.SetStatic(1)
-    player_moving_up._collision_velocity = TGPoint3(0.0, 6.0, 0.0)
+    collision_twins.set_overlay(player_moving_up, TGPoint3(0.0, 6.0, 0.0))
     assert sc.respond(player_moving_up, _contact()) is None
     assert calls == []
-    assert player_moving_up._collision_velocity.y == 6.0
+    assert collision_state.overlay(player_moving_up).y == 6.0
     assert player_moving_up.GetTranslate().y == 0.0
 
 
 def test_hit_tangent_is_how_the_rock_moves_across_the_ship(calls):
-    """As _respond_pair's tan_a: the rock's velocity relative to the ship,
+    """As the collision step's tan_a: the rock's velocity relative to the ship,
     normal part removed -- minus the ship's own slip."""
     ship = _player(6.0)
     ship.SetVelocity(TGPoint3(2.0, 6.0, 0.0))

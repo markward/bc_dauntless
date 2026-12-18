@@ -37,9 +37,9 @@ def test_condition_is_reachable_by_object_id():
 
 
 def test_condition_script_get_by_id_still_resolves():
-    from engine.appc.ai import ConditionScript_GetByID
+    import _dauntless_host as _h
     cs = ConditionScript_Create("Conditions.ConditionFlagSet", "ConditionFlagSet", {}, "x")
-    assert ConditionScript_GetByID(cs.GetObjID()) is cs
+    assert _h.condition_script_by_id(cs.GetObjID()) is cs
 
 
 def test_condition_changed_redirect_passes_the_real_status():
@@ -69,11 +69,11 @@ def test_condition_changed_redirect_passes_the_real_status():
     mission = Mission()
     c = TGCondition()
     MissionLib.CallFunctionWhenConditionChanges(mission, "MissionLib", "_probe_handler", c)
-    from engine.appc.ai import deliver_condition_events
+    import _dauntless_host as _h
     c.SetStatus(1)
-    deliver_condition_events()      # a tick boundary between the two flips
+    _h.tickq_drain_conditions()     # a tick boundary between the two flips
     c.SetStatus(0)
-    deliver_condition_events()
+    _h.tickq_drain_conditions()
 
     assert seen[-2:] == [1, 0]
 
@@ -126,8 +126,7 @@ def test_condition_script_del_still_runs():
     from engine.appc.ships import ShipClass
 
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
 
     pSet = App.SetClass_Create()
     pSet.SetName("S")
@@ -147,8 +146,7 @@ def test_condition_script_del_still_runs():
 
     del cs, anchor, target, pSet
     App.g_kSetManager._sets.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers(funcs=False)
     gc.collect()
 
     assert instance_ref() is None

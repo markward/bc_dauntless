@@ -1,4 +1,5 @@
 import pytest
+from tests.helpers import swallow_observer
 
 from engine import bridge_lighting
 from engine.bridge_editor import behaviour, lighting_doc as ld, lighting_writer as lw, runtime
@@ -146,6 +147,9 @@ def test_push_never_raises_even_with_a_hostile_io():
         def set_bridge_probe_scales(self, *a):
             raise RuntimeError("native boom")
 
+        def set_bridge_probe_tints(self, *a):
+            raise RuntimeError("native boom")
+
         def set_bridge_layer_values(self, *a):
             raise RuntimeError("native boom")
 
@@ -203,8 +207,8 @@ def test_broken_file_error_is_logged(proj, monkeypatch):
     (proj / "bridge_lighting").mkdir()
     (proj / "bridge_lighting" / f"{HASH}.json").write_text("{broken")
     logged = []
-    monkeypatch.setattr(runtime.dev_mode, "log_swallowed",
-                        lambda ctx, exc: logged.append((ctx, str(exc))))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc: logged.append((ctx, str(exc))))
     io = FakeIO()
     runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0).attach("iid")
     assert any(ctx == "bridge lighting doc load" for ctx, _ in logged)
@@ -215,8 +219,8 @@ def test_match_shapes_mismatch_warnings_are_logged(proj, monkeypatch):
     _link(d, 5, "bar", {"roughness": 0.1})  # block 5
     lw.save(d, proj / "bridge_lighting" / f"{HASH}.json")
     logged = []
-    monkeypatch.setattr(runtime.dev_mode, "log_swallowed",
-                        lambda ctx, exc: logged.append((ctx, str(exc))))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc: logged.append((ctx, str(exc))))
     io = FakeIO()  # INFO's only mesh is block 3 "floor" -- "5:bar" never matches
     runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0).attach("iid")
     matches = [(ctx, msg) for ctx, msg in logged if ctx == "bridge lighting doc match_shapes"]
@@ -234,8 +238,8 @@ def test_more_than_32_spots_warning_is_logged(proj, monkeypatch):
                                "maps": {"roughness": False, "metalness": False, "normal": False}})
     lw.save(d, proj / "bridge_lighting" / f"{HASH}.json")
     logged = []
-    monkeypatch.setattr(runtime.dev_mode, "log_swallowed",
-                        lambda ctx, exc: logged.append((ctx, str(exc))))
+    swallow_observer.intercept(monkeypatch,
+                               lambda ctx, exc: logged.append((ctx, str(exc))))
     io = FakeIO(info={"source": "/x.nif", "content_hash": HASH, "meshes": matched_meshes})
     runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0).attach("iid")
     too_many = [(ctx, msg) for ctx, msg in logged if ctx == "bridge lighting emitters"]
@@ -793,8 +797,8 @@ def test_quality_change_replans_layers(proj, monkeypatch):
     rt.tick(0.1)
     assert len(last(io, "set_bridge_layer_values")[1]) == 3
     logged = []
-    monkeypatch.setattr(runtime.dev_mode, "log_swallowed",
-                        lambda where, e: logged.append(str(e)))
+    swallow_observer.intercept(monkeypatch,
+                               lambda where, e: logged.append(str(e)))
     io.quality = 0
     io.calls.clear()
     rt.tick(0.1)
@@ -850,11 +854,249 @@ def test_a_failing_replan_push_is_not_retried_every_tick(proj, monkeypatch):
     rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
     rt.attach("iid")
     logged = []
-    monkeypatch.setattr(runtime.dev_mode, "log_swallowed",
-                        lambda where, e: logged.append(where))
+    swallow_observer.intercept(monkeypatch,
+                               lambda where, e: logged.append(where))
     io.fail = True
     io.quality = 2
     for _ in range(5):
         rt.tick(0.016)
     assert io.attempts == 1
     assert logged.count("bridge runtime push") == 1
+
+
+def _projecting_doc():
+    d = ld.empty_doc("x")
+    ld.object_entry(d, 3, "floor")["lights"] = [
+        {"position": [0, 0, 9], "direction": [0, 0, -1], "project": True, "project_soft": 0.5,
+         "project_roll": -45}]
+    return d
+
+
+def test_a_projecting_spot_travels_with_the_spots_in_one_call(proj):
+    d = _projecting_doc()
+    lw.save(d, proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    call = last(io, "set_bridge_spots")
+    assert len(call[1]) == 1                       # the one spot row...
+    assert call[2:] == ("iid", [(0, 0, 0.5, -45)])  # ...and its projection, together
+    assert "set_bridge_spot_projections" not in names(io)   # no second call
+
+
+def test_spots_without_a_projection_are_pushed_as_plain_rows(proj):
+    d = _projecting_doc()
+    d["objects"]["3:floor"]["lights"][0].pop("project")
+    lw.save(d, proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    call = last(io, "set_bridge_spots")
+    assert len(call) == 2 and len(call[1]) == 1    # (name, rows): no extra argument
+
+
+# ── model_reloaded: the editor's Refresh rebuilt the model in place ─────────
+
+def test_model_reloaded_reads_the_identity_again_for_the_next_push(proj):
+    """Which maps exist can change in a refresh: a mesh whose texture gained
+    an `_emissive` map glows as painted from the next push on."""
+    info = {"source": "/x.nif", "content_hash": HASH, "meshes": [
+        {"mesh": 0, "block": 3, "name": "floor", "node_chain": [], "material": 0,
+         "textures": ["a.tga"],
+         "maps": {"roughness": False, "metalness": False, "normal": False,
+                  "emissive": False}}]}
+    io = FakeIO(info)
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0.0, 87.0, 50.0), alert=lambda: 0)
+    rt.attach("iid")
+    from engine.bridge_editor import editing
+    doc = ld.empty_doc("x")
+    doc["materials"][editing.texture_material(doc, "a.tga")]["emission"] = 1.0
+
+    def glow_sources():
+        del io.calls[:]
+        rt.push(doc)
+        rows = [c for c in io.calls if c[0] == "set_bridge_glow"][-1][2]
+        return [row[1] for row in rows]
+
+    unmapped = glow_sources()
+    assert len(unmapped) == 1          # glows from its own texture
+    mapped = {**info, "meshes": [{**info["meshes"][0],
+                                  "maps": {**info["meshes"][0]["maps"], "emissive": True}}]}
+    io.info = mapped
+    assert glow_sources() == unmapped  # the identity is cached per attach
+    rt.model_reloaded()
+    assert glow_sources() != unmapped  # now from the new `_emissive` map
+
+
+def test_model_reloaded_measures_the_geometry_again(proj):
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0.0, 87.0, 50.0), alert=lambda: 0)
+    rt.attach("iid")
+    rt._frame_for(0)
+    rt._frame_for(0)
+    assert names(io).count("bridge_mesh_geometry") == 1
+    rt.model_reloaded()
+    rt._frame_for(0)
+    assert names(io).count("bridge_mesh_geometry") == 2
+
+
+def test_model_reloaded_when_detached_or_failing_never_raises(proj, monkeypatch):
+    class Raising(FakeIO):
+        def model_identity(self, iid):
+            raise RuntimeError("boom")
+
+    rt = runtime.BridgeRuntime(io=FakeIO(), eye=lambda: (0.0, 0.0, 0.0), alert=lambda: 0)
+    rt.model_reloaded()                # detached: nothing to read
+    io = Raising()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0.0, 0.0, 0.0), alert=lambda: 0)
+    rt._iid = "iid"
+    seen = []
+    swallow_observer.intercept(monkeypatch, lambda ctx, exc: seen.append(ctx))
+    rt.model_reloaded()
+    assert seen
+
+
+# ── room colour (spec 2026-12-16): a tint per state beside the room light ───
+
+WHITE = (1.0, 1.0, 1.0)
+
+
+def _coloured_doc():
+    d = ld.empty_doc("x")
+    d["room_colour"] = {"offline": [1.0, 0.1, 0.1]}
+    return d
+
+
+def test_an_offline_colour_tints_only_the_offline_probe(proj):
+    lw.save(_coloured_doc(), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    offline = behaviour.state_index("offline")
+    want = tuple((1.0, 0.1, 0.1) if i == offline else WHITE for i in range(5))
+    assert last(io, "set_bridge_probe_tints") == ("set_bridge_probe_tints", want)
+    assert rt.ambient_tint(offline) == (1.0, 0.1, 0.1)
+    assert rt.ambient_tint(0) is None
+
+
+def test_no_doc_has_no_ambient_tint():
+    rt = runtime.BridgeRuntime(io=FakeIO(), eye=lambda: (0, 0, 0), alert=lambda: 0)
+    assert rt.ambient_tint(3) is None
+
+
+def test_the_same_colours_are_pushed_once_and_requests_no_capture(proj):
+    lw.save(ld.empty_doc("x"), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    io.calls.clear()
+    rt.push(_coloured_doc(), {})
+    rt.push(_coloured_doc(), {})
+    assert names(io).count("set_bridge_probe_tints") == 1
+    assert "request_bridge_probe_capture" not in names(io)
+
+
+def test_a_doc_with_no_colours_pushes_white_after_a_coloured_one(proj):
+    lw.save(_coloured_doc(), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    io.calls.clear()
+    rt.push(ld.empty_doc("x"), {})
+    assert last(io, "set_bridge_probe_tints") == ("set_bridge_probe_tints", (WHITE,) * 5)
+    assert rt.ambient_tint(behaviour.state_index("offline")) is None
+
+
+def test_attach_resets_the_previous_bridges_tints(proj):
+    """A bridge with no hash (or no file) must not keep the last one's colours."""
+    lw.save(_coloured_doc(), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("A")
+    io.info = {"source": "", "content_hash": "", "meshes": []}
+    io.calls.clear()
+    rt.attach("B")
+    assert last(io, "set_bridge_probe_tints") == ("set_bridge_probe_tints", (WHITE,) * 5)
+
+
+# ── Overhead shadow (spec 2026-12-16-bridge-overhead-shadow §5.4): the
+# bridge's strength and its no_shadow objects ride with the rest of its data.
+
+def _shadow_calls(io):
+    return [c for c in io.calls if c[0] == "set_bridge_shadow"]
+
+
+def _shadow_doc():
+    d = ld.empty_doc("x")
+    d["shadow"] = 0.5
+    ld.object_entry(d, 3, "floor")["no_shadow"] = True
+    return d
+
+
+def test_attach_with_a_plain_doc_pushes_the_default_shadow_once(proj):
+    lw.save(ld.empty_doc("x"), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    assert [c for c in _shadow_calls(io) if c[1] is not None] == [
+        ("set_bridge_shadow", "iid", 1.0, [])]
+
+
+def test_the_same_shadow_is_pushed_once(proj):
+    lw.save(ld.empty_doc("x"), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    io.calls.clear()
+    rt.push(ld.empty_doc("x"))
+    assert _shadow_calls(io) == []
+    rt.push(_shadow_doc(), {"3:floor": 0})
+    rt.push(_shadow_doc(), {"3:floor": 0})
+    assert _shadow_calls(io) == [("set_bridge_shadow", "iid", 0.5, [0])]
+
+
+def test_a_shadow_strength_and_a_no_shadow_object_are_pushed(proj):
+    lw.save(_shadow_doc(), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    assert _shadow_calls(io)[-1] == ("set_bridge_shadow", "iid", 0.5, [0])
+
+
+def test_detach_clears_the_shadow(proj):
+    lw.save(_shadow_doc(), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")
+    io.calls.clear()
+    rt.detach()
+    assert _shadow_calls(io) == [("set_bridge_shadow", None, ld.DEFAULT_SHADOW, [])]
+
+
+def test_attach_forgets_the_previous_bridges_shadow(proj):
+    """The same pair on a new attach is pushed again: the clear dropped it."""
+    lw.save(_shadow_doc(), proj / "bridge_lighting" / f"{HASH}.json")
+    io = FakeIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("A")
+    io.calls.clear()
+    rt.attach("B")
+    assert _shadow_calls(io) == [("set_bridge_shadow", None, ld.DEFAULT_SHADOW, []),
+                                 ("set_bridge_shadow", "B", 0.5, [0])]
+
+
+def test_a_raising_shadow_push_stops_nothing_else(proj):
+    class ShadowRaisesIO(FakeIO):
+        def set_bridge_shadow(self, *a):
+            raise RuntimeError("native boom")
+
+    d = ld.empty_doc("x")
+    _link(d, 3, "floor", {"roughness": 0.25})
+    lw.save(d, proj / "bridge_lighting" / f"{HASH}.json")
+    io = ShadowRaisesIO()
+    rt = runtime.BridgeRuntime(io=io, eye=lambda: (0, 0, 0), alert=lambda: 0)
+    rt.attach("iid")       # must not raise
+    rt.push(_shadow_doc())  # must not raise
+    assert ("set_bridge_material_overrides", "iid", [(0, 0.25, -1.0)]) in io.calls
+    assert "set_bridge_spot_colours" in names(io)
+    rt.detach()            # must not raise

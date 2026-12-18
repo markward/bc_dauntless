@@ -74,9 +74,7 @@ struct World {
         store.set_position(i, g, at[0], at[1], at[2]);
         const int64_t h = m.register_row(Kind::Object, i, g, next_id++);
         m.set_i(h, Field::is_ship_class, 1);
-        m.set_i(h, Field::has_real_is_dead, 1);
-        m.set_i(h, Field::has_real_get_shields, 1);
-        m.set_i(h, Field::has_cloak_getter, 1);
+        m.set_i(h, Field::is_damageable, 1);
         m.set_f(h, Field::o_radius, radius);
         m.set_f(h, Field::_scale, 1.0);
         m.set_ref(h, Field::_containing_set, set);
@@ -91,7 +89,7 @@ struct World {
     // box ((0, 0, 0), (4, 4, 4)).
     void shield(int64_t h) {
         const int64_t sh = m.register_row(Kind::Subsystem);
-        m.set_i(sh, Field::has_shields, 1);
+        m.set_floats(sh, Field::_max_shields, {1.0});  // has_shields: sum > 0
         m.set_i(sh, Field::_is_on, 1);
         m.set_ref(h, Field::_shield_subsystem, sh);
         m.set_fv(h, Field::_shield_hull_box_center, {0.0, 0.0, 0.0});
@@ -424,7 +422,7 @@ TEST(BeamBlock, ShipPlanetNearestWins) {
 TEST(BeamBlock, NeedPythonForAStubIsDead) {
     World w;
     const int64_t b = w.add({0.0, 50.0, 0.0});
-    w.m.set_i(b, Field::has_real_is_dead, 0);
+    w.m.set_i(b, Field::is_damageable, 0);
     EXPECT_THROW(w.run(), NeedPython);
 }
 

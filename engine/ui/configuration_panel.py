@@ -55,9 +55,6 @@ VOLUME_MIN = 0
 VOLUME_MAX = 100
 VOLUME_STEP = 5         # arrow keys; the mouse drags in steps of 1
 
-# AI difficulty index (0=Easy, 1=Medium, 2=Hard) — mirrors App.Game_GetDifficulty.
-AI_DIFFICULTY_LABELS = ("Easy", "Medium", "Hard")
-
 # ── Anti-aliasing modes ─────────────────────────────────────────────────────
 # One mutually-exclusive selector replaces the old independent SMAA toggle:
 # SMAA is post-process and MSAA is multisample geometry, and running both
@@ -77,7 +74,6 @@ AA_MSAA_8X = 4
 
 # Indexed by aa_mode. SMAA is not a sample count, hence the second 0.
 AA_MODE_SAMPLES = (0, 0, 2, 4, 8)
-AA_MODE_LABELS = ("Off", "SMAA", "2×", "4×", "8×")
 
 # ── Camera Realism levels ───────────────────────────────────────────────────
 # Off = stock BC look. Medium (the default) = HDR, filmic, motion blur and the
@@ -87,7 +83,6 @@ AA_MODE_LABELS = ("Off", "SMAA", "2×", "4×", "8×")
 CAMERA_REALISM_OFF = 0
 CAMERA_REALISM_MEDIUM = 1
 CAMERA_REALISM_HIGH = 2
-CAMERA_REALISM_LABELS = ("Off", "Medium", "High")
 
 # ── Master toggles ───────────────────────────────────────────────────────────
 # One player-facing row over several renderer appliers. (key, label, appliers),

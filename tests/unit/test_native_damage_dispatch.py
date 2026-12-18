@@ -3,15 +3,19 @@ they hand back to the Python reference (native damage Task 3; spec
 2026-11-02-native-damage §3 goal 4).
 
 With the switch on, combat.apply_hit, DamageableObject.DamageSystem and
-ShipSubsystem._set_condition run the native chain (damage.h) unless a
-class it stands in for was flagged at its first sight (DMG_PYTHON), an
-input cannot be named natively, or -- a condition write or DamageSystem
-only -- an instance attribute shadows a method it stands in for; then the
-reference runs,
-and a fallback leaves nothing changed. With the switch off nothing native
-runs. The bit-exact comparison is
+ShipSubsystem._set_condition run the native chain (damage.h) unless the
+hit's object is no ShipClass (is_ship_class 0) or an input cannot be named
+natively; then the reference runs, and a fallback
+leaves nothing changed. An instance attribute shadowing a method the chain
+stands in for is not obeyed, on a hit or (Stage 3d §4.3, the Appc
+contract; it used to hand back) a condition write or DamageSystem. Before
+configure() every entry raises and nothing native runs (Stage 7a; there is
+no switch). The bit-exact comparison is
 tests/integration/test_native_damage_differential.py.
 """
+from tests.helpers import ship_members
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -29,12 +33,12 @@ from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass, ShipClass_Create
 from engine.appc.subsystems import (HullSubsystem, SensorSubsystem,
                                     ShieldSubsystem, ShipSubsystem)
+from tests.helpers.rowless import forget_row
+from tests.helpers import obj_members  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "combat_apply_hit"),
     reason="native damage bindings not built")
-
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
@@ -54,14 +58,14 @@ def _ship():
     sensor = SensorSubsystem("Sensors")
     sensor.SetMaxCondition(100.0)
     sensor.SetRadius(0.5)
-    sensor._position = TGPoint3(0.0, 1.0, 0.0)
+    _sm.put(sensor, _position=TGPoint3(0.0, 1.0, 0.0))
     ship.SetSensorSubsystem(sensor)
     shields = ShieldSubsystem("Shield Generator")
     shields.SetMaxCondition(100.0)
     for f in range(ShieldSubsystem.NUM_SHIELDS):
         shields.SetMaxShields(f, 100.0)
     ship.SetShieldSubsystem(shields)
-    ship._radius = 3.0
+    obj_members.put(ship, _radius=3.0)
     ship.SetAlertLevel(ShipClass.YELLOW_ALERT)
     return ship
 
@@ -71,18 +75,28 @@ def _hit(ship, damage=50.0):
                      bypass_shields=True)
 
 
-def test_off_nothing_native_runs():
+def test_unconfigured_nothing_native_runs():
+    """Before configure() (here the test-only _unconfigure) every entry
+    raises and nothing native runs: there is no switch-off Python body
+    (Stage 7a §2.4), and reset() keeps the mirror live (§2.3)."""
     ship = _ship()
-    _hit(ship)
-    ship.GetSensorSubsystem().SetCondition(10.0)
-    ship.DamageSystem(ship.GetHull(), 5.0)
+    # Read while the ship has its record: after it a ship's slot getters
+    # refuse (C runtime phase 2 Task 13, ruling T14-1).
+    sensors, hull = ship.GetSensorSubsystem(), ship.GetHull()
+    nc._unconfigure()
+    for call in (lambda: _hit(ship),
+                 lambda: sensors.SetCondition(10.0),
+                 lambda: ship.DamageSystem(hull, 5.0)):
+        with pytest.raises(RuntimeError, match=r"configure\(\) has not run"):
+            call()
     assert nc.damage_counts() == dict.fromkeys(nc.damage_counts(), 0)
-    assert ship.GetHull().GetCondition() == 445.0
+    assert hull.GetCondition() == 500.0
+    assert sensors.GetCondition() == 100.0
 
 
 def test_on_every_entry_point_runs_native():
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     _hit(ship)
     ship.GetSensorSubsystem().SetCondition(10.0)
     ship.DamageSystem(ship.GetHull(), 5.0)
@@ -97,14 +111,14 @@ def test_a_patched_function_is_not_honoured(monkeypatch):
     """A module function the native hit stands in for, patched: the hit
     stays native (spec Part A, phase 6 A3) and the patch is not called."""
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     seen = []
-    weight = combat._splash_weight
+    walk = combat._iter_subsystems
 
     def spy(*a):
         seen.append(a)
-        return weight(*a)
-    monkeypatch.setattr(combat, "_splash_weight", spy)
+        return walk(*a)
+    monkeypatch.setattr(combat, "_iter_subsystems", spy)
     _hit(ship)
     assert not seen and nc.damage_counts()["hits"] == 1
     assert nc.damage_counts()["fallbacks"] == 0
@@ -114,7 +128,7 @@ def test_a_patched_stock_method_is_not_honoured(monkeypatch):
     """A stock-class method the condition chain stands in for, patched: the
     write stays native (Part A, phase 6 A3)."""
     sensor = _ship().GetSensorSubsystem()
-    nc.configure(ON)
+    nc.configure({})
     calls = []
     orig = ShipSubsystem.GetMaxCondition
 
@@ -132,7 +146,7 @@ def test_an_instance_patch_on_the_ship_is_not_honoured():
     ShipClass method the hit stands in for is not obeyed -- the hit stays
     native and the patch is never called."""
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     got = []
     ship.DamageSystem = lambda sub, amt, src=None: got.append(amt)
     _hit(ship, 40.0)
@@ -150,7 +164,7 @@ def test_an_instance_patch_on_a_reachable_subsystem_is_not_honoured(where):
     hull, the shield generator -- is not looked for: the hit stays native
     and never calls it."""
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     sub = {"sensors": ship.GetSensorSubsystem(), "hull": ship.GetHull(),
            "shields": ship.GetShields()}[where]
     got = []
@@ -169,106 +183,99 @@ def test_an_instance_patch_on_a_reachable_subsystem_is_not_honoured(where):
     assert got == [], where
 
 
-def test_apply_hit_hands_back_an_unrepresentable_target():
-    """Representability, kept and now answered by the binding from the
-    mirror (damage.h dmg_target_representable): a ship one of whose
-    subsystems the mirror cannot name (the sensors' row dropped, so the
-    mount order names a freed row) is handed back, counted as a fallback,
-    and the reference does the hit. The shields absorb it all, so the
-    native hit itself would never walk the mount order: only the
-    representability check hands it back."""
+def test_apply_hit_raises_on_an_unrepresentable_target():
+    """Representability, answered by the binding from the mirror (damage.h
+    dmg_target_representable): a ship one of whose subsystems the mirror
+    cannot name (the sensors have no row: row-less via forget_rows (3e Task
+    6)) raises, naming why, with nothing changed -- there is no Python body
+    to hand it to since C runtime phase 2 Task 12. The shields would absorb
+    it all, so only the representability check refuses it."""
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     sensor = ship.GetSensorSubsystem()
-    nc._drop(sensor)
-    assert "_nslot" not in sensor.__dict__
+    forget_row(sensor)
+    assert handle_of(sensor) is None
     faces = _shield_faces(ship)
-    combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
+    with pytest.raises(RuntimeError, match="dmg_target_representable"):
+        combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
     assert nc.damage_counts()["hits"] == 0
-    assert nc.damage_counts()["fallbacks"] == 1
-    assert _shield_faces(ship) != faces             # the reference did it
-    assert ship.GetHull().GetCondition() == 500.0   # all absorbed
+    assert _shield_faces(ship) == faces
+    assert ship.GetHull().GetCondition() == 500.0
 
 
-def test_a_foreign_subsystem_class_runs_the_reference():
+def test_a_foreign_subsystem_class_is_not_honoured():
+    """Stage 3b §4.2 (the Appc contract): a subclass's own
+    GetConditionPercentage is not obeyed; the native chain writes the
+    condition and the watcher reads the stock percentage."""
     class Odd(ShipSubsystem):
         def GetConditionPercentage(self):
             return 0.25
     odd = Odd("odd")
     odd.SetMaxCondition(100.0)
-    nc.configure(ON)
+    nc.configure({})
     odd.GetConditionWatcher()
     odd.SetCondition(80.0)
-    assert odd.GetConditionWatcher()._value == 0.25     # Odd's own reading
-    assert nc.damage_counts()["conditions"] == 0
-    assert nc.damage_counts()["fallbacks"] == 1
+    assert odd.GetConditionWatcher().GetWatchedVariable() == 0.8  # stock
+    assert nc.damage_counts()["conditions"] == 1
+    assert nc.damage_counts()["fallbacks"] == 0
 
 
-def test_a_foreign_watcher_runs_the_reference():
-    class Loud(FloatRangeWatcher):
-        pass
-    sensor = _ship().GetSensorSubsystem()
-    nc.configure(ON)
-    sensor._condition_watcher = Loud(1.0)
-    sensor.SetCondition(30.0)
-    assert sensor._condition_watcher._value == 0.3
-    assert nc.damage_counts()["conditions"] == 0
-
-
-def test_a_fallback_changes_nothing_natively(monkeypatch):
-    """A native call that hands back part-way (here the hull is written,
-    then the walk meets a subsystem the mirror cannot name) leaves the
-    mirror and the queue as they were: the reference then does the hit
-    once, and the audit agrees."""
+def test_a_refused_hit_changes_nothing_natively(monkeypatch):
+    """A hit the native entry refuses (here the walk would meet a subsystem
+    the mirror cannot name: the sensors row-less via forget_rows, 3e Task 6,
+    and the mount order pushed by the engine's own push -- T20 slice 20-G5b
+    deleted the generic combat_set_mount_order this test wrote it with)
+    raises and leaves the mirror and the queue as they were, and the audit
+    agrees (the rollback of a fallback met part-way is damage_test.cc's
+    AFallbackRestoresEveryWriteAndKeepsWhatOutHeld)."""
     ship = _ship()
-    nc.configure(ON)
-    _h.combat_set_mount_order(ship.__dict__["_nslot"],
-                              [nc.REF_UNREPRESENTABLE])
-    _hit(ship, 30.0)
-    # The reference's own DamageSystem calls (hull, sensors) run natively.
+    nc.configure({})
+    forget_row(ship.GetSensorSubsystem())
+    _h.part_push_mount_order(ship)
+    assert nc.REF_UNREPRESENTABLE in _h.combat_dump(
+        handle_of(ship))["mount_order"]
+    with pytest.raises(RuntimeError):
+        _hit(ship, 30.0)
     assert nc.damage_counts() == {"hits": 0, "conditions": 0,
-                                  "damage_systems": 2, "fallbacks": 1}
-    assert ship.GetHull().GetCondition() == 470.0       # once, by Python
+                                  "damage_systems": 0, "fallbacks": 0}
+    assert ship.GetHull().GetCondition() == 500.0
     eq.boundary()
-    nc.push_mount_order(ship)
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+    _h.part_push_mount_order(ship)
 
 
 def test_no_hit_point_runs_the_reference():
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     with pytest.raises(AttributeError):     # the reference's own error
         combat.apply_hit(ship, 10.0, None, None, bypass_shields=True)
     assert nc.damage_counts()["hits"] == 0
 
 
-def test_the_instances_map_is_set_for_the_delivery(monkeypatch):
-    """Ruling R13: the native caller sets the map HIT_PRESENT's delivery
-    presents with."""
+def test_the_native_hit_presents_with_the_ship_rows_instance(monkeypatch):
+    """Ruling R13, since Stage 9+10 Task D5: no map is handed over; the
+    native hit's HIT_PRESENT carries whether its caller gave a map, and its
+    body reads the ship row's obj_iid (the session map's door)."""
     from engine.appc import hit_feedback
+    from tests.helpers.hit_present_spy import observe
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    calls = observe(monkeypatch)
     ship = _ship()
-    nc.configure(ON)
-    instances = {ship: 7}
-    got = []
-    monkeypatch.setattr(hit_feedback, "present",
-                        lambda **kw: got.append(kw["ship_instances"]))
+    nc.configure({})
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None,
-                     ship_instances=instances, bypass_shields=True)
-    hit_feedback.use_instances(None)
+                     ship_instances={ship: 7}, bypass_shields=True)
     eq.boundary()
     assert nc.damage_counts()["hits"] == 1
-    assert got == [None]                # the map in force AT delivery...
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None,
-                     ship_instances=instances, bypass_shields=True)
+                     ship_instances=None, bypass_shields=True)
     eq.boundary()
-    assert got[-1] is instances         # ...which the native hit set
+    assert [kw["ship_instances"] for kw in calls.hits] == [True, False]
+    assert not hasattr(hit_feedback, "use_instances")
 
 
 # ── A class patched after its rows were flagged (final review I-1) ─────────
 #
-# A row carries its class's rules (dmg_class / dmg_ship), computed once per
-# class. The guard watches every class that has been flagged, and the cloak
+# A row carries its class's rules (dmg_class / is_ship_class), computed once
+# per class. The guard watches every class that has been flagged, and the cloak
 # class whose IsCloaking / IsDecloaking cloak_shields_suspended calls: a
 # class whose rules no longer match its cached verdict hands back.
 
@@ -286,7 +293,7 @@ def test_a_subclass_predicate_patched_after_its_rows_is_not_honoured(
     A, phase 6 A3; the final review's probe asked for the opposite while a
     guard existed)."""
     ship = _ship()
-    nc.configure(ON)
+    nc.configure({})
     _hit(ship, 1.0)
     assert nc.damage_counts()["hits"] == 1
     calls = []
@@ -304,7 +311,7 @@ def test_a_subclass_predicate_patched_after_its_rows_is_not_honoured(
 def test_a_condition_write_ignores_a_subclass_patched_after_its_rows(
         monkeypatch):
     sensor = _ship().GetSensorSubsystem()
-    nc.configure(ON)
+    nc.configure({})
     sensor.SetCondition(90.0)
     assert nc.damage_counts()["conditions"] == 1
     monkeypatch.setattr(SensorSubsystem, "IsDisabled", lambda self: 1)
@@ -326,7 +333,7 @@ def test_the_cloak_class_patched_after_the_first_hit_is_not_honoured(
     the mirrored cloak state (Part A, phase 6 A3): the shields still bite."""
     from engine.appc.subsystems import CloakingSubsystem
     ship = _cloaked_ship(CloakingSubsystem("Cloak"))
-    nc.configure(ON)
+    nc.configure({})
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
     assert nc.damage_counts()["hits"] == 1
     faces = _shield_faces(ship)
@@ -335,20 +342,21 @@ def test_the_cloak_class_patched_after_the_first_hit_is_not_honoured(
     assert nc.damage_counts()["hits"] == 2
 
 
-def test_a_cloak_subclass_with_its_own_predicate_runs_the_reference():
-    """A cloak class whose IsCloaking is not the stock one (a mod's) is a
-    class the native hit does not stand in for, from its first row."""
+def test_a_cloak_subclass_with_its_own_predicate_is_not_honoured():
+    """Stage 3b §4.2 (the Appc contract): a cloak class whose IsCloaking is
+    its own (a mod's) is walked as the stock cloak: the hit stays native and
+    reads the mirrored cloak state, so the shields still bite."""
     from engine.appc.subsystems import CloakingSubsystem
 
     class Fading(CloakingSubsystem):
         def IsCloaking(self):
             return 1
     ship = _cloaked_ship(Fading("Cloak"))
-    nc.configure(ON)
+    nc.configure({})
     faces = _shield_faces(ship)
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
-    assert nc.damage_counts()["hits"] == 0
-    assert _shield_faces(ship) == faces
+    assert nc.damage_counts()["hits"] == 1
+    assert _shield_faces(ship) != faces
 
 
 def test_an_instance_patch_on_the_cloak_is_not_honoured():
@@ -359,7 +367,7 @@ def test_an_instance_patch_on_the_cloak_is_not_honoured():
     from engine.appc.subsystems import CloakingSubsystem
     cloak = CloakingSubsystem("Cloak")
     ship = _cloaked_ship(cloak)
-    nc.configure(ON)
+    nc.configure({})
     got = []
     cloak.IsDecloaking = lambda: got.append(1) or 1
     faces = _shield_faces(ship)
@@ -369,12 +377,12 @@ def test_an_instance_patch_on_the_cloak_is_not_honoured():
     assert _shield_faces(ship) != faces
 
 
-def _faces_after_one_hit(env, box):
+def _faces_after_one_hit(box):
     nc.reset()
     eq.reset()
     ship = _ship()
-    ship._shield_hull_box = box
-    nc.configure(env)
+    ship_members.put(ship, _shield_hull_box=box)
+    nc.configure({})
     combat.apply_hit(ship, 10.0, TGPoint3(0.0, 1.0, 0.0), None)
     return _shield_faces(ship)
 
@@ -382,25 +390,15 @@ def _faces_after_one_hit(env, box):
 def test_a_nan_hull_box_half_extent_picks_the_references_face():
     """_hull_box_for rejects only a half-extent <= 0, so a NaN one keeps
     the box (its deltas NaN: the last face); the native face choice reads
-    it the same way (final review M-1)."""
+    it the same way (final review M-1). The reference: the Python damage
+    path's faces (the deleted frozen oracle_apply_hit.py, every native entry
+    refusing), recorded (565eebbce, at 21b02c99b: tests/fixtures/
+    apply_hit_vectors.json.gz, this test's case)."""
+    from tests.helpers import beam_vectors as bv
     box = ((0.0, 0.0, 0.0), (float("nan"), 1.0, 1.0))
-    off = _faces_after_one_hit({}, box)
-    on = _faces_after_one_hit(ON, box)
+    off = bv.unhex(bv.reference("apply_hit", bv.case_name()))
+    on = _faces_after_one_hit(box)
     assert nc.damage_counts()["hits"] == 1
-    assert on == off
+    assert tuple(on) == off
 
 
-@pytest.mark.parametrize("env", ({}, ON), ids=("off", "on"))
-def test_a_subsystem_whose_position_raises_raises_out_of_the_hit(env):
-    """_apply_hit calls each subsystem's GetPosition() unguarded, so one
-    that raises raises out of the hit; the mount order the native hit walks
-    (part_severance._mounted_subsystems) used to skip it, and the native hit
-    went on without it (final review M-2). It now names it
-    REF_UNREPRESENTABLE, and the hit is the reference's."""
-    ship = _ship()
-    sensor = ship.GetSensorSubsystem()
-    sensor.__dict__["_position"] = "not a point"   # GetPosition() raises
-    nc.configure(env)
-    with pytest.raises(AttributeError):
-        _hit(ship)
-    assert nc.damage_counts()["hits"] == 0

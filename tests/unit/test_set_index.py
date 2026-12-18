@@ -5,6 +5,8 @@ did: same objects, same order, a new list each call.
 Spec: docs/superpowers/specs/2026-11-05-phase6-engine-stages-native-design.md
 §4.1; plan docs/superpowers/plans/2026-11-07-phase6-ai-p1-set-index.md.
 """
+from tests.helpers import obj_ids  # noqa: E402
+from _dauntless_host import handle_of, native_set_handle  # noqa: E402 (the native base's handle)
 import ast
 import gc
 import os
@@ -113,7 +115,7 @@ def test_exit_handlers_still_see_the_leaving_object(monkeypatch):
 
     def exited(_dest, _event):
         seen.append((list(s.GetClassObjectList(App.CT_SHIP)),
-                     contact_index.ships_in(s), set_index.ships_in(s)))
+                     _h.set_index_ships(s), _h.set_index_ships(s)))
 
     mod = types.ModuleType("_tsi_exit")
     mod.Exited = exited
@@ -129,22 +131,23 @@ def test_exit_handlers_still_see_the_leaving_object(monkeypatch):
     assert all(o is not ship for o in contacts)
     assert index_contacts == (other,)  # LEAVING hides it from the contact view
     assert all(o is not ship for o in s.GetClassObjectList(App.CT_SHIP))
-    assert all(o is not ship for o in contact_index.ships_in(s))
-    assert set_index.ships_in(s) == (other,)
+    assert all(o is not ship for o in _h.set_index_ships(s))
+    assert _h.set_index_ships(s) == (other,)
 
 
-def test_rock_conversion_moves_buckets():
-    from engine.rocks.rock import RockClass, maybe_become_rock
+def test_rock_conversion_keeps_the_ship_bucket():
+    """A rock is a flag (C runtime phase 2 Task 12): the conversion moves no
+    class bucket; the rock stays a CT_SHIP member."""
+    from engine.rocks.rock import is_rock
     s = SetClass()
     ship = _ship("Asteroid 1")
     s.AddObjectToSet(ship, "Asteroid 1")
     assert s.GetClassObjectList(App.CT_SHIP) == [ship]
-    assert s.GetClassObjectList(RockClass) == []
 
     ship.SetGenus(App.GENUS_ASTEROID)
-    assert maybe_become_rock(ship) is True
+    assert _h.ship_maybe_become_rock(ship) is True
 
-    assert s.GetClassObjectList(RockClass) == [ship]
+    assert is_rock(ship) and type(ship) is ShipClass
     assert s.GetClassObjectList(App.CT_SHIP) == [ship]
 
 
@@ -158,7 +161,7 @@ def _clear_other_holders():
     from engine.core import ids
     hl.reset_mission_state(None)
     contact_index.reset()
-    ids._registry.clear()
+    obj_ids.strong_clear()
     gc.collect()
 
 
@@ -175,7 +178,7 @@ def _populated():
     s.AddObjectToSet(a, "A2")
     s.GetClassObjectList(App.CT_SHIP)
     s.GetClassObjectList(App.CT_OBJECT)
-    set_index.ships_in(s)
+    _h.set_index_ships(s)
     return s, a, b
 
 
@@ -251,9 +254,11 @@ def test_reset_forgets_every_set():
         import _dauntless_host as _h
         from engine.appc import set_index
         from engine.appc.sets import SetClass
-        from engine.appc.ships import ShipClass_Create
+        from engine.appc.ships import ShipClass
         s = SetClass()
-        s.AddObjectToSet(ShipClass_Create("A"), "A")
+        # A bare ship: before configure() a ship has no native record and
+        # ShipClass_Create's slot setters refuse (C runtime phase 2 Task 13).
+        s.AddObjectToSet(ShipClass(), "A")
         assert _h.set_index_tracked()["sets"] >= 1
         set_index.reset()
         t = _h.set_index_tracked()
@@ -286,12 +291,12 @@ def test_set_lists_survive_a_collection_inside_the_binding():
                 s = SetClass()
                 s.AddObjectToSet(x, "x")
                 s._cycle = s  # garbage only to the cycle collector
-                ids._registry.pop(s.GetObjID(), None)
+                _h.ids_strong_pop(s.GetObjID())
             del s
             drain = [[] for _ in range(200)]  # the list freelist, emptied
             gc.set_threshold(1, 10, 10)
             gc.enable()
-            got = set_index.sets_holding(x)
+            got = _h.set_index_sets_holding(x)
             gc.set_threshold(700, 10, 10)
             still = _h.set_index_tracked()["sets"] - base
             assert len(got) <= still, (trial, len(got), still)
@@ -315,19 +320,60 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
         faulthandler.enable()
         import App
         import _dauntless_host as _h
+        from _dauntless_host import native_set_handle
         from App import Nebula
         from engine.appc import set_index  # configures the binding
         from engine.appc.ships import ShipClass
 
-        class FakeSet:
-            pass
+        class FakeSet(_h.NativeBase):
+            # The doors write a set's own read-only member dicts.
+            def __init__(self):
+                self._objects = _h.SetMembers()
+                self._non_torpedo = _h.SetMembers()
 
-        ship = object.__new__(ShipClass)
+        def rec(contact=False, ship=False, target=-1, planet=False):
+            # set_index.record_args' ten values, by hand (no handle).
+            return (contact, ship, target, -1, False, -1, planet, False,
+                    False, False)
+
+        SHIP, NEB = rec(True, True, 7), rec(True)
+        ship = ShipClass.__new__(ShipClass)
         ship._xform = _h.transform_alloc()  # ship_positions reads its position
-        neb = object.__new__(Nebula)
+        # combat_collidables reads GetRadius: the native record's (C
+        # runtime phase 2 Task 8), parked on a bare instance.
+        _h.object_set_members(ship, _radius=2.0, _scale=1.0)
+        neb = Nebula.__new__(Nebula)
         keep = FakeSet()  # a live set the member-returning bindings read
-        _h.set_index_add(keep, "ship", ship, True, 7, -1)
-        _h.set_index_add(keep, "neb", neb, False, -1, -1)
+        _h.set_door_add(keep, "ship", ship, SHIP)
+        _h.set_door_add(keep, "neb", neb, NEB)
+        # Stage 4c Task 4: K2's planet rows read a Set-rowed set's planets
+        # (a set apart, so the rosters above never see the planet).
+        from engine.appc.planet import Planet
+        pkeep = FakeSet()
+        # The step's ship: its containing set is read from its Object row,
+        # which owns it (Stage 7d Task 5). A -2 there reads the keep, as
+        # ObjectClass's OwnedRef does: written through the set doors' own
+        # write (object_set_containing_set) while pkeep has no handle yet,
+        # so the row holds -2 and the keep is pkeep (T20 slice 20-G5b: the
+        # generic combat_set_ref is gone).
+        from engine.appc import native_combat as nc
+        carrier = ShipClass.__new__(ShipClass)
+        ch = _h.combat_register(nc._kind("Object"), py_id=id(carrier))
+        native_set_handle(carrier, ch)
+        _h.object_set_containing_set(carrier, pkeep)
+        assert _h.combat_dump(ch)["_containing_set"] == nc.REF_UNREPRESENTABLE
+        native_set_handle(pkeep, 3 << _h.COMBAT_KIND_SHIFT)  # a Set handle
+        planet = Planet.__new__(Planet)
+        planet._xform = _h.transform_alloc()
+        _h.object_set_members(planet, _radius=3.0, _scale=1.0, _hidden=False)
+        _h.object_set_containing_set(planet, pkeep)
+        _h.set_door_add(pkeep, "planet", planet, rec(planet=True))
+
+        def k2_planets():
+            sets, rows = _h.combat_k2_planets([carrier], None)
+            assert len(rows) == 1, rows
+            return [s for _x, s in sets]
+
         gc.collect()
         base = _h.set_index_tracked()["sets"]
         CALLS = {
@@ -339,18 +385,31 @@ def test_every_object_returning_binding_survives_a_collection_inside_it():
             "nebulae": (lambda: _h.set_index_nebulae(keep), Nebula),
             "targeting": (lambda: _h.set_index_targeting(keep, 7), ShipClass),
             "sets_holding": (lambda: _h.set_index_sets_holding(ship), FakeSet),
-            "hide_all": (lambda: _h.set_index_hide_all(), FakeSet),
+            "hide_all": (lambda: _h.set_index_hide_all()[0], FakeSet),
+            # The Stage 4c rosters walk the pushed set order.
+            "roster_objects": (lambda: [o for o, _hd in
+                                        _h.combat_roster_objects("ships")],
+                               ShipClass),
+            "roster_iter": (lambda: [o for o, _hd in
+                                     _h.combat_roster_iter("non_rock_ships")],
+                            ShipClass),
+            # Stage 4c Task 3: the collision stage's members (this ship
+            # has no handle, so it comes back refused).
+            "collidables": (lambda: _h.combat_collidables()[2], ShipClass),
+            # Stage 4c Task 4: THE BLOCKER's planets (the step's sets).
+            "k2_planets": (k2_planets, FakeSet),
         }
+        _h.set_index_set_order([keep])
         for name, (call, kind) in CALLS.items():
             for trial in range(20):
-                _h.set_index_add(keep, "ship", ship, True, 7, -1)  # re-shown
-                _h.set_index_add(keep, "neb", neb, False, -1, -1)
+                _h.set_door_add(keep, "ship", ship, SHIP)  # re-shown
+                _h.set_door_add(keep, "neb", neb, NEB)
                 gc.collect()
                 gc.disable()
                 for i in range(6):
                     s = FakeSet()
                     s._cycle = s  # garbage only to the cycle collector
-                    _h.set_index_add(s, "x", ship, True, 7, -1)  # visible: changed
+                    _h.set_door_add(s, "x", ship, SHIP)  # visible: changed
                 del s
                 drain = [[] for _ in range(200)]  # the list freelist, emptied
                 gc.set_threshold(1, 10, 10)
@@ -382,11 +441,11 @@ def test_a_set_outliving_reset_mission_state_keeps_its_lists():
     s.AddObjectToSet(t, "Torp")
     ships = s.GetClassObjectList(App.CT_SHIP)
     torps = s.GetClassObjectList(App.CT_TORPEDO)
-    contacts = set_index.ships_in(s)
+    contacts = _h.set_index_ships(s)
     hl.reset_mission_state(None)
     assert s.GetClassObjectList(App.CT_SHIP) == ships == [a, b, a]
     assert s.GetClassObjectList(App.CT_TORPEDO) == torps == [t]
-    assert set_index.ships_in(s) == contacts == (a, b)
+    assert _h.set_index_ships(s) == contacts == (a, b)
 
 
 class _Boom(type):
@@ -432,46 +491,10 @@ def test_a_raising_class_test_leaves_no_half_built_bucket():
         _Boom.bad = None
 
 
-class _Thing:
-    pass
-
-
-class _NotThing:
-    pass
-
-
-class _BoomThing(type):
-    armed = False
-
-    def __instancecheck__(cls, obj):
-        if _BoomThing.armed:
-            raise RuntimeError("class test raised")
-        return type(obj) is _Thing
-
-
-class _PickyThing(metaclass=_BoomThing):
-    pass
-
-
-def test_a_raising_reclassification_leaves_no_stale_bucket_in_any_set():
-    """A class test raising while one set re-tests a reclassified object
-    still re-tests (and so erases) the other sets' buckets: none keeps the
-    object under its old class."""
-    a = _Thing()
-    s1, s2 = SetClass(), SetClass()
-    s1.AddObjectToSet(a, "A")
-    s2.AddObjectToSet(a, "A")
-    assert set_index.class_objects(s1, _PickyThing) == [a]
-    assert set_index.class_objects(s2, _PickyThing) == [a]
-    a.__class__ = _NotThing
-    _BoomThing.armed = True
-    try:
-        with pytest.raises(RuntimeError):
-            _h.set_index_reclassified(a, False)
-    finally:
-        _BoomThing.armed = False
-    assert set_index.class_objects(s1, _PickyThing) == []
-    assert set_index.class_objects(s2, _PickyThing) == []
+# (T20 slice 20-Xb X-6: test_a_raising_reclassification_leaves_no_stale_bucket_
+# in_any_set is retired with the set_index_reclassified binding, deleted with
+# set_index.on_reclassified, its only caller: no class change exists in the
+# engine, so nothing re-tests an object's class once a set holds it.)
 
 
 def test_a_removed_object_is_released():
@@ -487,33 +510,41 @@ def test_a_removed_object_is_released():
     assert [r() for r in refs] == [None, None]
 
 
-def test_audit_flags_a_drift(monkeypatch):
-    s = SetClass()
-    s.SetName("AuditTest")
-    s.AddObjectToSet(_ship("A"), "A")
-    monkeypatch.setenv("DAUNTLESS_SET_INDEX_AUDIT", "1")
-    assert len(s.GetClassObjectList(App.CT_SHIP)) == 1
-    s._objects["Poked"] = _ship("Poked")  # bypasses the door
-    with pytest.raises(AssertionError, match="AuditTest"):
-        s.GetClassObjectList(App.CT_SHIP)
-
-
-def test_audit_flags_a_bypassing_pop(monkeypatch):
-    """A pop around the doors leaves the index holding a borrowed key the set
-    no longer keeps alive: the audit reports the length mismatch BEFORE it
-    reads the index. The CT_SHIP lists alone would still agree here."""
+def test_a_write_around_the_doors_is_refused():
+    """Stage 7d (spec 2026-11-18 section 2.1): `_objects` and `_non_torpedo`
+    are read-only `_h.SetMembers`, written only by the native doors, which
+    write the index in the same call. A Python write around them raises, and
+    the dicts and the index stay in step (the audit that used to catch the
+    drift is gone)."""
     from engine.appc.projectiles import Torpedo
     s = SetClass()
-    s.SetName("AuditPop")
-    s.AddObjectToSet(_ship("A"), "A")
-    torp = Torpedo()
+    a, torp = _ship("A"), Torpedo()
+    s.AddObjectToSet(a, "A")
     s.AddObjectToSet(torp, "Torp")
-    monkeypatch.setenv("DAUNTLESS_SET_INDEX_AUDIT", "1")
-    assert len(s.GetClassObjectList(App.CT_SHIP)) == 1
-    s._objects.pop("Torp")  # bypasses the door; `torp` keeps it alive
-    with pytest.raises(AssertionError, match="AuditPop"):
-        s.GetClassObjectList(App.CT_SHIP)
-    s._objects["Torp"] = torp  # back in step for teardown
+    for members in (s._objects, s._non_torpedo):
+        with pytest.raises(TypeError):
+            members["Poked"] = _ship("Poked")
+        with pytest.raises(TypeError):
+            members.pop("A")
+        with pytest.raises(TypeError):
+            del members["A"]
+        with pytest.raises(TypeError):
+            members.clear()
+    assert list(s._objects.items()) == [("A", a), ("Torp", torp)]
+    assert list(s._non_torpedo.items()) == [("A", a)]
+    assert _h.set_index_entry_count(s) == 2
+    assert s.GetClassObjectList(App.CT_SHIP) == [a]
+
+
+def test_dict_setitem_bypasses_the_type_and_only_the_guard_catches_it():
+    """`dict.__setitem__(s._objects, k, v)` writes a dict subtype directly
+    (platform): the type cannot refuse it, so the writer guard flags it."""
+    src = (
+        "def f(s, k, v):\n"
+        "    dict.__setitem__(s._objects, k, v)\n"
+        "    dict.pop(s._non_torpedo, k)\n"
+    )
+    assert _lines(src) == [(2, "item"), (3, "item")]
 
 
 def test_a_non_string_identifier_is_refused_before_any_change():
@@ -562,9 +593,17 @@ def test_a_set_deleted_by_a_mission_change_still_answers_like_its_dict():
 
 # ── Review Focus 5: one writer of SetClass._objects ──────────────────────────
 
-_MUTATORS = {"pop", "clear", "update", "setdefault", "popitem"}
-_DOORS = {"AddObjectToSet", "RemoveObjectFromSet", "DeleteObjectFromSet"}
-# Rebinding `_objects` is allowed only where SetClass creates it, and in
+# `__init__` too: ``dict.__init__(s._objects, {...})`` runs dict's own
+# init, which merges in C past the read-only type (platform: a subtype's
+# tp_init is not consulted when dict's own descriptor is called), so only
+# this guard can refuse it. An alias (``d = s._objects; dict.pop(d, k)``)
+# is beyond any AST guard: that form stays uncatchable.
+_MUTATORS = {"pop", "clear", "update", "setdefault", "popitem",
+             "__setitem__", "__delitem__", "__ior__", "__init__"}
+# The member dicts: `_objects` and `_non_torpedo` (Stage 7d: both written
+# only by the native doors).
+_NAMES = {"_objects", "_non_torpedo"}
+# Rebinding either is allowed only where SetClass creates them, and in
 # classes that own an UNRELATED attribute of the same name (a list, not a
 # set's dict): (file relative to the project root, class, function).
 _REBIND_ALLOWED = {
@@ -576,14 +615,15 @@ _REBIND_ALLOWED = {
 
 
 def _is_objects(node):
-    """`<x>._objects`, or `<x>.__dict__["_objects"]`."""
+    """`<x>._objects` / `<x>._non_torpedo`, or `<x>.__dict__["_objects"]` /
+    `<x>.__dict__["_non_torpedo"]`."""
     if isinstance(node, ast.Attribute):
-        return node.attr == "_objects"
+        return node.attr in _NAMES
     return (isinstance(node, ast.Subscript)
             and isinstance(node.value, ast.Attribute)
             and node.value.attr == "__dict__"
             and isinstance(node.slice, ast.Constant)
-            and node.slice.value == "_objects")
+            and node.slice.value in _NAMES)
 
 
 def _flat(targets):
@@ -597,9 +637,11 @@ def _flat(targets):
 
 
 def _writes(tree):
-    """(line, class, function, kind) for every mutation of `_objects`:
-    kind "item" (an item written, deleted or a mutator called) or "rebind"
-    (the attribute itself assigned, deleted or set via setattr)."""
+    """(line, class, function, kind) for every mutation of `_objects` or
+    `_non_torpedo`: kind "item" (an item written, deleted, a mutator called
+    on it, or an unbound dict mutator called with it: ``dict.pop(s._objects,
+    k)``, which bypasses the read-only type) or "rebind" (the attribute
+    itself assigned, deleted or set via setattr)."""
     out = []
 
     def visit(node, cls, func):
@@ -621,10 +663,13 @@ def _writes(tree):
             if (isinstance(f, ast.Attribute) and f.attr in _MUTATORS
                     and _is_objects(f.value)):
                 kinds.append("item")
+            elif (isinstance(f, ast.Attribute) and f.attr in _MUTATORS
+                    and node.args and _is_objects(node.args[0])):
+                kinds.append("item")  # dict.<mutator>(<x>._objects, ...)
             named = ((isinstance(f, ast.Name) and f.id in ("setattr", "delattr"))
                      or (isinstance(f, ast.Attribute)
                          and f.attr in ("__setattr__", "__delattr__")))
-            if named and any(isinstance(a, ast.Constant) and a.value == "_objects"
+            if named and any(isinstance(a, ast.Constant) and a.value in _NAMES
                              for a in node.args):
                 kinds.append("rebind")
         for kind in kinds:
@@ -655,19 +700,20 @@ def test_get_class_object_list_does_not_import_the_facade_per_call():
 
 
 def test_objects_dict_has_one_writer():
-    bad, door_hits = [], []
+    """Stage 7d: no Python writes an item of `_objects` or `_non_torpedo` at
+    all (the native doors do), and only SetClass.__init__ binds them."""
+    bad, init_binds = [], []
     for path in _sources():
         rel = path.relative_to(PROJECT_ROOT).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for line, cls, func, kind in _writes(tree):
-            if kind == "item" and rel == "engine/appc/sets.py" and func in _DOORS:
-                door_hits.append(func)
-            elif kind == "rebind" and (rel, cls, func) in _REBIND_ALLOWED:
-                pass
+            if kind == "rebind" and (rel, cls, func) in _REBIND_ALLOWED:
+                if (rel, cls, func) == ("engine/appc/sets.py", "SetClass", "__init__"):
+                    init_binds.append(line)
             else:
                 bad.append(f"{rel}:{line} {cls}.{func} ({kind})")
     assert not bad, "a second write path into SetClass._objects: " + ", ".join(bad)
-    assert set(door_hits) == _DOORS  # the guard still sees the three doors
+    assert len(init_binds) == 2  # the guard still sees both names bound
 
 
 def _lines(src):
@@ -691,6 +737,29 @@ def test_the_writer_guard_catches_each_item_mutation():
     assert _lines(src) == [(n, "item") for n in (2, 3, 4, 5, 6, 7, 8, 10, 11)]
 
 
+def test_the_writer_guard_catches_each_non_torpedo_and_unbound_form():
+    src = (
+        "def f(s, k):\n"
+        "    s._non_torpedo[k] = 1\n"
+        "    del s._non_torpedo[k]\n"
+        "    s._non_torpedo.pop(k)\n"
+        "    s.__dict__['_non_torpedo'][k] = 1\n"
+        "    s._objects.__setitem__(k, 1)\n"
+        "    s._non_torpedo.__delitem__(k)\n"
+        "    dict.__setitem__(s._objects, k, 1)\n"
+        "    dict.__delitem__(s.__dict__['_objects'], k)\n"
+        "    dict.pop(s._objects, k)\n"
+        "    dict.update(s._non_torpedo, {})\n"
+        "    dict.clear(s._objects)\n"
+        "    dict.__ior__(s._objects, {})\n"
+        "    dict.__init__(s._objects, {})\n"
+        "    s._non_torpedo.__init__(k=1)\n"
+        "    dict.get(s._objects, k)\n"
+        "    dict.pop(other, k)\n"
+    )
+    assert _lines(src) == [(n, "item") for n in range(2, 16)]
+
+
 def test_the_writer_guard_catches_each_rebind():
     src = (
         "def f(s, d):\n"
@@ -708,6 +777,19 @@ def test_the_writer_guard_catches_each_rebind():
         "    getattr(s, '_objects')\n"
     )
     assert _lines(src) == [(n, "rebind") for n in range(2, 12)]
+
+
+def test_the_writer_guard_catches_each_non_torpedo_rebind():
+    src = (
+        "def f(s, d):\n"
+        "    s._non_torpedo = {}\n"
+        "    s._non_torpedo |= d\n"
+        "    setattr(s, '_non_torpedo', {})\n"
+        "    s.__dict__['_non_torpedo'] = {}\n"
+        "    del s._non_torpedo\n"
+        "    x = s._non_torpedo\n"
+    )
+    assert _lines(src) == [(n, "rebind") for n in range(2, 7)]
 
 
 def test_the_writer_guard_allows_only_the_listed_rebinds():
@@ -749,16 +831,26 @@ def test_push_set_members_sees_the_same_lists_at_the_same_points(monkeypatch):
     """The native combat mirror holds each set's ship and nebula lists. Which
     door pushes them, in which order, and what lists they carry, was recorded
     from contact_index's own buckets before they moved onto the set index;
-    the move must not change a single entry."""
+    the move must not change a single entry. Since Stage 7d Task 3 the door
+    writes the Set row itself and `set_index._push` (the contact mark) is
+    the follow-up at the same points: the spy sits there, and the row it
+    sees is the one the door wrote."""
     from engine.appc import native_combat
     from engine.appc.projectiles import Torpedo
     seen = []
-    real = native_combat.push_set_members
+    real = set_index._push
+
+    def ids(objs):
+        return [-2 if handle_of(o) is None else handle_of(o) for o in objs]
 
     def spy(pSet):
-        seen.append((pSet.GetName(),
-                     [o.GetName() for o in contact_index.ships_in(pSet)],
-                     [o.GetName() for o in contact_index.nebulae_in(pSet)]))
+        ships = _h.set_index_ships(pSet)
+        nebulae = _h.set_index_nebulae(pSet)
+        seen.append((pSet.GetName(), [o.GetName() for o in ships],
+                     [o.GetName() for o in nebulae]))
+        if handle_of(pSet) is not None:
+            row = _h.combat_dump(handle_of(pSet))
+            assert (row["ships"], row["nebulae"]) == (ids(ships), ids(nebulae))
         return real(pSet)
 
     pSet = SetClass()
@@ -768,7 +860,12 @@ def test_push_set_members_sees_the_same_lists_at_the_same_points(monkeypatch):
     a, b, c = _ship("A"), _ship("B"), _ship("C")
     neb = App.MetaNebula_Create(0.6, 0.35, 0.72, 145.0, 10.5, "i.tga", "e.tga")
     neb.SetName("Neb")
-    monkeypatch.setattr(native_combat, "push_set_members", spy)
+    monkeypatch.setattr(set_index, "_push", spy)
+    # No main-thread round trip: the doors write the row in C, never
+    # through the binding a Set's registration calls (T20 slice 20-I3b:
+    # the deleted native_combat.push_set_members' one call).
+    monkeypatch.setattr(_h, "set_index_write_contacts",
+                        lambda pSet: pytest.fail("a main-thread round trip"))
 
     pSet.AddObjectToSet(a, "A")
     seen.append("--nebula")
@@ -802,8 +899,8 @@ def test_drift_case_an_overwritten_identifier_drops_the_old_ship():
     old, new = _ship("Old"), _ship("New")
     s.AddObjectToSet(old, "Slot")
     s.AddObjectToSet(new, "Slot")
-    assert contact_index.ships_in(s) == (new,)
-    assert contact_index.sets_holding(old) == []
+    assert _h.set_index_ships(s) == (new,)
+    assert _h.set_index_sets_holding(old) == []
 
 
 def test_drift_case_an_object_under_a_second_identifier_stays_listed():
@@ -814,10 +911,10 @@ def test_drift_case_an_object_under_a_second_identifier_stays_listed():
     s.AddObjectToSet(a, "One")
     s.AddObjectToSet(a, "Two")
     s.RemoveObjectFromSet("One")
-    assert contact_index.ships_in(s) == (a,)
-    assert contact_index.sets_holding(a) == [s]
+    assert _h.set_index_ships(s) == (a,)
+    assert _h.set_index_sets_holding(a) == [s]
     s.RemoveObjectFromSet("Two")
-    assert contact_index.ships_in(s) == ()
+    assert _h.set_index_ships(s) == ()
 
 
 def test_drift_case_a_hidden_entry_shown_again_keeps_its_slot():
@@ -831,7 +928,7 @@ def test_drift_case_a_hidden_entry_shown_again_keeps_its_slot():
     contact_index.forget_set(s)
     s.AddObjectToSet(x, "X")
     s.AddObjectToSet(y, "Y")  # re-added under its old name: an overwrite
-    assert contact_index.ships_in(s) == (y, x)
+    assert _h.set_index_ships(s) == (y, x)
     assert s.GetClassObjectList(App.CT_SHIP) == [y, x]
 
 
@@ -841,15 +938,752 @@ def test_reset_and_forget_hide_the_view_but_not_the_class_lists():
     s.AddObjectToSet(a, "A")
     t.AddObjectToSet(b, "B")
     contact_index.forget_set(s)
-    assert contact_index.ships_in(s) == ()
-    assert contact_index.ships_in(t) == (b,)
+    assert _h.set_index_ships(s) == ()
+    assert _h.set_index_ships(t) == (b,)
     contact_index.reset()
-    assert contact_index.ships_in(t) == ()
+    assert _h.set_index_ships(t) == ()
     assert s.GetClassObjectList(App.CT_SHIP) == [a]
     assert t.GetClassObjectList(App.CT_SHIP) == [b]
     c = _ship("C")
     s.AddObjectToSet(c, "C")
-    assert contact_index.ships_in(s) == (c,)
+    assert _h.set_index_ships(s) == (c,)
     t.RemoveObjectFromSet("B")  # a hidden entry: nothing to change
-    assert contact_index.ships_in(t) == ()
+    assert _h.set_index_ships(t) == ()
     assert t.GetClassObjectList(App.CT_SHIP) == []
+
+
+# ── The set order and the rock flag (native App layer Stage 3c, Task 7) ─────
+
+def _order():
+    return [id(s) for s in _h.set_index_set_order_now()]
+
+
+def _values():
+    return [id(s) for s in App.g_kSetManager._sets.values()]
+
+
+def test_set_order_follows_every_write_of_the_managers_dict(monkeypatch):
+    """g_kSetManager._sets' values, in order with multiplicity, reach the
+    native rosters on every kind of write: the manager's methods, direct
+    dict writes (tests and host_loop write it directly), and a whole new
+    dict assigned (a monkeypatch); a SetManager that is not the current one
+    pushes nothing."""
+    from engine.appc.sets import SetManager
+    sets = App.g_kSetManager._sets
+    saved = dict(sets)
+    try:
+        sets.clear()
+        assert _order() == []
+        a, b, c = SetClass(), SetClass(), SetClass()
+        writes = [
+            lambda: App.g_kSetManager.AddSet(a, "A"),
+            lambda: sets.__setitem__("B", b),
+            lambda: sets.setdefault("C", c),
+            lambda: sets.__setitem__("A", a),   # an overwrite keeps its slot
+            lambda: sets.pop("B"),
+            lambda: sets.__setitem__("B", b),   # popped, re-added: the end
+            lambda: sets.__setitem__("A2", a),  # one set under two names
+            lambda: sets.__delitem__("A2"),
+            lambda: App.g_kSetManager.DeleteSet("C"),
+            lambda: App.g_kSetManager.RemoveSet("B"),
+            lambda: sets.update({"D": c, "B": b}),
+            lambda: sets.__ior__({"E": a}),
+            lambda: sets.popitem(),
+        ]
+        for i, write in enumerate(writes):
+            write()
+            assert _order() == _values(), i
+        assert _values() == [id(a), id(c), id(b)]
+        sets.clear()
+        assert _order() == []
+        sets.update({"A": a, "C": c, "B": b})
+        other = SetManager()
+        other.AddSet(SetClass(), "Elsewhere")
+        assert _order() == _values()        # not the current manager
+        monkeypatch.setattr(App.g_kSetManager, "_sets", {"Z": c})
+        assert _order() == [id(c)]
+        App.g_kSetManager._sets["Y"] = b    # the wrapped dict pushes too
+        assert _order() == [id(c), id(b)]
+        monkeypatch.undo()
+        assert App.g_kSetManager._sets is sets
+        assert _order() == _values()
+    finally:
+        sets.clear()
+        sets.update(saved)
+    assert _order() == _values()
+
+
+def test_rock_flag_at_add_and_reclassify():
+    """The index's rock flag (the native rosters' rock test) is
+    the object record's rock flag at add, and after the flag's writer."""
+    from engine.rocks.rock import RockClass_Create
+    sets = App.g_kSetManager._sets
+    saved = dict(sets)
+    try:
+        sets.clear()
+        s = SetClass()
+        sets["R"] = s
+        rock = RockClass_Create(1.0, name="Rock")
+        ship = _ship("Turned")
+        s.AddObjectToSet(rock, "Rock")
+        s.AddObjectToSet(ship, "Turned")
+        assert [o for o, _h_ in _h.combat_roster("ships")] == [rock, ship]
+        assert [o for o, _h_ in _h.combat_roster("non_rock_ships")] == [ship]
+        _h._test_set_rock(ship, True)
+        assert [o for o, _h_ in _h.combat_roster("non_rock_ships")] == []
+        _h._test_set_rock(ship, False)
+        assert [o for o, _h_ in _h.combat_roster("non_rock_ships")] == [ship]
+    finally:
+        sets.clear()
+        sets.update(saved)
+
+
+def test_set_order_push_survives_a_swapped_app_module(monkeypatch):
+    """A write of the current manager's dict while sys.modules["App"] is
+    swapped (hardpoint_override_writer.record_fn records against a stand-in)
+    still pushes: the manager is registered, not looked up through the
+    module (Task 7 review item)."""
+    import sys
+    import types
+    sets = App.g_kSetManager._sets
+    saved = dict(sets)
+    real_app = sys.modules["App"]
+    try:
+        sets.clear()
+        a = SetClass()
+        monkeypatch.setitem(sys.modules, "App", types.ModuleType("App"))
+        sets["A"] = a
+        monkeypatch.setitem(sys.modules, "App", real_app)
+        assert _order() == [id(a)]
+    finally:
+        sys.modules["App"] = real_app
+        sets.clear()
+        sets.update(saved)
+
+
+def test_replacing_the_current_manager_pushes_its_order(monkeypatch):
+    """Replacing App.g_kSetManager is seen at the next stage
+    (sets.current_manager_sync, the first call of every stage that reads the
+    native roster): the new manager's order is pushed whole, and a write to
+    the old manager's dict no longer pushes."""
+    from engine.appc import sets as sets_mod
+    from engine.appc.sets import SetManager
+    old = App.g_kSetManager
+    saved = dict(old._sets)
+    try:
+        a, b = SetClass(), SetClass()
+        new = SetManager()
+        new._sets["N1"] = a
+        new._sets["N2"] = b
+        monkeypatch.setattr(App, "g_kSetManager", new)
+        sets_mod.current_manager_sync()
+        assert _order() == [id(a), id(b)]
+        old._sets["Old"] = SetClass()
+        assert _order() == [id(a), id(b)]
+        new._sets["N3"] = a
+        assert _order() == [id(a), id(b), id(a)]
+        monkeypatch.undo()
+        sets_mod.current_manager_sync()
+        assert _order() == [id(s) for s in old._sets.values()]
+    finally:
+        old._sets.pop("Old", None)
+        sets_mod.register_current_manager(old)
+        old._sets.clear()
+        old._sets.update(saved)
+
+
+# ── Stage 4c rosters: planet / sun / delete-me flags and roster kinds ───────
+# Spec docs/superpowers/specs/2026-11-15-native-app-stage4c-rosters-design.md
+# (R1: each roster equals the Python walk it replaces, in order and
+# multiplicity; R2: a lazy roster skips a collected ship). Each kind is
+# compared with the Python scan it stands for:
+#   ships / non_rock_ships / rocks  ship_iter.iter_ships, rosters'
+#                                   iter_non_rock_ships / iter_rocks
+#   collidables     tests/helpers/collision_diff.iter_collidables' class filter, BEFORE its
+#                   GetRadius() > 0 filter (the radius is read per row by
+#                   the consumer, Task 3) and without the debris-chunk tail
+#   planets         the K2 planet walk's class filter (isinstance Planet,
+#                   a Sun included; tests/fixtures/k2_planets_vectors.json)
+#   planets_no_sun  isinstance Planet and not Sun
+#   delete_me       host_loop._process_object_deletions' selection
+#                   (``obj.__dict__.get("_delete_me", False)``), member order
+
+import random
+
+_KINDS = ("ships", "non_rock_ships", "rocks", "planets", "planets_no_sun",
+          "collidables", "delete_me")
+# The kinds the lazy iterator serves (fix round 1 ruling): a member that
+# left every set is admitted on its snapshot's flags, exact only for the
+# ship and rock flags.
+_SHIP_KINDS = ("ships", "non_rock_ships", "rocks")
+
+
+def _admits(kind, obj):
+    """The class filter of the Python scan `kind` stands for, read now."""
+    from engine.appc.planet import Planet, Sun
+    from engine.rocks.rock import is_rock
+    if kind == "ships":
+        return isinstance(obj, ShipClass)
+    if kind == "non_rock_ships":
+        return isinstance(obj, ShipClass) and not is_rock(obj)
+    if kind == "rocks":
+        return isinstance(obj, ShipClass) and is_rock(obj)
+    if kind == "planets":
+        return isinstance(obj, Planet)
+    if kind == "planets_no_sun":
+        return isinstance(obj, Planet) and not isinstance(obj, Sun)
+    if kind == "collidables":
+        return isinstance(obj, (ShipClass, Planet))
+    if kind == "delete_me":
+        return bool(_h.object_delete_me(obj))
+    raise AssertionError(kind)
+
+
+def _python_scan(kind):
+    """The Python walk `kind` replaces, whole (no Python between members)."""
+    from engine.appc import ship_iter
+    from tests.helpers import rosters
+    if kind == "ships":
+        return list(ship_iter.iter_ships())
+    if kind == "non_rock_ships":
+        return list(rosters.iter_non_rock_ships())
+    if kind == "rocks":
+        return list(rosters.iter_rocks())
+    if kind == "delete_me":
+        # host_loop._process_object_deletions' doomed lists, set by set.
+        out = []
+        for pSet in list(App.g_kSetManager._sets.values()):
+            objs = getattr(pSet, "_objects", None)
+            if not objs:
+                continue
+            out.extend(obj for _name, obj in list(objs.items())
+                       if _h.object_delete_me(obj))
+        return out
+    # iter_collidables / the K2 planet walk: every set in _sets order, each
+    # set's _objects in slot order, the class filter.
+    return [obj for pSet in App.g_kSetManager._sets.values()
+            for obj in ship_iter.iter_set_objects(pSet) if _admits(kind, obj)]
+
+
+def _python_gen(kind):
+    """`kind`'s walk as a generator (Python runs between members): the
+    iter_ships shape, the set order snapshotted at the first next(), each
+    set's members when the walk reaches it, the class test when it reaches
+    the member."""
+    from engine.appc import ship_iter
+    from tests.helpers import rosters
+    if kind == "ships":
+        return ship_iter.iter_ships()
+    if kind == "non_rock_ships":
+        return rosters.iter_non_rock_ships()
+    if kind == "rocks":
+        return rosters.iter_rocks()
+
+    def gen():
+        for _name, pSet in list(App.g_kSetManager._sets.items()):
+            for obj in ship_iter.iter_set_objects(pSet):
+                if _admits(kind, obj):
+                    yield obj
+    return gen()
+
+
+def _assert_roster(kind, where=""):
+    want = _python_scan(kind)
+    got = _h.combat_roster_objects(kind)
+    assert [id(o) for o, _hd in got] == [id(o) for o in want], (kind, where)
+    assert ([hd for _o, hd in got]
+            == [set_index._handle(o) for o in want]), (kind, where)
+
+
+def _assert_all_rosters(where=""):
+    for kind in _KINDS:
+        _assert_roster(kind, where)
+
+
+@pytest.fixture
+def _own_sets():
+    """g_kSetManager._sets emptied for the test and restored after."""
+    sets = App.g_kSetManager._sets
+    saved = dict(sets)
+    sets.clear()
+    try:
+        yield sets
+    finally:
+        sets.clear()
+        sets.update(saved)
+
+
+class _World:
+    """A seeded scene and the door ops the differential draws from."""
+
+    MAKERS = ("ship", "ship", "ship", "rock", "rock", "planet", "sun",
+              "torpedo", "stub", "waypoint")
+
+    def __init__(self, seed):
+        self.rng = random.Random(seed)
+        self.sets = []      # every set made (some may be out of _sets)
+        self.pool = []      # every object made: kept alive (R2 is its own test)
+        self.n = 0
+        for _ in range(3):
+            self.new_set()
+
+    def fresh(self, stem):
+        self.n += 1
+        return "%s%d" % (stem, self.n)
+
+    def new_set(self):
+        s = SetClass()
+        name = self.fresh("Set")
+        s.SetName(name)
+        App.g_kSetManager._sets[name] = s
+        self.sets.append(s)
+        return s
+
+    def make(self):
+        from engine.appc.placement import Waypoint
+        from engine.appc.planet import Planet_Create, Sun_Create
+        from engine.appc.projectiles import Torpedo
+        from engine.rocks.rock import RockClass_Create
+        what = self.rng.choice(self.MAKERS)
+        name = self.fresh(what)
+        if what == "ship":
+            obj = _ship(name)
+        elif what == "rock":
+            obj = RockClass_Create(1.0, name=name)
+        elif what == "planet":
+            obj = Planet_Create(10.0, "")
+        elif what == "sun":
+            obj = Sun_Create(10.0, 10.0, 5.0)
+        elif what == "torpedo":
+            obj = Torpedo()
+        elif what == "stub":
+            obj = App._NamedStub(name)
+        else:
+            obj = Waypoint()
+        self.pool.append(obj)
+        return obj
+
+    def held(self):
+        """(set, identifier) for every entry of every set made."""
+        return [(s, k) for s in self.sets for k in list(s._objects)]
+
+    def holders(self, obj):
+        return [s for s in self.sets
+                if any(o is obj for o in s._objects.values())]
+
+    def held_ids(self):
+        return {id(o) for s in self.sets for o in s._objects.values()}
+
+    def op(self, exclude_reclassify=()):
+        """One random door op; returns its name (for failure messages)."""
+        from engine.rocks.rock import is_rock
+        rng = self.rng
+        held = self.held()
+        name = rng.choice(("add", "add", "add", "overwrite", "readd", "remove",
+                           "delete", "second_name", "reclassify", "order",
+                           "delete_me"))
+        if name in ("overwrite", "readd", "remove", "delete") and not held:
+            name = "add"
+        if name == "add":
+            rng.choice(self.sets).AddObjectToSet(self.make(), self.fresh("id"))
+        elif name == "overwrite":
+            s, ident = rng.choice(held)
+            obj = rng.choice(self.pool) if rng.random() < 0.5 else self.make()
+            s.AddObjectToSet(obj, ident)
+        elif name == "readd":
+            s, ident = rng.choice(held)
+            obj = s._objects[ident]
+            s.RemoveObjectFromSet(ident)
+            s.AddObjectToSet(obj, ident)   # popped, re-added: the end
+        elif name == "remove":
+            s, ident = rng.choice(held)
+            s.RemoveObjectFromSet(ident)
+        elif name == "delete":
+            s, ident = rng.choice(held)
+            s.DeleteObjectFromSet(ident)
+        elif name == "second_name":
+            members = [o for s, k in held for o in (s._objects[k],)]
+            if members:
+                rng.choice(self.sets).AddObjectToSet(rng.choice(members),
+                                                     self.fresh("alias"))
+        elif name == "reclassify":
+            # The rock flag (rocks_native.h THE FLAG; the deleted
+            # RockClass swap's stand-in), both directions, as the existing
+            # flag test.
+            cands = [o for o in self.pool
+                     if type(o) is ShipClass and self.holders(o)
+                     and id(o) not in exclude_reclassify]
+            if cands:
+                o = rng.choice(cands)
+                _h._test_set_rock(o, not is_rock(o))
+        elif name == "order":
+            sets = App.g_kSetManager._sets
+            how = rng.choice(("move_last", "alias", "drop", "new", "back"))
+            names = list(sets)
+            if how == "move_last" and names:
+                k = rng.choice(names)
+                sets[k] = sets.pop(k)
+            elif how == "alias" and names:
+                sets[self.fresh("SetAlias")] = sets[rng.choice(names)]
+            elif how == "drop" and names:
+                del sets[rng.choice(names)]
+            elif how == "new":
+                self.new_set()
+            else:
+                out = [s for s in self.sets
+                       if not any(v is s for v in sets.values())]
+                if out:
+                    s = rng.choice(out)
+                    sets[s.GetName()] = s
+        else:  # delete_me
+            objs = [o for o in self.pool if hasattr(type(o), "SetDeleteMe")]
+            if objs:
+                rng.choice(objs).SetDeleteMe(rng.choice((0, 1)))
+        return name
+
+
+def test_planet_sun_and_delete_me_flags_at_the_doors(_own_sets):
+    """is_planet / is_sun are pushed at add (isinstance Planet / Sun, decided
+    at the door), delete_me at add (the object's ``_delete_me``) and by
+    SetDeleteMe, which still writes the attribute it always did."""
+    from engine.appc.planet import Planet_Create, Sun_Create
+    s = SetClass()
+    _own_sets["S"] = s
+    planet = Planet_Create(10.0, "")
+    sun = Sun_Create(10.0, 10.0, 5.0)
+    ship = _ship("Ship")
+    for obj, ident in ((ship, "Ship"), (planet, "Planet"), (sun, "Sun")):
+        s.AddObjectToSet(obj, ident)
+    assert [o for o, _ in _h.combat_roster_objects("planets")] == [planet, sun]
+    assert ([o for o, _ in _h.combat_roster_objects("planets_no_sun")]
+            == [planet])
+    assert ([o for o, _ in _h.combat_roster_objects("collidables")]
+            == [ship, planet, sun])
+    assert _h.combat_roster_objects("delete_me") == []
+    sun.SetDeleteMe(1)
+    assert _h.object_delete_me(sun) is True
+    ship.SetDeleteMe(1)
+    assert [o for o, _ in _h.combat_roster_objects("delete_me")] == [ship, sun]
+    ship.SetDeleteMe(0)
+    assert [o for o, _ in _h.combat_roster_objects("delete_me")] == [sun]
+    # Flagged while no set held it: the door reads it.
+    s.RemoveObjectFromSet("Planet")
+    planet.SetDeleteMe(1)
+    s.AddObjectToSet(planet, "Planet")
+    assert ([o for o, _ in _h.combat_roster_objects("delete_me")]
+            == [sun, planet])
+    _assert_all_rosters()
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_door_op_differential(_own_sets, seed):
+    """Seeded door ops (add, overwrite, re-add, remove, delete, a member
+    under a second name, rock reclassification, _sets order writes,
+    SetDeleteMe) over ships, rocks, planets, suns, torpedoes, waypoints and
+    _NamedStubs: after every op each roster kind equals its Python scan,
+    objects and handles (R1)."""
+    world = _World(seed)
+    ops, nonempty = set(), set()
+    reads_with_a_stub_held = 0
+    for step in range(160):
+        op = world.op()
+        ops.add(op)
+        _assert_all_rosters((seed, step, op))
+        nonempty.update(k for k in _KINDS if _h.combat_roster_objects(k))
+        if any(isinstance(o, App._NamedStub)
+               for s in App.g_kSetManager._sets.values()
+               for o in s._objects.values()):
+            reads_with_a_stub_held += 1
+    # The scene reached every case it claims to, a _NamedStub member among
+    # them while the rosters were read.
+    assert ops == {"add", "overwrite", "readd", "remove", "delete",
+                   "second_name", "reclassify", "order", "delete_me"}
+    assert nonempty == set(_KINDS)
+    assert reads_with_a_stub_held > 0
+
+
+def test_collidables_then_the_radius_filter_is_iter_collidables(_own_sets):
+    """The Collidables roster with the consumer's GetRadius() > 0 read per
+    row is iter_collidables' member part (Task 3's contract)."""
+    from engine.appc import collisions, debris_chunk
+    world = _World(99)
+    for _ in range(80):
+        world.op()
+    zeroed = _h.combat_roster_objects("collidables")[0][0]
+    zeroed.SetRadius(0.0)               # the radius filter has work to do
+    chunks = list(debris_chunk.live())
+    from tests.helpers import collision_diff
+    members = list(collision_diff.iter_collidables())
+    members = members[:len(members) - len(chunks)]
+    got = [o for o, _hd in _h.combat_roster_objects("collidables")
+           if o.GetRadius() > 0.0]
+    assert [id(o) for o in got] == [id(o) for o in members]
+    assert all(o is not zeroed for o in got)
+
+
+def test_review_focus_1_two_identifiers_list_twice_in_every_roster(_own_sets):
+    """An object under two identifiers (one set, and across two sets) is
+    listed once per entry in every roster, as the Python walk lists it."""
+    from engine.appc.planet import Planet_Create
+    from engine.rocks.rock import RockClass_Create
+    a, b = SetClass(), SetClass()
+    _own_sets["A"] = a
+    _own_sets["B"] = b
+    ship = _ship("Twice")
+    rock = RockClass_Create(1.0, name="RockTwice")
+    planet = Planet_Create(10.0, "")
+    for obj, ident in ((ship, "Twice"), (rock, "RockTwice"), (planet, "P")):
+        a.AddObjectToSet(obj, ident)
+        a.AddObjectToSet(obj, ident + " again")
+        b.AddObjectToSet(obj, ident + " elsewhere")
+    ship.SetDeleteMe(1)
+    _assert_all_rosters()
+    assert ([o for o, _ in _h.combat_roster_objects("ships")]
+            == [ship, ship, rock, rock, ship, rock])
+    assert [o for o, _ in _h.combat_roster_objects("planets")] == [planet] * 3
+    assert [o for o, _ in _h.combat_roster_objects("delete_me")] == [ship] * 3
+
+
+def test_review_focus_2_a_reclassified_rock_moves_between_rosters(_own_sets):
+    """A ship made a rock (the rock flag's writer) mid-session moves
+    between the ships / non-rock / rock rosters and stays a collidable, in
+    its slot."""
+    s = SetClass()
+    _own_sets["S"] = s
+    first, turned, last = _ship("First"), _ship("Turned"), _ship("Last")
+    for o in (first, turned, last):
+        s.AddObjectToSet(o, o.GetName())
+
+    def names(kind):
+        return [o.GetName() for o, _ in _h.combat_roster_objects(kind)]
+
+    assert names("non_rock_ships") == ["First", "Turned", "Last"]
+    _h._test_set_rock(turned, True)
+    _assert_all_rosters()
+    assert names("non_rock_ships") == ["First", "Last"]
+    assert names("rocks") == ["Turned"]
+    assert names("ships") == ["First", "Turned", "Last"]
+    assert names("collidables") == ["First", "Turned", "Last"]
+    _h._test_set_rock(turned, False)
+    _assert_all_rosters()
+    assert names("rocks") == []
+    assert names("non_rock_ships") == ["First", "Turned", "Last"]
+
+
+def _lockstep(kind, world, stats, exclude):
+    """Walk `kind`'s lazy native roster beside its Python generator, one
+    member at a time, random door ops between two members: equal step by
+    step, objects and handles. Every ship in the scene has a row, and the
+    pool keeps every object alive, so nothing is passed over."""
+    py = _python_gen(kind)
+    nat = _h.combat_roster_iter(kind)
+    end = object()
+    ops = []
+    while True:
+        a = next(py, end)
+        b = next(nat, end)
+        assert a is (end if b is end else b[0]), (kind, ops)
+        if a is end:
+            break
+        assert b[1] == set_index._handle(a), (kind, ops)
+        stats["yields"] += 1
+        if not world.holders(a):
+            stats["gone_yields"] += 1   # found through the registry
+        if len(ops) < 60:
+            for _ in range(2):
+                # An object that left every set keeps its snapshot's flags
+                # (the rosters' documented rule): it is not reclassified.
+                held = world.held_ids()
+                exclude.update(id(o) for o in world.pool if id(o) not in held)
+                ops.append(world.op(exclude_reclassify=exclude))
+    assert nat.passed_row_less() == 0, (kind, ops)
+    stats["ops"] += len(ops)
+
+
+def test_lazy_roster_follows_the_generator_with_python_mid_walk(_own_sets):
+    """Review Focus 3: a walk that runs Python between members follows the
+    generator's snapshot-when-reached rule, for every ship kind (the lazy
+    iterator's), under random door ops run between two members (a member
+    added or removed in the set being walked, in a set not reached yet,
+    reclassified before it is reached, flagged SetDeleteMe, the set order
+    rewritten), seeded."""
+    stats = dict(yields=0, gone_yields=0, ops=0)
+    for seed in range(6):
+        world = _World(1000 + seed)
+        for _ in range(80):
+            world.op()
+        exclude = set()
+        for kind in _SHIP_KINDS:
+            _lockstep(kind, world, stats, exclude)
+            _assert_all_rosters((seed, kind))
+    # The walks reached the cases they claim to.
+    assert stats["yields"] > 300, stats
+    assert stats["gone_yields"] > 0, stats
+
+
+def test_review_focus_3_named_mid_walk_cases(_own_sets):
+    """The snapshot-when-reached rule, case by case, for the lazy roster
+    and the generator alike: a ship added to the set being walked is not
+    seen, one added to a set not reached yet is; one removed from a set not
+    reached yet is not, a later one removed from the set being walked still
+    is (the snapshot); a later member reclassified to a rock is tested when
+    reached."""
+    s1, s2 = SetClass(), SetClass()
+    _own_sets["S1"] = s1
+    _own_sets["S2"] = s2
+    a, b, c = _ship("A"), _ship("B"), _ship("C")
+    d, e = _ship("D"), _ship("E")
+    for o in (a, b, c):
+        s1.AddObjectToSet(o, o.GetName())
+    for o in (d, e):
+        s2.AddObjectToSet(o, o.GetName())
+    keep = []
+
+    def walk(it):
+        out = []
+        for item in it:
+            obj = item[0] if isinstance(item, tuple) else item
+            out.append(obj.GetName())
+            if obj is a:
+                late = _ship("Late")              # set being walked: unseen
+                keep.append(late)
+                s1.AddObjectToSet(late, "Late")
+                ahead = _ship("Ahead")            # set not reached: seen
+                keep.append(ahead)
+                s2.AddObjectToSet(ahead, "Ahead")
+                s2.RemoveObjectFromSet("D")       # not reached: gone
+                s1.RemoveObjectFromSet("C")       # snapshot: still seen
+                _h._test_set_rock(b, True)        # reached later: tested then
+        return out
+
+    def restore():
+        s1.RemoveObjectFromSet("Late")
+        s2.RemoveObjectFromSet("Ahead")
+        s2.AddObjectToSet(d, "D")
+        s1.AddObjectToSet(c, "C")
+        _h._test_set_rock(b, False)
+        s2.RemoveObjectFromSet("E")   # D was re-added last: E after it again
+        s2.AddObjectToSet(e, "E")
+
+    from tests.helpers import rosters
+    want = walk(rosters.iter_non_rock_ships())
+    assert want == ["A", "C", "E", "Ahead"]
+    restore()
+    assert [o.GetName() for o, _ in _h.combat_roster_objects(
+        "non_rock_ships")] == ["A", "B", "C", "D", "E"]
+    got = walk(_h.combat_roster_iter("non_rock_ships"))
+    assert got == want
+
+
+def test_r2_the_lazy_roster_passes_over_a_collected_ship(_own_sets):
+    """R2: a ship deleted from every set and collected mid-walk is passed
+    over (a Python snapshot would have kept it alive); the walk goes on."""
+    s = SetClass()
+    _own_sets["S"] = s
+    first, gone, last = _ship("First"), _ship("Gone"), _ship("Last")
+    for o in (first, gone, last):
+        s.AddObjectToSet(o, o.GetName())
+    ref = weakref.ref(gone)
+    del gone
+    it = _h.combat_roster_iter("ships")
+    obj, _hd = next(it)
+    assert obj is first
+    s.DeleteObjectFromSet("Gone")
+    gc.collect()
+    assert ref() is None
+    assert [o.GetName() for o, _ in it] == ["Last"]
+    assert it.passed_row_less() == 0
+
+
+def test_roster_kinds_refuse_an_unknown_name():
+    with pytest.raises(ValueError):
+        _h.combat_roster_objects("moons")
+    with pytest.raises(ValueError):
+        _h.combat_roster_iter("moons")
+
+
+@pytest.mark.parametrize("kind", ["planets", "planets_no_sun", "collidables",
+                                  "delete_me"])
+def test_the_lazy_roster_serves_only_the_ship_kinds(kind):
+    """Fix round 1 ruling: combat_roster_iter refuses every kind but ships,
+    non_rock_ships and rocks. A member that left every set mid-walk is
+    admitted on its snapshot's flags, which a SetDeleteMe after it left
+    would make wrong, and a live row-less member (a torpedo) would be
+    passed over: neither is a recorded ruling, so those walks take the
+    snapshot (combat_roster_objects), which serves every kind."""
+    with pytest.raises(ValueError):
+        _h.combat_roster_iter(kind)
+    assert isinstance(_h.combat_roster_objects(kind), list)
+    for ok in _SHIP_KINDS:
+        iter(_h.combat_roster_iter(ok))
+
+
+def test_a_lazy_walk_sees_a_replaced_set_manager(monkeypatch):
+    """Final review M-3: the lazy roster (roster::Lazy) registers a REPLACED
+    App.g_kSetManager when its walk begins, as Cursor::begin does, so a walk
+    begun with no stage's sync before it reads the new manager's sets, not
+    the old manager's order. Nothing here calls current_manager_sync."""
+    from engine.appc import sets as sets_mod
+    from engine.appc.sets import SetManager
+    old = App.g_kSetManager
+    sets_mod.current_manager_sync()     # the old manager is the current one
+    mine = _ship("NewManagersShip")
+    pSet = SetClass()
+    new = SetManager()
+    new._sets["NM"] = pSet
+    pSet.AddObjectToSet(mine, "NewManagersShip")
+    try:
+        monkeypatch.setattr(App, "g_kSetManager", new)
+        for kind in _SHIP_KINDS:
+            got = [o for o, _hd in _h.combat_roster_iter(kind)]
+            want = [] if kind == "rocks" else [mine]
+            assert got == want, kind
+        assert sets_mod._current_manager is new
+    finally:
+        monkeypatch.undo()
+        sets_mod.register_current_manager(old)
+
+
+# ── Stage 4c Task 2: the per-tick ship list is the Ships roster ─────────────
+# host_loop._all_ships_for_tick (sim.ship_list) reads combat_roster_objects
+# ("ships"); ship_iter.iter_ships stays as its frozen oracle (spec R1, R4).
+# The oracle runs first, then iter_ships is made to raise, so the list can
+# only come from the roster.
+
+def _assert_tick_list_is_iter_ships(monkeypatch, where=""):
+    from engine import host_loop
+    from engine.appc import ship_iter
+    want = list(ship_iter.iter_ships())
+
+    def _no_python_walk(*_a, **_k):
+        raise AssertionError("the tick list walked iter_ships")
+    from engine.appc import native_combat
+    with monkeypatch.context() as mp:
+        mp.setattr(ship_iter, "iter_ships", _no_python_walk)
+        got = host_loop._all_ships_for_tick()
+        # The tick's list in the host since Stage 11+12 Task B2: the same
+        # read, its handles held for the step scan (combat_step_roster).
+        held = native_combat.tick_ships()
+    native_combat.clear_step()
+    assert type(got) is list, where
+    assert [id(o) for o in got] == [id(o) for o in want], where
+    assert type(held) is list, where
+    assert [id(o) for o in held] == [id(o) for o in want], where
+    return got
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_the_tick_ship_list_is_iter_ships_under_door_ops(_own_sets, seed,
+                                                         monkeypatch):
+    """After every seeded door op of Task 1's scenes the per-tick ship list
+    equals list(iter_ships()), order and multiplicity (R1): rocks in,
+    _NamedStubs out, a ship under two names twice. (A row-less ship, R3:
+    tests/unit/test_stage4c_ship_list.py.)"""
+    world = _World(seed)
+    twice = 0
+    for step in range(160):
+        op = world.op()
+        got = _assert_tick_list_is_iter_ships(monkeypatch, (seed, step, op))
+        ids = [id(o) for o in got]
+        twice += len(ids) - len(set(ids))
+    assert twice > 0

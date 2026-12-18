@@ -177,12 +177,12 @@ def test_the_warp_engage_path_calls_both(monkeypatch):
 
     This used to scrape host_loop.py's source, because on_warp_engage was a
     closure inside run() and could not be imported. It is module-scope now
-    (host_loop.engage_warp), so assert the real calls in their real ORDER —
+    (engine.appc.warp_button.engage), so assert the real calls in their real ORDER —
     BC does both before execute_warp in WarpPressed (HelmMenuHandlers.py:862).
     """
     import App
-    from engine import bridge_officers, host_loop
-    from engine.appc import top_window, warp as _warp
+    from engine import bridge_officers
+    from engine.appc import top_window, warp as _warp, warp_button
     from engine.appc import warp_gates as _wg
 
     # The gate runs FIRST and denies with no player — correct BC order
@@ -203,7 +203,7 @@ def test_the_warp_engage_path_calls_both(monkeypatch):
     btn.SetDestination("Systems.Vesuvi.Vesuvi4")
     App.SortedRegionMenu_SetWarpButton(btn)
 
-    host_loop.engage_warp(btn, None)
+    warp_button.engage(btn)
 
     assert order == ["disable_helm_menu", "drop_menus_turn_back",
                      "execute_warp"]

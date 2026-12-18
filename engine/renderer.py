@@ -41,13 +41,15 @@ _REQUIRED_BINDINGS = frozenset({
     "set_bridge_ao_tuning",
     "cef_composite", "cef_devtools_open", "cef_initialize", "cef_pump",
     "cef_reload", "cef_shutdown",
-    "cef_toggle_devtools", "clear_glow_regions", "clear_hologram_ship",
+    "cef_toggle_devtools", "cinematic", "clear_glow_regions",
+    "clear_hologram_ship",
     "clear_subsystem_pins",
     "clear_viewscreen_comm_source", "clear_viewscreen_scene_source",
     "consume_mouse_delta", "create_bridge_instance", "create_comm_instance",
     "create_instance", "damage_decals_tick",
-    "destroy_instance", "dof_enabled", "dof_set_enabled", "dof_set_params",
-    "dust_set_density", "dust_set_enabled", "filmic_enabled",
+    "destroy_instance", "dof_enabled", "dof_near_bleed", "dof_set_enabled",
+    "dof_set_params",
+    "dust_set_enabled", "filmic_enabled",
     "filmic_set_enabled", "frame", "get_instance_bounds",
     "get_instance_head_center", "hdr_lens_flare_enabled",
     "hdr_lens_flare_set_enabled", "hdr_set_enabled",
@@ -68,9 +70,10 @@ _REQUIRED_BINDINGS = frozenset({
     "normal_map_set_strength",
     "play_instance_gesture", "play_instance_idle",
     "play_instance_walk",
-    "procedural_sky_enabled", "procedural_sky_set_enabled", "restore_rest_pose",
+    "procedural_sky_enabled", "procedural_sky_set_enabled",
+    "procedural_sky_star_scale", "restore_rest_pose",
     "rim_set_enabled", "set_asset_overrides", "set_backdrops",
-    "set_bridge_ambient_scale",
+    "set_bridge_ambient_scale", "set_bridge_ambient_tint",
     "set_bridge_camera", "set_bridge_debug_view", "set_bridge_lighting",
     "set_bridge_quality",
     "set_bridge_wall_time", "set_camera", "set_comm_set_id", "set_cursor_locked",
@@ -133,7 +136,7 @@ _OPTIONAL_BINDINGS = frozenset({
     "clear_transform_gizmo",
     "set_debug_boxes", "set_debug_cones", "set_debug_cylinders", "set_debug_spheres",
     "set_officer_face",
-    "set_officer_jaw", "set_spv_overlay_beams",
+    "set_officer_jaw", "add_officer_hit_sway", "set_spv_overlay_beams",
     "set_target_reticle", "set_transform_gizmo",
     "spawn_test_character", "stop_instance_node_anim",
     "planet_detail_target_type", "get_surface_type_params", "set_surface_type_params",
@@ -272,6 +275,7 @@ def spawn_test_character(nif_path: str):
 
 
 def set_visible(iid: InstanceId, visible: bool) -> None:
+    # hull-visibility-guard: the wrapper itself
     _h.set_visible(iid, visible)
 
 
@@ -367,6 +371,14 @@ def set_bridge_ambient_scale(scale: float) -> None:
     _h.set_bridge_ambient_scale(float(scale))
 
 
+def set_bridge_ambient_tint(rgb) -> None:
+    """Ambient colour (r, g, b) for the bridge interior render only: the
+    bridge's own colour for the shown status, multiplied in beside the
+    alert-level scale. White = none. Never the comm-set viewscreen feed."""
+    r, g, b = rgb
+    _h.set_bridge_ambient_tint(float(r), float(g), float(b))
+
+
 def set_bridge_wall_time(t: float) -> None:
     """Advance NiFlipController-driven texture animations on the bridge.
 
@@ -381,14 +393,16 @@ def set_bridge_ao_tuning(radius: float, strength: float, bias: float,
                          main_direct: float, main_final: float,
                          detail_samples: int, detail_radius: float,
                          detail_strength: float, detail_bias: float,
-                         detail_direct: float, detail_final: float) -> None:
+                         detail_direct: float, detail_final: float,
+                         map_occlusion: float) -> None:
     """Bridge AO kernel look (engine/bridge_ao_dials.py). Developer dials."""
     _h.set_bridge_ao_tuning(float(radius), float(strength), float(bias),
                             float(bias_dist), float(bias_facing), float(min_len),
                             float(main_direct), float(main_final),
                             int(detail_samples), float(detail_radius),
                             float(detail_strength), float(detail_bias),
-                            float(detail_direct), float(detail_final))
+                            float(detail_direct), float(detail_final),
+                            float(map_occlusion))
 
 
 def set_bridge_quality(level: int) -> None:
@@ -471,6 +485,12 @@ def procedural_sky_enabled() -> bool:
     return _h.procedural_sky_enabled()
 
 
+def procedural_sky_star_scale() -> float:
+    """The long-lens star scale (1.0 = unscaled). Only the cinematic director
+    sets it; read-only here."""
+    return float(_h.procedural_sky_star_scale())
+
+
 def set_procedural_sky_enabled(enabled: bool) -> None:
     """Toggle the map-driven procedural sky. On = the baked galaxy sky;
     Off = the original STBC authored starbox (byte-identical stock BC)."""
@@ -544,12 +564,6 @@ def set_nebula_lightning_enabled(enabled: bool) -> None:
 def set_dust_enabled(enabled: bool) -> None:
     """Toggle the space-dust pass. Default: on after init()."""
     _h.dust_set_enabled(enabled)
-
-
-def set_dust_density(count: int) -> None:
-    """Reseed the dust particle buffer with `count` particles
-    (clamped to [0, 50000])."""
-    _h.dust_set_density(count)
 
 
 def set_dust_planets(planets: list) -> None:
@@ -800,8 +814,10 @@ def far_prefetch_atlases() -> None:
 
 def far_pump_atlas_uploads(max_uploads: int) -> int:
     """Upload at most `max_uploads` prefetched atlases whose decode finished
-    (never waits on one) and return how many are still pending (queued,
-    decoding, or decoded and not uploaded)."""
+    (never waits on one) and return how many were still pending (queued,
+    decoding, or decoded and not uploaded) at the last frame(). With the
+    render thread on that count lags one frame, never early: a prefetch just
+    requested reads as at least 1 until the render side has started it."""
     return _h.far_pump_atlas_uploads(int(max_uploads))
 
 
@@ -1062,6 +1078,12 @@ def dof_enabled() -> bool:
     return bool(_h.dof_enabled())
 
 
+def dof_near_bleed() -> bool:
+    """Whether the DOF pass's near-field bleed is on (default on). Only the
+    cinematic director sets it; read-only here."""
+    return bool(_h.dof_near_bleed())
+
+
 def set_dof_params(focus_gu: float, blend: float,
                    near_strength: float, far_strength: float,
                    far_ceiling: float, max_radius_frac: float,
@@ -1077,6 +1099,51 @@ def set_dof_params(focus_gu: float, blend: float,
                       float(near_strength), float(far_strength),
                       float(far_ceiling), float(max_radius_frac),
                       float(near_sharp_gu), float(near_full_gu))
+
+
+# ── Cinematic director (_dauntless_host.cinematic) ───────────────────────────
+# BRIDGE (cinematic director, spec §6): removed when the camera stack goes native
+# The director itself is native (native/src/host/cinematic_bindings.cc); these
+# are the only Python callers' way in, from engine/host_loop.py and
+# engine/appc/bridge_set.py. Spec docs/superpowers/specs/
+# 2026-12-04-cinematic-director-design.md.
+
+def cinematic_frame(player, real_dt: float, alpha: float, interactive: bool,
+                    fb_w: int, fb_h: int):
+    """Step the director on `player`'s scene (drawn poses at `alpha`;
+    `real_dt` the unscaled wall frame time, 0 while paused) and apply its
+    renderer state. Returns ((eye), (look point), (up), fov_y radians) in
+    the player's set's coordinates, or None (no player, or a row-less or
+    untracked one), which restores the renderer."""
+    return _h.cinematic.frame(player, float(real_dt), float(alpha),
+                              bool(interactive), int(fb_w), int(fb_h))
+
+
+def cinematic_time_scale() -> float:
+    """The game time scale the director wants (1.0 unless its kill shot is
+    slowing the game)."""
+    return float(_h.cinematic.time_scale())
+
+
+def cinematic_next_shot() -> None:
+    """Cut to a new shot on the director's next frame (F1 again)."""
+    _h.cinematic.next_shot()
+
+
+def cinematic_stop() -> None:
+    """Left cinematic mode: restore what the director overrode; the next
+    frame starts a fresh shot."""
+    _h.cinematic.stop()
+
+
+def cinematic_reset() -> None:
+    """stop(), and a fresh director (mission swap)."""
+    _h.cinematic.reset()
+
+
+def cinematic_letterbox_cover() -> float:
+    """The total letterbox cover the director wants while it runs, else 0."""
+    return float(_h.cinematic.letterbox_cover())
 
 
 def set_msaa_samples(samples: int) -> None:
@@ -1273,7 +1340,7 @@ def model_bounds(model: int) -> List[Tuple[float, float, float, float]]:
     The pieces a hull is actually made of. A single model-wide bound cannot
     express a CONCAVE hull, which is why a ship sitting in a starbase's docking
     bay reads as inside the station; engine.appc.hull_bounds caches these per
-    ship so collision and avoidance can descend them instead.
+    ship so collision can descend them instead.
 
     MUST be listed in the name table at the top of this module as well as
     defined here. This façade only re-exports what it names, so a binding that
@@ -1366,6 +1433,17 @@ def set_officer_jaw(iid: InstanceId, openness: float) -> None:
     r.* wrappers."""
     if hasattr(_h, "set_officer_jaw"):
         _h.set_officer_jaw(iid, float(openness))
+
+
+def add_officer_hit_sway(iid: InstanceId, dir_x: float, dir_y: float,
+                         peak_deg: float, delay_s: float, rise_s: float,
+                         settle_s: float) -> None:
+    """Add a hit-sway impulse to a bridge officer. No-op without an
+    engine/renderer (hasattr-guarded), mirroring set_officer_jaw."""
+    if hasattr(_h, "add_officer_hit_sway"):
+        _h.add_officer_hit_sway(iid, float(dir_x), float(dir_y),
+                                float(peak_deg), float(delay_s),
+                                float(rise_s), float(settle_s))
 
 
 def load_instance_clip(iid: InstanceId, nif_path: str) -> int:

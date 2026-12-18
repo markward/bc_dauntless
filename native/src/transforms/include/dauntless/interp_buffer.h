@@ -11,15 +11,16 @@ namespace dauntless {
 // column 1 forward), the transform store's own layout.
 using Pose = TransformStore::Transform;
 
-// engine/core/interpolate.py:lerp_transform's twin, operation for operation:
+// The deleted Python lerp_transform's twin, operation for operation:
 // lerp_point, then nlerp_rotation (blend the columns, forward primary,
 // Gram-Schmidt up, right = forward x up, the same 1e-9 eps and fallbacks:
 // endpoint column cur then prev, then the defaults, then _any_perpendicular).
 // Compiled with -ffp-contract=off so it rounds exactly as CPython does
-// (tests/host/test_native_interp_twin.py pins it at 1e-12).
+// (tests/host/test_native_interp_twin.py pins it at 1e-12 to the deleted
+// Python's recorded answers, tests/fixtures/transform_buffer_vectors.json.gz).
 Pose lerp_pose(const Pose& prev, const Pose& cur, double alpha);
 
-// engine/core/transform_buffer.py:TransformBuffer's twin: the last two
+// The deleted Python TransformBuffer's twin: the last two
 // snapshots of each key, sampled at lerp(prev, cur, alpha).
 class InterpBuffer {
 public:
@@ -47,7 +48,8 @@ private:
     std::unordered_map<Key, Entry> entries_;
 };
 
-// engine/core/handover_smoother.py:HandoverSmoother's twin: blend from a
+// The deleted Python handover smoother's twin (its answers recorded in
+// tests/fixtures/transform_buffer_vectors.json.gz): blend from a
 // frozen pose to the true one over kHandoverSeconds, smoothstep-eased.
 inline constexpr double kHandoverSeconds = 0.36;
 

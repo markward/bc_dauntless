@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <glm/glm.hpp>
 
+#include "scenegraph/cow.h"
+
 namespace scenegraph {
 
 /// Weapon class drives the decal's visual behaviour (Phase 2 shader).
@@ -82,6 +84,8 @@ public:
 
     /// Reclaim cold HeatGlow decals (age beyond kHeatGlowLifetime).
     void tick(float now);
+    /// Whether tick(now) would reclaim anything.
+    bool tick_reclaims(float now) const;
 
     std::size_t count() const;                      // number of active decals
     const std::array<DamageDecal, kMaxDecals>& slots() const { return slots_; }
@@ -90,5 +94,10 @@ private:
     std::array<DamageDecal, kMaxDecals> slots_{};
     std::uint64_t next_seq_ = 1;
 };
+
+/// tick() an instance's shared ring (Instance::decals), cloning it only when
+/// the tick reclaims something: a frame packet's snapshot shares the ring,
+/// and an unconditional mutate() would copy it every frame.
+void tick_decals(Cow<DamageDecalRing>& ring, float now);
 
 }  // namespace scenegraph

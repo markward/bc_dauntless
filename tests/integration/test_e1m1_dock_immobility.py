@@ -5,15 +5,18 @@ co-located with the first Dry Dock (collisions between them disabled by the
 mission), while nearby static docks must not drift/rotate even when a moving
 object touches them. See docs/superpowers/specs/2026-07-07-static-object-
 immobility-design.md.
+
+Each collision is the PRODUCTION stage (tests/helpers/collision_stage; T20
+slice 20-J deleted the Python pair loop these tests drove).
 """
 import App
+from engine.appc import collision_state
 import pytest
 from engine.appc.math import TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.ships import ShipClass
-from engine.appc.collisions import resolve_collisions
-from engine.appc.ship_motion import _step_ship_motion
-from tests.helpers.one_set import share_one_set
+from tests.helpers.motion_stage import step_motion
+from tests.helpers import collision_stage as stage
 
 
 def _reset_app_state():
@@ -60,14 +63,13 @@ def test_static_dock_does_not_move_under_setpoint_or_collision():
 
     dock_pos, dock_rot = _pos(dock), _rot_cols(dock)
 
-    _step_ship_motion(dock, 1.0)         # integrator must not move it
-    share_one_set(dock, intruder)        # only one set's objects meet
-    resolve_collisions([dock, intruder]) # collision must not move it
+    step_motion(dock, 1.0)         # integrator must not move it
+    assert stage.collide(dock, intruder)   # collision must not move it
 
     assert _pos(dock) == pytest.approx(dock_pos)
     assert _rot_cols(dock) == pytest.approx(dock_rot)
     # The mover, by contrast, is affected (de-penetrated away from the anchor).
-    assert intruder.__dict__.get("_collision_velocity") is not None
+    assert collision_state.overlay(intruder) is not None
 
 
 def test_docked_player_is_not_shoved_out_of_its_drydock():
@@ -88,12 +90,11 @@ def test_docked_player_is_not_shoved_out_of_its_drydock():
     drydock.EnableCollisionsWith(player, 0)  # mission: disable while docked
 
     player_pos = _pos(player)
-    share_one_set(player, drydock)             # only one set's objects meet
-    hits = resolve_collisions([player, drydock])
+    hits = stage.collide(player, drydock)
 
     assert hits == []                         # pair skipped
     assert _pos(player) == pytest.approx(player_pos)   # not de-penetrated out
-    assert player.__dict__.get("_collision_velocity") is None
+    assert collision_state.overlay(player) is None
     assert _pos(drydock) == pytest.approx((0.2, 0.0, 0.0))
 
 
@@ -114,6 +115,5 @@ def test_reenabling_collisions_after_undock_restores_the_bump():
     drydock.EnableCollisionsWith(player, 0)
     drydock.EnableCollisionsWith(player, 1)   # re-enabled
 
-    share_one_set(player, drydock)             # only one set's objects meet
-    hits = resolve_collisions([player, drydock])
+    hits = stage.collide(player, drydock)
     assert hits != []                          # collides again

@@ -4,6 +4,7 @@ Covers WeaponSystem._firing_chain_mode, _group_fire_mode, _last_group_fired,
 _target_list, and the resolution helpers _active_chain_groups() and
 _resolve_working_group().
 """
+from tests.helpers import sub_members as _sm
 
 import pytest
 from engine.appc.weapon_subsystems import WeaponSystem, PhaserBank
@@ -73,7 +74,7 @@ def test_quad_chain_sweeps_authored_order_not_shipped_ascending_bitmask():
     sys_ = _system_with_chains()
     sys_.SetFiringChainMode(2)           # "Quad" chain ("53" authored digits)
     assert sys_._active_chain_groups() == [5, 3]      # authored order preserved
-    assert sys_._last_group_fired == -1               # fresh system, no prior fire
+    assert _sm.get(sys_, '_last_group_fired') == -1               # fresh system, no prior fire
     # The first working group the walk resolves (5, forward quad first, not
     # aft) is the kernel's now (fire control native only, M3): its
     # resume-from-the-chain's-head rule is K1.GroupWalkAdvancesOnDryGroup's
@@ -113,7 +114,50 @@ def test_torpedo_system_set_single_fire_is_real_base_surface():
     sys_ = TorpedoSystem("Torpedoes")
     assert sys_.GetSingleFire() == 0
     sys_.SetSingleFire(1)
-    assert sys_._single_fire == 1
+    assert _sm.get(sys_, '_single_fire') == 1
     assert sys_.GetSingleFire() == 1
     sys_.SetSingleFire(0)
     assert sys_.GetSingleFire() == 0
+
+
+def test_active_chain_groups_reads_the_mode_after_the_chains_length():
+    """A property that is no App class (a test double, a template's data
+    bag) is asked for its chains by attribute, so the list can be a subclass
+    whose `__len__` runs Python: here it moves the system's row and changes
+    its chain mode. The mode is read from the row AFTER the length
+    (checkpoint A sweep A9a fix round 1, M2)."""
+    import _dauntless_host as _h
+    from engine.appc import native_combat
+    from tests.helpers import row_growth
+
+    sys_ = WeaponSystem("Torpedoes")
+    state = {"armed": False, "lens": 0, "keep": []}
+    row_growth.prepare(_h.handle_of(sys_), lambda: WeaponSystem("Filler"),
+                       state["keep"])
+
+    class _Chains(list):
+        def __len__(self):
+            state["lens"] += 1
+            if state["armed"] and state["lens"] == 2:     # 1: the truth test
+                state["armed"] = False
+                state["moved"] = row_growth.grow_until_moved(
+                    _h.handle_of(sys_), lambda: WeaponSystem("Filler"),
+                    state["keep"])
+                sys_.SetFiringChainMode(1)
+            return list.__len__(self)
+
+    class _Bag:
+        def GetFiringChains(self):
+            return _Chains([("Single", [1, 2, 3]), ("Dual", [5, 3])])
+
+    native_combat.configure({})
+    try:
+        sys_.SetProperty(_Bag())
+        assert _h.handle_of(sys_) is not None
+        assert sys_._active_chain_groups() == [1, 2, 3]
+        state["lens"] = 0
+        state["armed"] = True
+        assert sys_._active_chain_groups() == [5, 3]
+        assert state["moved"]
+    finally:
+        native_combat.reset()

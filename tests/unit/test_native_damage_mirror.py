@@ -8,18 +8,19 @@ hold, pushed at every writer.
                     SetCurrentShields, the charge tick's ramp refresh, the
                     offline drain, the regen and ApplyDamage
   ShipSubsystem     _threshold_state, _invincible, _critical,
-                    _in_repair_queue (kept by _RepairQueue), and each
+                    _in_repair_queue (kept by the queue's writes), and each
                     condition watcher's check count and value
-                    (`cond_watch_*` / `comb_watch_*`: -2 no watcher, -1 a
-                    watcher the native chain cannot stand in for)
+                    (`cond_watch_*` / `comb_watch_*`: -2 no watcher; a
+                    foreign one raises at its assignment, Stage 3e)
   ShipClass         _hurtable
-  class flags       dmg_class (Subsystem) and dmg_ship (Object): which
-                    stock rules the class follows, -1 / 0 for one the
-                    native chain must hand to Python
+  class facts       dmg_class (Subsystem) and is_ship_class (Object): which
+                    stock rules the class follows, is_ship_class 0 for an
+                    object whose hit the native chain hands to Python
 
-Each writer is checked against the row itself (combat_dump), and the audit
-(audit_mirror) must agree.
+Each writer is checked against the row itself (combat_dump).
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -47,23 +48,19 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(autouse=True)
 def _native():
     nc.reset()
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "1"})
-    assert nc.enabled()
+    nc.configure({})
+    assert nc._h.combat_live()
     yield
     nc.reset()
 
 
 def _row(obj):
-    return _h.combat_dump(obj.__dict__["_nslot"])
+    return _h.combat_dump(handle_of(obj))
 
 
 def _hexes(values):
     return [float(v).hex() for v in values]
 
-
-def _clean():
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
 
 
 def _ship():
@@ -92,9 +89,9 @@ def _faces(sh):
 
 
 def _want(sh):
-    return (_hexes(sh._current_shields), _hexes(sh._max_shields),
-            [0.0 if r is None else float(r) for r in sh._ramp_fraction],
-            [0 if r is None else 1 for r in sh._ramp_fraction])
+    return (_hexes(_sm.get(sh, '_current_shields')), _hexes(_sm.get(sh, '_max_shields')),
+            [0.0 if r is None else float(r) for r in _sm.get(sh, '_ramp_fraction')],
+            [0 if r is None else 1 for r in _sm.get(sh, '_ramp_fraction')])
 
 
 def _same(sh):
@@ -102,7 +99,6 @@ def _same(sh):
     want = _want(sh)
     assert (_hexes(cur), _hexes(mx), _hexes(ramp), rset) == (
         want[0], want[1], _hexes(want[2]), want[3])
-    _clean()
 
 
 # ── The seven face writers ───────────────────────────────────────────────────
@@ -156,13 +152,11 @@ def test_the_regen_pushes_every_face():                        # W6
     _same(sh)
 
 
-def test_apply_damage_pushes_the_face():                       # W7
-    sh = _ship().GetShields()
-    sh.ApplyDamage(0, 350.0)
-    assert _faces(sh)[0][0] == 650.0
-    sh.ApplyDamage(5, 5000.0)           # the overdraw branch
-    assert _faces(sh)[0][5] == 0.0
-    _same(sh)
+# Retired (C runtime phase 2 Task 12): test_apply_damage_pushes_the_face (W7)
+# drove ShieldSubsystem.ApplyDamage, deleted with combat._apply_hit; the hit's
+# ramp writes the face on its row (damage.h): native/tests/combat/
+# damage_test.cc TheLinearBandPassesAShareThrough / AnOverdrawEmptiesTheFace
+# AndBleedsTheRest, tests/unit/test_shield_subsystem.py's ramp tests.
 
 
 # ── Subsystem and ship fields ───────────────────────────────────────────────
@@ -171,13 +165,12 @@ def test_threshold_invincible_and_critical_are_mirrored():
     ship = _ship()
     sensor = ship.GetSensorSubsystem()
     sensor.SetCondition(20.0)           # disabled: the state machine moved
-    assert _row(sensor)["_threshold_state"] == sensor._threshold_state == 1
+    assert _row(sensor)["_threshold_state"] == _sm.get(sensor, '_threshold_state') == 1
     sensor.SetInvincible(1)
     sensor.SetCritical(1)
     row = _row(sensor)
     assert (row["_invincible"], row["_critical"]) == (1, 1)
     assert _row(ship.GetHull())["_critical"] == 1     # HullSubsystem's own
-    _clean()
 
 
 def test_repair_queue_membership_is_mirrored():
@@ -188,11 +181,10 @@ def test_repair_queue_membership_is_mirrored():
     sensor.SetCondition(50.0)
     from engine.appc import effect_queue
     effect_queue.boundary()             # REPAIR_ADD delivered: queued
-    assert sensor._in_repair_queue is True
+    assert _sm.get(sensor, "_in_repair_queue") is True
     assert _row(sensor)["_in_repair_queue"] == 1
-    bay._queue.clear()
+    _sm.put(bay, _queue=())                     # owned (Stage 7b): a whole write
     assert _row(sensor)["_in_repair_queue"] == 0
-    _clean()
 
 
 def test_condition_watchers_are_mirrored():
@@ -211,18 +203,6 @@ def test_condition_watchers_are_mirrored():
     assert _row(sensor)["comb_watch_value"] == 0.3
     watcher.RemoveRangeCheck(cid)
     assert _row(sensor)["cond_watch_checks"] == 0
-    _clean()
-
-
-def test_a_watcher_the_chain_cannot_stand_in_for_reads_minus_one():
-    class Odd(FloatRangeWatcher):
-        pass
-    sensor = _ship().GetSensorSubsystem()
-    sensor._condition_watcher = Odd()
-    assert _row(sensor)["cond_watch_checks"] == -1
-    sensor._condition_watcher = None
-    assert _row(sensor)["cond_watch_checks"] == -2
-    _clean()
 
 
 def test_hurtable_and_the_class_flags_are_mirrored():
@@ -230,22 +210,23 @@ def test_hurtable_and_the_class_flags_are_mirrored():
     assert _row(ship)["_hurtable"] == 1
     ship.SetHurtable(0)
     assert _row(ship)["_hurtable"] == 0
-    assert _row(ship)["dmg_ship"] == 1
-    assert _row(ship.GetSensorSubsystem())["dmg_class"] == nc.DMG_LEAF
-    assert _row(ship.GetShields())["dmg_class"] == nc.DMG_LEAF
+    assert _row(ship)["is_ship_class"] == 1
+    assert _row(ship.GetSensorSubsystem())["dmg_class"] == 0
+    assert _row(ship.GetShields())["dmg_class"] == 0
     system = ws.PhaserSystem("Phasers")
-    assert _row(system)["dmg_class"] == nc.DMG_AGGREGATE
+    assert _row(system)["dmg_class"] == 1
     tube = ws.TorpedoTube("Tube")
-    assert _row(tube)["dmg_class"] == nc.DMG_LEAF
-    _clean()
+    assert _row(tube)["dmg_class"] == 0
 
 
-def test_a_class_overriding_the_chain_is_flagged():
+def test_a_class_overriding_the_chain_is_not_flagged():
+    """Stage 3b §4.2 (the Appc contract): a class's flags say what it IS,
+    never what it overrides -- a ShipSubsystem subclass with its own
+    GetConditionPercentage takes the leaf rules."""
     class Patched(ShipSubsystem):
         def GetConditionPercentage(self):
             return 0.5
-    assert _row(Patched("odd"))["dmg_class"] == nc.DMG_PYTHON
-    _clean()
+    assert _row(Patched("odd"))["dmg_class"] == 0
 
 
 # ── What K2 and K3 read to apply a hit in the kernel (native damage Task 4) ──
@@ -278,12 +259,11 @@ def test_a_banks_pulse_inputs_are_mirrored():
     bank.SetDamageRadiusFactor(0.125)
     assert float(_row(bank)["_damage_radius_factor"]).hex() == \
         (0.125).hex()
-    _clean()
 
 
 def test_a_torpedos_hit_inputs_are_mirrored():
     from engine.appc import projectiles
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_rebuild(projectiles._active)
     t = projectiles.Torpedo()
     projectiles.register(t)
     try:
@@ -297,10 +277,9 @@ def test_a_torpedos_hit_inputs_are_mirrored():
             _hexes((412.5, 0.3125))
         # The launch's damage scale (weapon_subsystems: `torp._damage =
         # float(torp._damage) * scale`) is a plain write: pushed too.
-        t._damage = float(t._damage) * 1.5
+        _sm.put(t, _damage=float(_sm.get(t, '_damage')) * 1.5)
         d = _h.combat_torp_dump(t.__dict__["_k3_row"])
         assert float(d["damage"]).hex() == (412.5 * 1.5).hex()
-        _clean()
     finally:
         projectiles.expire(t)
 
@@ -319,4 +298,3 @@ def test_a_ships_invincible_and_splash_are_mirrored():
         _hexes((150.0, 7.5))
     ship.SetInvincible(0)
     assert _row(ship)["_invincible"] == 0
-    _clean()

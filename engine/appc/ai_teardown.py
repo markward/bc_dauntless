@@ -1,15 +1,20 @@
-"""Tear a destroyed ship's AI down at the moment it is deleted.
+"""Release an AI tree at the moment BC deletes it.
 
-BC deletes a ship's AI tree with the ship: the C++ nodes and ConditionScripts
-go, each releasing its Python script instance, so from that instant none of
-them handles an event, fires a timer or watches a proximity sphere.
+BC deletes a ship's AI tree with the ship, and deletes a replaced or cleared
+tree at SetAI / ClearAI(bDelete=1) (decompile, unreviewed; ClearAI(0, pAI)
+keeps it, SDK-forced: Bridge/HelmMenuHandlers.py:2323-2325). The C++ nodes
+and ConditionScripts go, each releasing its Python script instance, so from
+that instant none of them handles an event, fires a timer or watches a
+proximity sphere, and each SDK condition's __del__ runs.
 
 Ours used to keep all of it forever (the strong id registry held the ship),
 which leaked but was at least deterministic. Freed only by the cyclic GC,
 the tree would keep reacting until a collection that allocation noise can
 move -- tests/integration/test_presentation_rng_falsifier.py saw an AI timer
-reach a dead condition in one arm and not the other. So the release is
-explicit, here, at deletion: the script instances are dropped, the wrappers
+reach a dead condition in one arm and not the other; and a replaced tree's
+ConditionIncomingTorps conditions were rooted for the whole session by the
+SDK's module global g_dInternalInstances. So the release is explicit, here,
+at those delete points: the script instances are dropped, the wrappers
 they own stop dispatching to them, their broadcast handlers are removed and
 their time-slice processes stopped. What the GC later collects can no longer
 do anything.
@@ -17,90 +22,41 @@ do anything.
 from __future__ import annotations
 
 
-def tear_down(ship) -> None:
-    """Release `ship`'s AI tree (see the module docstring). A no-op for a
-    ship with no AI."""
-    root = ship.__dict__.get("_ai")
-    if root is None:
-        return
-    try:
-        nodes = list(root.GetAllAIsInTree())
-    except Exception:
-        nodes = [root]
-    in_tree = {id(n) for n in nodes}
-    owners = []
-    for node in nodes:
-        d = getattr(node, "__dict__", None)
-        if d is None:
-            continue
-        for key in ("_script_instance", "_preprocessing_instance"):
-            inst = d.get(key)
-            if inst is not None:
-                owners.append(inst)
-                d[key] = None
-        for cond in list(d.get("_conditions", ())):
-            cd = getattr(cond, "__dict__", None)
-            inst = cd.get("_instance") if cd is not None else None
-            if inst is None:
-                continue
-            # A condition something outside this tree also watches (a
-            # mission's ConditionEventCreator, a TGConditionAction) is not
-            # this ship's to delete.
-            live = getattr(cond, "_live_handlers", None)
-            if live is not None and any(id(h) not in in_tree for h in live()):
-                continue
-            owners.append(inst)
-            cd["_instance"] = None
-    ship.__dict__["_ai"] = None
-    silence(owners)
+import _dauntless_host as _h
 
 
-def silence(owners) -> None:
-    """Stop every wrapper, broadcast handler and time-slice process that
-    belongs to one of `owners`. An owner is matched by identity or by its
-    __dict__ (the native SelectTarget binding is an alias object sharing the
-    SDK instance's __dict__)."""
-    if not owners:
-        return
-    import App
-    from engine.appc.events import TGPythonInstanceWrapper
-    from engine.appc.time_slice import g_kAIManager
+# The release is C (Ruling OVR-1 slices 4e-i and 4e-ii;
+# native/src/host/ai_teardown_native.h, which states each body statement
+# for statement): these names are its bindings, for Python callers. Native
+# callers (the death walk's _mark_dead, ShipClass's SetAI / ClearAI
+# retirement, the delete broadcast) call the C functions directly, so a
+# patch of these module attributes changes Python callers only.
+#
+# release_tree(root, spare=None): release the AI tree under `root`, as BC
+# deletes it: every node drops its script and preprocessing instance and its
+# two native memos, every ConditionalAI stops handling its conditions, and
+# each condition no handler outside the released nodes still watches drops
+# its script instance, and so does each condition a released instance
+# watches only through its own ConditionEventCreator (our design). Then
+# their wrappers, broadcast handlers and processes are silenced. `spare`
+# (SetAI passes the new tree): whatever it reaches is left whole, and the
+# rest of `root`'s tree is released (a graft without ClearAI(0, old) first:
+# DauntlessWings.WrapTree(pShip, pShip.GetAI()), a mod's
+# `new.AddAI(ship.GetAI(), 2)`; our design). The instances die (and run the
+# SDK's __del__) as the C frame releases the list holding them, last
+# appended first, the last instance read after it
+# (tests/unit/test_ai_teardown_free_order.py). Releasing a released tree
+# does nothing.
+release_tree = _h.ai_teardown_release_tree
 
-    owner_ids = {id(o) for o in owners}
-    owner_dicts = {id(o.__dict__) for o in owners
-                   if getattr(o, "__dict__", None) is not None}
+# tear_down(ship): release `ship`'s AI tree and detach it (ShipClass's C
+# GetAI and detach: never an override of GetAI, Ruling OVR-1; the detach
+# retires nothing and posts no ET_AI_DONE). A no-op for a ship with no AI.
+tear_down = _h.ai_teardown_tear_down
 
-    def owned(py) -> bool:
-        if py is None:
-            return False
-        if id(py) in owner_ids:
-            return True
-        d = getattr(py, "__dict__", None)
-        return d is not None and id(d) in owner_dicts
-
-    wrappers = {}
-    for o in owners:
-        for v in list(getattr(o, "__dict__", {}).values()):
-            if isinstance(v, TGPythonInstanceWrapper):
-                wrappers[id(v)] = v
-    em = App.g_kEventManager
-    for handlers in list(em._method_handlers.values()):
-        hit = False
-        for w, _m, _f in handlers:
-            if id(w) in wrappers:
-                hit = True
-                continue
-            get = getattr(type(w), "GetPyWrapper", None)
-            if get is not None and owned(get(w)):
-                wrappers[id(w)] = w
-                hit = True
-        if hit:
-            # In place: a dispatch in progress iterates a snapshot.
-            handlers[:] = [h for h in handlers if id(h[0]) not in wrappers]
-    for w in wrappers.values():
-        # Events addressed to the wrapper (an AI timer's) now reach nobody.
-        w.SetPyWrapper(None)
-    for proc in g_kAIManager._live():
-        resolve = getattr(proc, "_resolve_instance", None)
-        if resolve is not None and owned(resolve()):
-            g_kAIManager.Remove(proc)
+# silence(owners): stop every wrapper, broadcast handler and time-slice
+# process that belongs to one of `owners`, an owner matched by identity or
+# by its __dict__ (the native SelectTarget binding is an alias object
+# sharing the SDK instance's __dict__); the event manager's method handlers
+# filtered through the C filter, never a patch of RemoveBroadcastHandlersIf.
+silence = _h.ai_teardown_silence

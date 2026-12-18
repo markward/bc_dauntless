@@ -30,6 +30,8 @@ sdk/Build/scripts/loadspacehelper.py:229,242 (energy-weapon difficulty
 scaling) and AI/Preprocessors.py:993 (RateSubsystemForTargeting).
 """
 
+import _dauntless_host as _h
+
 from engine.appc.constants_generated import MODULE_CONSTANTS
 from engine.appc.subsystems import (
     ShipSubsystem,
@@ -166,6 +168,20 @@ def subsystem_class_for_ct(ct):
         if ct == ct_tag:
             return cls
     return None
+
+
+# The native ShipSubsystem.IsTypeOf (_dauntless_host.subsystem_is_type_of)
+# holds this function from here, at import, never from its first call: a
+# later patch of the module global is not followed, whenever it is made (the
+# Appc contract and the held-capture rule, Stage 4b spec 2026-11-15 §2.2; our
+# design). The host is mandatory: a stale build fails here, loudly.
+_h.subsystem_class_for_ct_register(subsystem_class_for_ct)
+
+# StartGetSubsystemMatch (a C method since Stage 11+12 Task E3) looks an
+# exact-int tag up in this table, held from here at import (the same
+# held-capture rule); any other filter goes to the held function. The
+# table is `_ct_table()`'s, in its order.
+_h.subsystem_match_register(_ct_table(), subsystem_class_for_ct)
 
 
 def ct_for_subsystem(subsystem):

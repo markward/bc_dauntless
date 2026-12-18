@@ -3,16 +3,19 @@
 Without this method the SDK call resolves to a truthy _Stub and every target
 reads as 'in arc', so FedAttack fires with no arc discipline at all.
 """
+from tests.helpers import sub_members as _sm
 import math
 
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc.properties import PhaserProperty
 from engine.appc.weapon_subsystems import PhaserBank
+from tests.helpers.art_ship import ArtShip
 
 
-class _StubShip:
+class _StubShip(ArtShip):
     """Mirrors the real ShipClass surface CanHit touches — nothing more."""
     def __init__(self, x=0.0, y=0.0, z=0.0):
+        super().__init__()
         self._loc = TGPoint3(x, y, z)
         self._rot = TGMatrix3()  # identity
     def GetWorldLocation(self): return self._loc
@@ -32,7 +35,7 @@ def _forward_bank(max_range=100.0):
     prop.SetArcHeightAngles(-0.052360, 1.047198)
     prop.SetMaxDamageDistance(max_range)
     bank.SetProperty(prop)
-    bank._parent_ship = _StubShip()
+    _sm.put(bank, _parent_ship=_StubShip())
     return bank
 
 

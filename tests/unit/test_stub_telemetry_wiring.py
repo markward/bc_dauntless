@@ -16,29 +16,44 @@ def _clean_telemetry():
 def test_stub_still_truthy_and_chainable_when_disabled():
     stub_telemetry.set_enabled(False)
     obj = TGObject()
-    stub = obj.SomeUnimplementedMethod()  # falls through __getattr__ then __call__
+    stub = obj.Print()  # BC's TGObject.Print: an explicit stub (app_surface)
     assert bool(stub) is True                 # truthiness unchanged
     assert isinstance(stub.AndThenThis(), _Stub)  # chaining unchanged
     assert stub_telemetry.snapshot()["attr_hits"] == {}
 
 
-def test_object_attr_access_is_recorded_when_enabled():
+def test_a_bc_stub_is_recorded_when_called_not_when_accessed():
+    # Spec R4 (Stage 4d): a BC name is an explicit stub on the class, and
+    # it records when CALLED; a hasattr / getattr probe records nothing.
     stub_telemetry.set_enabled(True)
     obj = TGObject()
-    obj.GetWarpCore  # unimplemented method name
+    obj.Destroy
+    hasattr(obj, "Destroy")
+    assert stub_telemetry.snapshot()["attr_hits"] == {}
+    obj.Destroy()
     hits = stub_telemetry.snapshot()["attr_hits"]
-    assert hits.get(("TGObject", "GetWarpCore")) == 1
+    assert hits == {("TGObject", "Destroy"): 1}
+
+
+def test_a_name_bc_never_had_raises_and_records_nothing():
+    # Stage 4d: no catch-all __getattr__; a name BC's TGObject never had
+    # raises AttributeError, as in BC, and is no stub to count.
+    stub_telemetry.set_enabled(True)
+    obj = TGObject()
+    with pytest.raises(AttributeError):
+        obj.GetWarpCore  # not BC surface
+    assert stub_telemetry.snapshot()["attr_hits"] == {}
 
 
 def test_chained_stub_access_records_with_breadcrumb():
     stub_telemetry.set_enabled(True)
     obj = TGObject()
-    obj.GetFriendlyGroup().AddName  # chained access through a returned _Stub
+    obj.Print().AddName  # chained access through a returned _Stub
     hits = stub_telemetry.snapshot()["attr_hits"]
-    # the parent method is recorded on the owning class
-    assert hits.get(("TGObject", "GetFriendlyGroup")) == 1
+    # the stub call is recorded on the owning class
+    assert hits.get(("TGObject", "Print")) == 1
     # the chained access is recorded with a dotted breadcrumb
-    assert any(attr.endswith(".AddName") for (_owner, attr) in hits)
+    assert hits.get(("TGObject", "Print.AddName")) == 1
 
 
 def test_internal_stub_bookkeeping_attrs_do_not_recurse():

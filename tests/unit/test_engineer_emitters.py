@@ -23,6 +23,7 @@ then _advance() drives the loop past the 0.5s delay so the delayed action
 fires. Shield/specific-shield announces bail at GREEN_ALERT, so the ship is
 put at RED_ALERT.
 """
+from tests.helpers import sub_members as _sm
 import sys
 
 import pytest
@@ -41,7 +42,7 @@ from engine.core.game import Game, Episode, Mission, _set_current_game
 from engine.core.loop import GameLoop, TICK_RATE
 from tests.helpers.subsystem_stage import tick_subsystems
 from engine.sdk_ui.widgets.ship_display import (
-    _reset_create_count as _reset_ship_display,
+    _reset_for_bridge_teardown as _reset_ship_display,
 )
 
 # EngineerCharacterHandlers module globals throttle the announce paths against
@@ -74,9 +75,7 @@ def engineer_world(monkeypatch):
     st_widgets._reset_module_state()
     _reset_ship_display()
     App.g_kSetManager._sets.clear()
-    App.g_kEventManager._broadcast_handlers.clear()
-    if hasattr(App.g_kEventManager, "_method_handlers"):
-        App.g_kEventManager._method_handlers.clear()
+    App.g_kEventManager.RemoveAllBroadcastHandlers()
     game = Game()
     episode = Episode()
     mission = Mission()
@@ -111,7 +110,7 @@ def engineer_world(monkeypatch):
     hull = HullSubsystem("Hull")
     hull.SetMaxCondition(100.0)
     hull.SetCondition(100.0)
-    hull._parent_ship = player
+    _sm.put(hull, _parent_ship=player)
     player.SetHull(hull)
 
     # Repair bay: seed teams + points so the native repair piece actually runs
@@ -238,13 +237,49 @@ def test_hull_level_change_announces(engineer_world):
 def test_report_speaks_hull_and_shield_status(engineer_world):
     ship, engineer, spoken = engineer_world
     menu = engineer.GetMenu()
-    evt = App.TGEvent_Create()
+    # A TGIntEvent, as BC (and bridge_officers.CommunicateToReport) posts
+    # it: EngineerMenuHandlers.Report reads pEvent.GetInt(), which a plain
+    # TGEvent has only through the catch-all Stage 4d removes.
+    evt = App.TGIntEvent_Create()
     evt.SetEventType(App.ET_REPORT)
+    evt.SetInt(0)
     evt.SetDestination(menu)
     App.g_kEventManager.AddEvent(evt)
     _advance(0.5)
     assert any(k.startswith("Hull") for k in spoken), spoken
     assert any(k.startswith("Shields") for k in spoken), spoken
+
+
+def test_reattach_keeps_one_report_handler_and_one_report(engineer_world):
+    """Issue #39: Brex said "Shields are at 100 percent" several times.
+
+    Every new player (each Quick Battle battle) re-runs the officers'
+    ConfigureForShip on the SAME menus. AttachMenuToEngineer detaches first,
+    but the SDK's DetachMenuFromEngineer removes "EngineerCharacterHandlers.
+    Report" while the attach registered __name__ + ".Report", i.e.
+    "Bridge.EngineerCharacterHandlers.Report": the removal never matched and
+    one more Report handler stacked up per battle."""
+    ship, engineer, spoken = engineer_world
+    from engine.appc.events import instance_handlers
+    bridge = App.g_kSetManager.GetSet("bridge")
+    for _battle in range(2):                     # two more battles
+        assert configure_bridge_officers(bridge, ship)["Brex"] is None
+    menu = engineer.GetMenu()
+    for event_type, name in (
+            (App.ET_REPORT, "Bridge.EngineerCharacterHandlers.Report"),
+            (App.ET_COMMUNICATE,
+             "Bridge.EngineerCharacterHandlers.Communicate")):
+        names = instance_handlers(menu, event_type)
+        assert names.count(name) == 1, names
+
+    evt = App.TGIntEvent_Create()
+    evt.SetEventType(App.ET_REPORT)
+    evt.SetInt(0)
+    evt.SetDestination(menu)
+    App.g_kEventManager.AddEvent(evt)
+    _advance(0.5)
+    assert [k for k in spoken if k.startswith("Shields")] == ["Shields100"], (
+        spoken)
 
 
 def test_communicate_routes_to_report(engineer_world):

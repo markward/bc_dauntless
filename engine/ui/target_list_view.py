@@ -17,27 +17,46 @@ from __future__ import annotations
 import json
 from typing import Optional
 
+from engine.core.ids import TGObject, implements
 from engine.ui import target_markers as _markers
 from engine.wings import service as wing_service
 from engine.ui.panel import Panel
 
 
 def _query_hull_percentage(ship) -> int:
-    """Return hull condition as an integer percentage 0-100, or 100 if
-    the ship has no hull subsystem (defensive — shouldn't happen on
-    real ships)."""
+    """Return hull condition as an integer percentage 0-100.
+
+    No hull at all: a TGObject (a planet, a ship before its hardpoint
+    loads) reads 0%, today's kept answer (Stage 4d R1: what TGObject's
+    catch-all used to give; whether it should read 100 is an open decision
+    for Mark). A non-TGObject without a hull getter, a hull without
+    GetConditionPercentage, or a hull that raises reads 100."""
     if ship is None:
         return 100
-    # Try GetHull then GetHullSubsystem — accessor name varies.
     hull = None
-    for name in ("GetHull", "GetHullSubsystem"):
-        if hasattr(ship, name):
+    if isinstance(ship, TGObject):
+        if implements(ship, "GetHull"):
             try:
-                hull = getattr(ship, name)()
+                hull = ship.GetHull()
             except Exception:
                 hull = None
-            if hull is not None:
-                break
+        if hull is None:
+            # A TGObject with no hull (a planet, a ship before its hardpoint
+            # loads) reads 0%, NOT the 100 above: before Stage 4d TGObject's catch-all
+            # answered GetHull / GetHullSubsystem with a stub hull whose
+            # percentage coerced to 0. Kept as it was (Stage 4d R1); whether
+            # it should read 100 is a separate decision.
+            return 0
+    else:
+        # Try GetHull then GetHullSubsystem — accessor name varies (fakes).
+        for name in ("GetHull", "GetHullSubsystem"):
+            if hasattr(ship, name):
+                try:
+                    hull = getattr(ship, name)()
+                except Exception:
+                    hull = None
+                if hull is not None:
+                    break
     if hull is None or not hasattr(hull, "GetConditionPercentage"):
         return 100
     try:
@@ -77,9 +96,18 @@ def _resolve_subsystem_by_name(ship, name: str):
     return None
 
 
+def _has_shields_getter(ship) -> bool:
+    """Does `ship` have a GetShields of its own? (implements for a TGObject:
+    TGObject's catch-all used to answer a planet's with a stub whose
+    percentage read 0 anyway; Stage 4d R1.)"""
+    if isinstance(ship, TGObject):
+        return implements(ship, "GetShields")
+    return hasattr(ship, "GetShields")
+
+
 def _query_shield_percentage(ship) -> int:
     """Return shield strength as an integer percentage 0-100."""
-    if ship is None or not hasattr(ship, "GetShields"):
+    if ship is None or not _has_shields_getter(ship):
         return 0
     shields = ship.GetShields()
     if shields is None or not hasattr(shields, "GetShieldPercentage"):
@@ -111,8 +139,22 @@ def _query_has_shields(ship) -> bool:
     Inert hulls (asteroids) still get a ShieldSubsystem, but with all six faces
     at MaxShields=0 — GetShieldPercentage() then reports 1.0 ("shields not a
     factor" for the AI), which would render a full bar. HasShields() lets the
-    view suppress the shield bar entirely for those targets."""
-    if ship is None or not hasattr(ship, "GetShields"):
+    view suppress the shield bar entirely for those targets.
+
+    A TGObject with no GetShields of its own (a planet) reads True: today's
+    kept answer (Stage 4d R1: what TGObject's catch-all used to give), so a
+    planet shows an empty (0%) shield bar; whether it should show the bar at
+    all is an open decision for Mark."""
+    if ship is None:
+        return False
+    if isinstance(ship, TGObject) and not implements(ship, "GetShields"):
+        # A TGObject with no shield getter (a planet) reads True: before Stage
+        # 4d TGObject's catch-all answered with a stub generator whose HasShields() was
+        # truthy. Kept as it was (Stage 4d R1); its shield bar reads 0%
+        # (_query_shield_percentage). Whether a planet should show the bar
+        # at all is a separate decision.
+        return True
+    if not hasattr(ship, "GetShields"):
         return False
     shields = ship.GetShields()
     if shields is None or not hasattr(shields, "HasShields"):
@@ -429,14 +471,12 @@ def reconcile_subsystem_lock() -> None:
     And drops the lock when there is no ship-level target at all.
     `sensor_detection.clear_undetectable_player_lock` (a ship cloaking
     OUTSIDE its detection bubble is one way there) calls
-    `player.SetTarget(None)`, but `ShipClass.SetTarget` never touches
-    `_target_subsystem` — nothing does, there are only four clear sites
-    and none of them covers this. Left alone, the stale subsystem
-    reference survives with no ship attached and resurfaces as
-    `selected_subsystem` the moment the player targets a DIFFERENT ship,
-    since `GetTargetSubsystem()` answers unconditionally regardless of
-    the current ship-level target. Pre-existing gap; closed here because
-    this is the natural place, not because this branch introduced it."""
+    `player.SetTarget(None)`, and `ShipClass.SetTarget` keeps the lock on
+    a change to NO target: native `set_target` drops it only on a change
+    to a ship it is not on (`drop_foreign_lock`, which covers the SDK's
+    keyboard retargets and missions). Left alone, the lock would hold a
+    reference to a subsystem that may die, and resurface when the player
+    next targets the lock's own ship."""
     from engine.core.game import Game_GetCurrentGame
     game = Game_GetCurrentGame()
     player = game.GetPlayer() if game is not None else None

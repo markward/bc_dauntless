@@ -4,7 +4,7 @@ Two properties fixed together (live symptom: the ship "waves its nose
 around in circles in a back and forth motion" and never lands on target):
 
 1. Frame: the solver builds a WORLD-frame axis·angle vector, but the
-   integrator (ship_motion._integrate_rotation) treats the setpoint as
+   integrator (kernel M's integrate_rotation) treats the setpoint as
    BODY-frame rates. The solver must convert (v_body = Rᵀ·v_world) —
    unconverted it is only correct near identity attitude.
 2. Damping: the commanded rate is capped at √(2·MaxAngularAccel·θ) so a
@@ -20,7 +20,7 @@ import math
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 
 _DT = 1.0 / 60.0
 
@@ -50,7 +50,7 @@ def _run_closed_loop(ship, target, seconds):
     history = []
     for _ in range(int(seconds * 60)):
         ship.TurnTowardLocation(target)
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
         history.append(_face_dot(ship, target))
     return history
 

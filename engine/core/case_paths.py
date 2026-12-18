@@ -45,18 +45,3 @@ def resolve(base: Path, rel: str):
             return None
         cur = cur / match
     return cur
-
-
-def rglob_py(root: Path, name: str) -> list:
-    """Every `<name>.py` under `root`, matched case-insensitively, sorted.
-
-    Python 3.12+ matches case-insensitively during its own single walk; 3.11
-    falls back to filtering a walk of every .py file.
-    """
-    pattern = f"{name}.py"
-    try:
-        found = root.rglob(pattern, case_sensitive=False)
-    except TypeError:  # Python 3.11: no case_sensitive parameter
-        target = pattern.casefold()
-        found = (p for p in root.rglob("*.py") if p.name.casefold() == target)
-    return sorted(found)

@@ -51,12 +51,15 @@ public:
 private:
     /// Shared per-sphere draw loop used by render() and bake(). Caller sets the
     /// target framebuffer/viewport and (for bake) the per-face view/proj.
+    /// `star_scale`: proc_stars' core scale (render: the long-lens global;
+    /// bake: always 1, the cubemap holds the unscaled sky).
     void draw_backdrops(const std::vector<Backdrop>& backdrops,
                         const glm::mat4& view_no_translation,
                         const glm::mat4& proj,
                         Pipeline& pipeline,
                         bool procedural,
-                        float now_seconds);
+                        float now_seconds,
+                        float star_scale);
 
     /// Lazy-tessellated UV sphere keyed by target_poly_count. Most BC
     /// systems use 256; cache grows on demand if a script requests
@@ -75,6 +78,10 @@ private:
     int bakes_count_ = 0;
     static constexpr int kSkyFaceSize = 1024;
 };
+
+/// Whether the sky is drawn from the baked cubemap: `bakeable` (all-procedural
+/// backdrops) and no long-lens star scale (< 0.999 draws per frame instead).
+bool sky_uses_cubemap(bool bakeable, float star_scale);
 
 /// True iff `backdrops` is non-empty and every entry is procedural (empty
 /// texture_path) — the map-driven sky case that the cubemap bake handles.

@@ -28,6 +28,7 @@ RegisterExternalFunctions called?") passes over a registration that resolves to
 nothing, which is the other half of the same bug.
 """
 import pytest
+from tests.helpers import ai_fields
 
 
 SHIPS = 12
@@ -86,8 +87,8 @@ def _nodes_named(name):
             return
         if node.GetName() == name:
             found.append(node)
-        walk(getattr(node, "_contained_ai", None))
-        for child in (getattr(node, "_ais", None) or []):
+        walk(ai_fields.attr(node, "_contained_ai", None))
+        for child in (ai_fields.attr(node, "_ais", None) or []):
             walk(child[1] if isinstance(child, tuple) else child)
 
     for ship in iter_ships():
@@ -111,13 +112,13 @@ def test_the_forward_torpedo_gate_becomes_reachable_in_a_crowded_fight(
     reached = False
     for _ in range(MEASURE_TICKS):
         loop.tick()
-        if any(g._status == App.ArtificialIntelligence.US_ACTIVE for g in gates):
+        if any(ai_fields.attr(g, "_status") == App.ArtificialIntelligence.US_ACTIVE for g in gates):
             reached = True
             break
 
     if not reached:
         sample = gates[0]
-        vec = [c.GetStatus() for c in sample._conditions]
+        vec = [c.GetStatus() for c in ai_fields.attr(sample, "_conditions")]
         pytest.fail(
             "FwdTorpsOrPulseReady never reached ACTIVE across "
             f"{len(gates)} ships in {MEASURE_TICKS} ticks; sample condition "
@@ -137,7 +138,7 @@ def test_the_using_weapon_condition_is_actually_set_by_the_broadcast(
 
     using_weapon = []
     for gate in _nodes_named("FwdTorpsOrPulseReady"):
-        for cond in gate._conditions:
+        for cond in ai_fields.attr(gate, "_conditions"):
             inst = getattr(cond, "_instance", None)
             if type(inst).__name__ == "ConditionUsingWeapon":
                 using_weapon.append(cond)
@@ -179,7 +180,7 @@ def test_a_retarget_reaches_the_range_conditions_in_a_live_tree(nonfed_scene):
 
     gates = _nodes_named("CloseRange")
     assert gates, "no CloseRange nodes — scene did not build NonFedAttack"
-    in_range = [c._instance for g in gates for c in g._conditions
+    in_range = [c._instance for g in gates for c in ai_fields.attr(g, "_conditions")
                 if type(getattr(c, "_instance", None)).__name__ == "ConditionInRange"]
     assert in_range, "no ConditionInRange instances under CloseRange"
 

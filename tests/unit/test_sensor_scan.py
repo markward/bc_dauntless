@@ -15,6 +15,7 @@ so they never double-fire against the passive dwell. Both are deferred by BC's
 identification dwell (default 4.0 s) — tests tick the contact manager forward
 to settle them.
 """
+from tests.helpers import sub_members as _sm
 import App
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import SensorSubsystem
@@ -22,6 +23,14 @@ from engine.appc.sets import SetClass
 from engine.appc.planet import Planet_Create
 from engine.appc import sensor_contacts, sensor_dials
 from engine.core.game import Game, _set_current_game
+import pytest  # noqa: E402
+from tests.helpers import game_clock  # noqa: E402
+from tests.helpers.sensor_refusals import no_sensor_refusals  # noqa: E402,F401
+
+# Every sensor query here is answered by the native kernel
+# (tests/helpers/sensor_refusals.py); a test whose subject is a query it
+# does not answer is marked expects_sensor_refusal.
+pytestmark = pytest.mark.usefixtures("no_sensor_refusals")
 
 _identified: list = []
 
@@ -45,8 +54,8 @@ def _player_in_set(base_range=2000.0, at=(0.0, 0.0, 0.0)):
     player = ShipClass_Create("Galaxy")
     player.SetTranslateXYZ(*at)
     sensors = SensorSubsystem("Sensors")
-    sensors._max_condition = 100.0
-    sensors._condition = 100.0
+    _sm.put(sensors, _max_condition=100.0)
+    _sm.put(sensors, _condition=100.0)
     sensors.SetBaseSensorRange(base_range)
     player.SetSensorSubsystem(sensors)
     s.AddObjectToSet(player, "player")
@@ -91,11 +100,11 @@ def test_scan_identifies_all_in_set_ignoring_range(monkeypatch):
     ScanAllObjects spaces the three contacts' identifications one dwell apart,
     so settling the last one needs n * dwell game-time to pass. IdentifyObject
     arms its deferred identification relative to the REAL game clock
-    (sensor_contacts._now()) when no explicit now_gt is given, so pin it to a
+    (the game clock) when no explicit now_gt is given, so pin it to a
     known value -- otherwise the tick()s below are comparing against whatever
     game time happened to leak in from other tests, not the fixture's own
     timeline."""
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 0.0)
+    game_clock.pin(monkeypatch, 0.0)
     _subscribe()
     s, player, sensors = _player_in_set(base_range=2000.0)
 
@@ -123,7 +132,7 @@ def test_scan_identifies_all_in_set_ignoring_range(monkeypatch):
 
 
 def test_scan_excludes_player_and_non_contacts(monkeypatch):
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 0.0)
+    game_clock.pin(monkeypatch, 0.0)
     _subscribe()
     s, player, sensors = _player_in_set(base_range=2000.0)
     from engine.appc.objects import ObjectClass
@@ -140,7 +149,7 @@ def test_scan_excludes_player_and_non_contacts(monkeypatch):
 
 
 def test_scan_does_not_refire_for_known_contacts(monkeypatch):
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 0.0)
+    game_clock.pin(monkeypatch, 0.0)
     _subscribe()
     s, player, sensors = _player_in_set(base_range=2000.0)
     target = ShipClass_Create("BirdOfPrey")
@@ -172,7 +181,7 @@ def test_scan_with_no_ship_returns_empty_sequence():
 # --------------------------------------------------------------------------
 
 def test_identify_object_marks_one_known_and_broadcasts_once(monkeypatch):
-    monkeypatch.setattr(sensor_contacts, "_now", lambda: 0.0)
+    game_clock.pin(monkeypatch, 0.0)
     _subscribe()
     s, player, sensors = _player_in_set(base_range=2000.0)
     target = ShipClass_Create("BirdOfPrey")

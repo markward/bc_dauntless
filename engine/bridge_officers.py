@@ -31,6 +31,21 @@ _STATIONS = (
 
 _COMMUNICATE_HANDLER = __name__ + ".CommunicateToReport"
 
+# Instance handlers an SDK AttachMenuTo* registers that its own Detach never
+# removes, by bridge object name: (App event-type attribute, handler name).
+# Bridge/EngineerCharacterHandlers.py registers __name__ + ".Report" (and
+# ".Communicate"), i.e. "Bridge.EngineerCharacterHandlers.Report", but
+# DetachMenuFromEngineer removes the literal "EngineerCharacterHandlers.Report",
+# which matches nothing. Each re-attach on the same menu (every new player:
+# each Quick Battle battle) stacked one more Report, and Brex gave his report
+# once per copy (issue #39). The other stations' Detach use __name__.
+_UNDETACHED_SDK_HANDLERS = {
+    "Engineer": (
+        ("ET_REPORT", "Bridge.EngineerCharacterHandlers.Report"),
+        ("ET_COMMUNICATE", "Bridge.EngineerCharacterHandlers.Communicate"),
+    ),
+}
+
 # _officer_key of the last configure_bridge_officers call. Identities, not
 # objects, so a stale pairing never keeps a dead player or bridge alive.
 _configured_key = None
@@ -64,6 +79,7 @@ def configure_bridge_officers(bridge_set, player):
             module = __import__("Bridge.Characters." + char_name,
                                 fromlist=[char_name])
             module.ConfigureForShip(bridge_set, player)
+            _drop_undetached_sdk_handlers(bridge_set, object_name)
             _wire_communicate_to_report(bridge_set, object_name)
             results[char_name] = None
         except Exception as exc:
@@ -72,6 +88,25 @@ def configure_bridge_officers(bridge_set, player):
                 "bridge officer ConfigureForShip %s (%s)"
                 % (char_name, object_name), exc)
     return results
+
+
+def _drop_undetached_sdk_handlers(bridge_set, object_name) -> None:
+    """Keep one copy of each handler in _UNDETACHED_SDK_HANDLERS: what the
+    SDK's Detach meant to leave after its re-attach. RemoveHandlerForInstance
+    removes the OLDEST match, so the copy kept is the newest registration."""
+    pairs = _UNDETACHED_SDK_HANDLERS.get(object_name)
+    if not pairs:
+        return
+    import App
+    from engine.appc.events import instance_handlers
+    char = App.CharacterClass_Cast(bridge_set.GetObject(object_name))
+    menu = char.GetMenu() if char is not None else None
+    if not menu:
+        return
+    for type_attr, name in pairs:
+        event_type = getattr(App, type_attr)
+        for _extra in range(instance_handlers(menu, event_type).count(name) - 1):
+            menu.RemoveHandlerForInstance(event_type, name)
 
 
 def _wire_communicate_to_report(bridge_set, object_name) -> None:
@@ -105,7 +140,8 @@ def CommunicateToReport(pMenu, pEvent):
     menu, matching BC where officers without a report say exactly that.
     """
     import App
-    if pMenu._handlers.get(App.ET_REPORT):
+    from engine.appc.events import instance_handlers
+    if instance_handlers(pMenu, App.ET_REPORT):
         evt = App.TGIntEvent_Create()
         evt.SetEventType(App.ET_REPORT)
         evt.SetInt(0)

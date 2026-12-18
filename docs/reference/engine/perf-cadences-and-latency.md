@@ -27,6 +27,7 @@ This file is the detail; `CLAUDE.md` carries only the one-line pointer.
 | AI ship glow state poll | `AI_GLOW_POLL_S` | 0.05 s game time | `engine/appc/subsystem_glow.py` |
 | Hum reallocation | `HUM_REALLOC_PERIOD_S` | 0.1 s wall + on scene switch / removal / death | `engine/audio/hum_allocator.py` |
 | Wing brain (Quick Battle wings) | dial `brain_period_s` ("wings") | 1.0 s / 1 Hz game time, wings phase-staggered | `engine/wings/service.py` (`tick`), `engine/wings/brain.py`; section 8 |
+| Render thread (threaded only, not a cadence) | none (`DAUNTLESS_RENDER_INLINE=1` draws on main) | one frame of display latency; draw stats one frame late | `native/src/host/{publish,render_thread,render_frame}.cc`; section 9 |
 
 The avoidance and AI-sleep cadences are environment-overridable — `DAUNTLESS_AVOID_EVADE_DELAY_S` and
 `DAUNTLESS_AI_MAX_SLEEP`. Setting the avoid delay to `0.0` restores the SDK's
@@ -81,8 +82,8 @@ decision is 1.7% of the horizon.
 
 **It does cost separation, for some phases — and the phase depends on object
 creation order.** Each ship's first evasion reschedule is offset by
-`ai_optimized._phase_factor`, a hash of `ship.GetObjID()`; object ids come off
-one process-wide counter (`engine.core.ids._counter`), so which phases a crowd
+the AI walk's phase factor (`phase_factor` in `native/src/host/aitree.cc`), a hash of `ship.GetObjID()`; object ids come off
+one process-wide counter (THE COUNTER in `native/src/host/object_ids.h`; `engine.core.ids._counter` before C runtime phase 2 Task 8), so which phases a crowd
 lands on is set by how many objects were created before it. Measured over a
 sweep of 41 pinned counter bases (same crowd, SDK-exact `0.0` vs `0.25`):
 
@@ -120,7 +121,7 @@ Closest approach against a combined radius of 40 GU, charger at its scripted
 
 | scan | `0.25` (shipped) | `0.0` (SDK-exact) |
 |---|---|---|
-| engine scan (opt-in) | 0/32 overlap, min 62.72 | 0/32, min 45.42 |
+| engine scan (opt-in; removed 2026-11-17, see below) | 0/32 overlap, min 62.72 | 0/32, min 45.42 |
 | shipped SDK scan, flee-direction stream rewound | 0/32, min 57.36 | 4/32 overlap, min 37.66 |
 | shipped SDK scan, stream running (as in a game) | 0/32, min 42.03 | 4/32 overlap, min 36.95 |
 
@@ -155,10 +156,16 @@ cadenced closest ≥ worst SDK-exact closest over the sweep).
 
 ### ⚠️ Until 2026-08-28 this described a configuration nobody ran
 
-The cadence, and the `_phase_factor` herd-breaker beside it, were applied only
-in `_replace_avoid_obstacles` — i.e. to the *engine* scan, which is opt-in
-behind `DAUNTLESS_ENGINE_AVOIDANCE=1` and **off by default**. The default SDK
-path got neither.
+The cadence, and the phase-factor herd-breaker beside it, were applied only
+to the opt-in *engine* avoidance scan (`DAUNTLESS_ENGINE_AVOIDANCE=1`, off by
+default). The default SDK path got neither.
+
+**The engine scan was removed 2026-11-17 (Stage 7a).** Phase 6's native stock
+`AvoidObstacles` scan delivered the goal it was kept for (a cheaper scan than
+the SDK's Python loop), and it had been off by default since it suppressed the
+attack subtree through `PS_SKIP_ACTIVE`. The env var, `_replace_avoid_obstacles`
+and `_engine_avoidance_class` no longer exist; the cadence and phase offset
+live on the default wrapper. The figures above for it are history.
 
 That went unnoticed because avoidance was **wholly inert**:
 `ProximityManager.GetNextObject` was a hardcoded `return None`, so BC's
@@ -173,7 +180,19 @@ cadence missing.
 ## 4. A ship's AI tree may sleep up to `AI_MAX_SLEEP_TICKS`
 
 Default 4 ticks (~66 ms at 60 Hz). **`ForceUpdate` is therefore no longer
-"next tick."**
+"next tick."** Since Stage 3c the due stamp (`_ai_next_walk_due`) is C++-owned
+and the roster that decides sleep (set order, rock skip, defensive-cloak skip,
+no-AI skip) is native, so a sleeping or AI-less ship costs no Python call.
+The defensive cloak that runs before it (`gl.cloak`) is native too since
+Stage 4d (`defensive_cloak.cc`; the walk reads the row's `def_hiding`). Not a
+cadence, but a latency to know: its `ET_CLOAK_BEGINNING` /
+`ET_DECLOAK_BEGINNING` handlers run after the whole step, not between ships
+(spec 2026-11-16-native-app-stage4d-main R1), so a handler's change to
+another ship's AI reaches that ship's cloak decision on the next tick.
+A ship with no mirror row is not walked at all: it is left out of the
+roster and counted as a refusal (`ai_driver.roster_refusals()["no_row"]`,
+Stage 3e; only a test that forgets a row reaches it). The stamp reads back
+as a float.
 
 ## 5. The contact list is re-derived on the sensor sweep and on events
 
@@ -199,8 +218,8 @@ an event-manager listener (the mission swap clears those):
   the threshold on its own;
 - a set's contact view changing (`set_index._push`: add, leave, remove, hide,
   reset), which covers a ship entering or leaving the player's set;
-- every cloak transition (`CloakingSubsystem._fire`, reached by the native
-  completion `native_subsystems._cloak_done` too);
+- every cloak transition (C: `native/src/host/subsystem_deliveries.cc`, the
+  deleted `CloakingSubsystem._fire`'s mark, the stage's completions included);
 - an identification commit (`sensor_identification._identify_one`) and a lost
   track (`sensor_contacts._lose_track`, `on_exited_set`), so a row's caption
   never trails the reticle;
@@ -260,12 +279,11 @@ gain stays per-frame Python (only the player warps).
 
 ## ⚠️ Cadences 3 and 4 COMPOUND — and the combination is unmeasured
 
-Avoidance now lives *inside* the sleeping AI tree: `tick_collision_avoidance`
-was removed from `GameLoop.tick` (see `engine/core/loop.py:63-71`, and
+Avoidance now lives *inside* the sleeping AI tree: the standalone
+`tick_collision_avoidance` pass was removed from `GameLoop.tick` (and its module,
+`engine/appc/collision_avoidance.py`, deleted 2026-11-21; see
 [`avoidance-duplication.md`](avoidance-duplication.md) for why running it there
-made missions pay for avoidance twice and discard the first answer). The
-standalone `tick_collision_avoidance` function still exists in
-`engine/appc/collision_avoidance.py` but is now **called only from tests**.
+made missions pay for avoidance twice and discard the first answer).
 
 So worst-case re-decision latency is **0.25 s of cadence + up to 66 ms of sleep
 skew**.
@@ -288,7 +306,8 @@ Since fire control went native only (2026-11-03,
 ruling R8), `ET_TRACTOR_BEAM_STARTED_FIRING` and
 `ET_TRACTOR_BEAM_STOPPED_FIRING` are **effect-queue entries**: the native
 tractor walk (`k1_fire_control.cc` `tractor_sync`) queues them on the firing
-edge, and `engine/appc/effect_queue.py` posts them when the queue is
+edge, and the effect queue's C delivery
+(`native/src/host/subsystem_deliveries.cc`) posts them when the queue is
 delivered, **one tick after the beam gripped or dropped**. A handler that
 reacts to the grip therefore acts a tick late. E7M2's tractor win also lands
 one tick later. That is the design, not a missed event. The `tractor_modes`
@@ -302,7 +321,7 @@ starts one TICK after the grip, as Mark ruled. The history is kept because
 the two consequences listed here still hold.
 
 The tractor force moved from the combat step (`cb.tractors`) into the motion
-stage (`ship_motion.tick_tractors`, row `motion.tractors` under `gl.motion`;
+stage (`native_motion.tick_tractors`, formerly `ship_motion.tick_tractors`; row `motion.tractors` under `gl.motion`;
 Mark's ruling, native motion phase 2 Task 7). Headless, where a frame is one
 tick, the pull starts one tick after the K1 tractor walk grips. **In the host
 it starts one frame later**: a host frame runs all N `GameLoop` ticks first,
@@ -357,7 +376,7 @@ every shift shows on multi-tick frames, i.e. below 60 fps.
 | 11 | A frame frozen by `sim.keys` (a dev key) | GameLoop ticks ran, combat did not | the frame's whole ticks run (*n* is decided at frame top). So that frame has `_ships_this_tick` set, and the render section applies the render origin and pushes combat feeds for the ticks that ran (a frame frozen from its top still runs none and pushes none) | `test_frame_frozen_mid_frame_still_runs_its_whole_ticks` |
 | 12 | Interpolation re-seat | prev = pose before the last GameLoop tick | prev = pose after whole tick *n−1* | `test_reseat_runs_after_the_penultimate_boundary` |
 | 14 | Tractor pull, HOLD and release latency | one FRAME after the K1 grip (the motion stage ran all of a frame's ticks before any combat) | one TICK, as Mark ruled | `tractor_modes` scene (was unchanged when recorded: headless, one tick a frame; no recording since 2026-11-10); ⚠️ Mark's live check |
-| 13 | Unchanged | — | collisions, debris, dash, hand-off, the frame-end boundary, nebula and radiation (still batched after all ticks, Mark's decision 3), the cadences above | existing tests |
+| 13 | Unchanged | — | collisions, debris, dash, hand-off, the frame-end boundary, nebula and radiation (still batched after all ticks, Mark's decision 3; since Stage 4d each is one native step per tick whose events are delivered at the end of its own effect-queue session, nebula first, R1/R2 of the 4d main spec), the cadences above | existing tests |
 
 The tests named are in `tests/integration/test_whole_ticks.py` (real host
 frames through `_run_frame_sim`, headless). Two more pins: a RecreatePlayer
@@ -392,18 +411,75 @@ NPC warps never wait.
 ## The native subsystem stage (native only)
 
 The per-tick subsystem stage (shields, power plant and consumers, cloak,
-repair, rigless-ship articulation skip) runs in C++ only
+repair, articulation) runs in C++ only
 (`engine/appc/native_subsystems.py` driving `native/src/combat/`
 `subsystem_step.cc`). It is not a cadence and changes no timing. Phase 6 Task 8
 deleted the Python loop and its `DAUNTLESS_NATIVE_SUBSYSTEMS` switch, so a
 suspected subsystem fault can no longer be A/B'd against a Python copy. Look
 instead at `native_subsystems.skip_counts()` and the stderr `native subsystems:
-... skipped` lines. A piece the mirror cannot run (a dropped row, an unnamed
-subsystem) is skipped, not run, and is counted and logged once per (piece,
-reason). Under `DAUNTLESS_NATIVE_AUDIT=1` a skip is an audit failure. The
+... skipped` lines. A piece the mirror cannot run (a ship with no row, a
+subsystem it cannot name) is skipped, not run, and is counted and logged once
+per (piece, reason). (There is no audit mode: `DAUNTLESS_NATIVE_AUDIT` was
+deleted in C runtime phase 2 T20 slice 20-A.) (A ship with no mirror row is an articulation refusal too since Stage
+3e Task 6, counted `articulation_refusals()["no_row"]`; there is no Python
+`tick_ship` since Stage 3e Task 11.) The
 scene invariants assert zero skips; nothing records the stage; a unit test ticks
 its own ships through `tests/helpers/subsystem_stage.py`, which fails on any
 skip. The shield cadence above is unchanged.
+
+**Stage 3a (native App layer): events deliver after the whole stage.** C++ now
+owns the power, shield, cloak and repair fields, and runs each set's walk in
+one native call with no Python in the middle. The stage's events (shield and
+battery crossings, breach, decloak, cloak done, repair cannot / done) queue as
+effect-queue entries and are delivered together, once, at the end of
+`native_subsystems.step_all`. Our design, not SDK-forced. Before, a handler ran
+in the middle of the walk and a later ship in the same walk saw its change.
+Now a handler's change to power, shields, cloak or a repair queue reaches
+other ships and pieces from the next tick (weapons and combat later in this
+tick do see it). How to recognise it in play: a reaction to a crossing (a
+power-down on a breach, a shield warning) that used to land on a neighbour
+the same tick lands one tick later (about 17 ms). Stock handlers do not
+depend on the same-walk order. A handler reading `GetWatchedVariable()` now
+sees the NEW value (the value commits natively before the handler runs).
+
+**Stage 3c (native App layer): motion, torpedo fields, AI due and
+articulation are C++-owned; no switch.** Our design, not SDK-forced.
+`DAUNTLESS_NATIVE_MOTION` is gone, so a suspected motion fault can no longer
+be A/B'd against a Python copy; compare against the motion stage's recorded
+vectors, `tests/fixtures/motion_kernel_vectors.json.gz` (and
+`fight_articulation_vectors.json.gz`; the torpedo kernel against its recorded
+vectors, `tests/fixtures/k3_kernel_vectors.json.gz`). Rocks drift inside kernel M
+(profiler scope `motion.drift`, with `motion.kernel@gl.rock_motion` inside
+it, under `gl.rock_motion`). Articulation is a native
+step at the end of the subsystem walk; its render push (node overrides) and
+hull-piece sync run after the set's walk, still the same tick. Counters:
+`motion_refusals` (with `no_row` and `dropped_ref` since Stage 3e Task 6,
+which deleted `motion_python_rows` and `articulation_python_ticks`: a
+row-less ship holds still, is not articulated and its AI tree is not
+walked), `motion_warp_rows`, `articulation_refusals`,
+`ai_driver.roster_refusals()`; each reads 0 in stock scenes except the warp
+rows during an in-system warp. A motion input the kernel cannot represent (an
+int or string speed) holds the ship still that tick instead of flying Python's
+branch. The full list of behaviour changes is the stage spec's section 8.
+
+**Stage 3b (native App layer): no weapon sleep; beam and torpedo damage
+lands in the walk, its events after it.** Every weapon of every ship is
+stepped every tick: the sleeping-weapons stage (`passive_weapons`,
+`WakeField`, `DAUNTLESS_PASSIVE_STATE`) is gone, so a weapon never waits for
+a wake. K2's phaser pulses and K3's torpedo hits apply their damage to the
+mirror INSIDE the walk (damage.h), so a later pulse or hit in the same walk
+sees the post-damage state; since Stage 3d the condition fields are
+C++-owned and nothing is copied back, so a Python reader sees the row. What
+lags is only the events (the subsystem events, the watchers' range checks,
+the repair queueing, the hit presentation): they are delivered after the
+walk, the same tick. Our design, not SDK-forced. Death timing is unchanged
+(it is at the tick boundary, since native damage). There is no switch or
+Python copy to A/B against; the differentials compare to the recorded runs
+of the deleted frozen oracles (`tests/fixtures/k{0,2,3}_kernel_vectors.json.gz`,
+`k4_eligibility_vectors.json.gz` and the fight vectors).
+A case a kernel cannot decide is a counted refusal (`k0_refusals`,
+`k1_no_fire`, `k2_refusals`, `k3_refusals`, `k4_refusals`, logged once per
+reason), never a hand-back to Python.
 
 ---
 
@@ -448,3 +524,22 @@ Phase C: an attack slot's point tracks the live target pose every 0.2 s in
 
 Phase D: a wing reads its allies' statuses as published at their last brain
 tick, so an ally's status is up to one brain period (1 s) old.
+
+## 9. The render thread adds one frame of display latency (not a cadence)
+
+With GL drawing on its own thread, main builds packet N+1 while the render
+thread draws N, and main waits until the render thread has taken N+1 before it
+starts N+2 (`main.wait_render`). What is on screen is therefore the state as of
+the previous publish: **one frame later than the old single-thread loop**
+(spec decision 2, `docs/superpowers/specs/2026-12-03-render-thread-design.md`
+6.2). A longer queue was refused because it would cost a second frame. Input
+-> pixel latency is one frame longer; the sim and Python see no change.
+
+Python also reads **draw stats one frame late** when threaded (the draw stats and
+far fades Python mirrors after `frame()`, `far_pump_atlas_uploads`' pending
+count): they come back from the render thread with the retired packet
+(`RetiredDraw`, `native/src/host/render_frame.h`). Inline mode
+(`DAUNTLESS_RENDER_INLINE=1`, the pytest default) has neither delay. Not a
+bug: a stat that reflects the previous draw, or a screenshot that misses an
+effect by one frame, is this. Tools that need the finished frame call
+`wait_for_render()` first.

@@ -37,6 +37,11 @@ public:
         std::string basename,
         const std::vector<std::filesystem::path>& search_dirs);
 
+    /// Forget every cached directory listing, so the next resolve sees the
+    /// directory as it is now -- a file DELETED since is no longer returned
+    /// (a miss alone only ever finds added files). For a developer reload.
+    void forget_listings() { cache_.clear(); }
+
 private:
     using LowerToActual = std::unordered_map<std::string, std::string>;
     std::unordered_map<std::string, LowerToActual> cache_;

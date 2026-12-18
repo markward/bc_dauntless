@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -138,6 +139,25 @@ public:
     // decode that threw becomes a remembered failure (as a lazy load's would)
     // and costs no budget.
     int pump_atlas_uploads(int max_uploads);
+    // ── Main-side front (render-thread spec §4) ─────────────────────────
+    // Any thread; no GL and never a wait on render-thread work (set_atlas_
+    // paths' drop_decodes joins the decode workers). Each only records;
+    // apply_requests() performs them on the render thread, in call order.
+    //
+    // set_atlas_paths at the next apply. Drops a prefetch requested before
+    // it: that prefetch was for the old paths, which the change drops.
+    void request_atlas_paths(std::vector<std::pair<std::string, std::string>> albedo_normal);
+    // prefetch_atlases at the next apply (after any path change).
+    void request_prefetch();
+    // Adds `max_uploads` to the budget the next apply spends on
+    // pump_atlas_uploads (summed over every call since the last apply) and
+    // returns the pending count as of the last apply -- at least 1 while a
+    // requested prefetch is unapplied, so a caller pumping "until none is
+    // pending" never stops before the prefetch has even started.
+    int request_atlas_uploads(int max_uploads);
+    // Render thread (the host: each frame, after the GPU queue drain).
+    void apply_requests();
+
     // TEST-ONLY: block until the workers have decoded everything queued
     // (installs nothing).
     void debug_wait_atlas_decodes();
@@ -150,6 +170,13 @@ public:
     // TEST-ONLY: while paused no decode worker starts, so queued atlases stay
     // queued (atlas_for's take-it-yourself path); unpausing starts them.
     void debug_pause_decode_workers(bool paused);
+    // TEST-ONLY seam: called by apply_requests() right after it has taken
+    // the requests and released requests_mutex_, before it applies them. A
+    // test calls request_* from it to stand in, deterministically, for main
+    // calling at that moment from another thread. Empty in the engine.
+    void set_apply_window_hook_for_test(std::function<void()> hook) {
+        apply_window_hook_ = std::move(hook);
+    }
     // TEST-ONLY: the most atlases ever decoding at once on the workers.
     int debug_max_decodes_in_flight() const { return queue_->max_running.load(); }
 
@@ -189,6 +216,18 @@ private:
     // Drop every queued job and pending decode, and join the workers.
     void drop_decodes();
     void ensure_geometry();
+
+    // request_* -> apply_requests hand-over, guarded by requests_mutex_.
+    struct Requests {
+        bool has_paths = false;
+        std::vector<std::pair<std::string, std::string>> paths;
+        bool prefetch = false;
+        int upload_budget = 0;
+    };
+    std::mutex requests_mutex_;
+    Requests requests_;
+    std::atomic<int> published_pending_{0};   // pending_.size() at the last apply
+    std::function<void()> apply_window_hook_;  // set_apply_window_hook_for_test
 
     std::vector<std::pair<std::string, std::string>> paths_;
     std::map<int, AtlasGpu> atlases_;

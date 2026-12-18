@@ -15,24 +15,26 @@ from engine.appc.objects import DamageableObject
 from engine.appc.math import TGPoint3
 
 
-class _FakeSet:
-    def __init__(self):
-        self.removed = []
-    def RemoveObjectFromSet(self, name):
-        self.removed.append(name)
-
-
 class _Obj(DamageableObject):
+    """A DamageableObject in a real set (the removal is C since C runtime
+    phase 2 Task 12 slice 3: ship_death._remove reads the C GetName /
+    GetContainingSet, never a Python override)."""
     def __init__(self, name="Doomed", loc=None, radius=1.0):
         super().__init__()
-        self._name = name
         self._loc = loc or TGPoint3(0.0, 0.0, 0.0)
         self._radius = radius
-        self._set = _FakeSet()
-    def GetName(self):          return self._name
+        import App
+        self._home = App.SetClass_Create()
+        self._home.AddObjectToSet(self, name)
     def GetWorldLocation(self): return self._loc
     def GetRadius(self):        return self._radius
-    def GetContainingSet(self): return self._set
+
+
+def _removed(obj):
+    """The names removed from the object's home set (the deleted fake set's
+    `removed`)."""
+    name = obj.GetName()
+    return [] if obj._home.GetObject(name) is obj else [name]
 
 
 @pytest.fixture(autouse=True)
@@ -40,6 +42,22 @@ def _clean():
     object_lifetime.reset()
     yield
     object_lifetime.reset()
+
+
+def _splash_spy(splashed):
+    """The expiry is C (Ruling OVR-1 slice 4b): its splash is observed at the
+    C death bodies' TEST seam (death_native.h THE RECORDER'S SEAM), which
+    records it and answers None (the real splash does not run)."""
+    import _dauntless_host as _h
+    _h._test_death_spy(lambda kind, *a: splashed.append(a[0])
+                       if kind == "splash" else NotImplemented)
+
+
+@pytest.fixture
+def _no_spy():
+    yield
+    import _dauntless_host as _h
+    _h._test_death_spy(None)
 
 
 # ── accessors + IsDying derivation ──────────────────────────────────────────
@@ -74,58 +92,48 @@ def test_explicit_setdying_still_dying_without_lifetime():
 
 # ── countdown + removal ─────────────────────────────────────────────────────
 
-def test_countdown_removes_object_when_expired(monkeypatch):
-    from engine.appc import splash_damage
-    monkeypatch.setattr(splash_damage, "apply", lambda *a, **k: None)
+def test_countdown_removes_object_when_expired():
     obj = _Obj(name="Freighter")
     obj.SetLifeTime(4.0)
 
     object_lifetime.advance(2.0)
-    assert obj.GetContainingSet().removed == []   # still alive
+    assert _removed(obj) == []   # still alive
     assert obj.IsDead() == 0
 
     object_lifetime.advance(2.0)                   # crosses zero
     assert obj.IsDead() == 1
-    assert obj.GetContainingSet().removed == ["Freighter"]
+    assert _removed(obj) == ["Freighter"]
 
 
-def test_expiry_applies_faithful_splash(monkeypatch):
-    from engine.appc import splash_damage
+def test_expiry_applies_faithful_splash(_no_spy):
     splashed = []
-    monkeypatch.setattr(splash_damage, "apply",
-                        lambda obj, ship_instances=None: splashed.append(obj))
+    _splash_spy(splashed)
     obj = _Obj()
     obj.SetLifeTime(1.0)
     object_lifetime.advance(1.0)
     assert splashed == [obj]
 
 
-def test_unset_lifetime_never_registers_or_expires(monkeypatch):
-    from engine.appc import splash_damage
-    monkeypatch.setattr(splash_damage, "apply", lambda *a, **k: None)
+def test_unset_lifetime_never_registers_or_expires():
     obj = _Obj()
     # No SetLifeTime call -> never counts down.
     object_lifetime.advance(10_000.0)
     assert obj.IsDead() == 0
-    assert obj.GetContainingSet().removed == []
+    assert _removed(obj) == []
 
 
-def test_expiry_is_single_fire(monkeypatch):
-    from engine.appc import splash_damage
+def test_expiry_is_single_fire(_no_spy):
     splashed = []
-    monkeypatch.setattr(splash_damage, "apply",
-                        lambda obj, ship_instances=None: splashed.append(obj))
+    _splash_spy(splashed)
     obj = _Obj(name="Once")
     obj.SetLifeTime(1.0)
     object_lifetime.advance(1.0)
     object_lifetime.advance(1.0)   # already expired + unregistered
     assert splashed == [obj]
-    assert obj.GetContainingSet().removed == ["Once"]
+    assert _removed(obj) == ["Once"]
 
 
-def test_reset_clears_registry(monkeypatch):
-    from engine.appc import splash_damage
-    monkeypatch.setattr(splash_damage, "apply", lambda *a, **k: None)
+def test_reset_clears_registry():
     obj = _Obj()
     obj.SetLifeTime(1.0)
     object_lifetime.reset()

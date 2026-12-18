@@ -11,6 +11,7 @@ from engine.appc.actions import (
     TGActionManager, TGObjPtrEvent, TGObjPtrEvent_Create,
     TGAction_Cast,
 )
+from tests.helpers import ai_fields
 
 
 # ── TGAction base ──────────────────────────────────────────────────────────────
@@ -327,7 +328,7 @@ def test_tg_condition_action_add_condition_subscribes():
     cond = TGCondition()
     ca.AddCondition(cond)
     # Underlying TGCondition wired up to invoke ConditionChanged.
-    assert ca in cond._live_handlers()
+    assert ca in ai_fields.live_handlers(cond)
 
 
 def test_tg_condition_action_completes_on_condition_change():
@@ -345,7 +346,7 @@ def test_tg_condition_action_play_evaluates_existing_truthy_status():
     from engine.appc.ai import TGCondition
     ca = App.TGConditionAction_Create()
     cond = TGCondition()
-    cond._status = 1   # bypass handler firing for setup
+    ai_fields.set(cond, "_status", 1)  # bypass handler firing for setup
     ca.AddCondition(cond)
     ca.Play()
     assert ca.GetState() == App.TGConditionAction.TGCA_COMPLETED
@@ -830,12 +831,12 @@ def test_unplayed_character_action_abort_does_not_cut_unrelated_audio(monkeypatc
     registered/master action.
 
     CORRECTION vs the path first suspected: TGSequence.Stop() does **not**
-    reach this. `hasattr(action, "Stop")` is vacuously True for ANY
-    TGObject lacking a genuine Stop() override -- TGObject.__getattr__ hands
-    back a truthy _Stub for any unknown name (engine/core/ids.py:121-126,
-    the exact "never grep/hasattr for Appc surface" trap this project's own
-    docs warn about) -- so Stop()'s per-step dispatch always takes the
-    `action.Stop()` branch (a no-op stub) for a CharacterAction, never
+    reach this. When written, `hasattr(action, "Stop")` was vacuously True
+    for ANY TGObject lacking a genuine Stop() override -- TGObject's
+    catch-all __getattr__ (removed in Stage 4d) handed back a truthy _Stub
+    for any unknown name, the exact "never grep/hasattr for Appc surface"
+    trap this project's own docs warn about -- so Stop()'s per-step dispatch
+    took the `action.Stop()` branch (a no-op stub) for a CharacterAction, never
     `action.Abort()`. Verified empirically with a spy on
     `CharacterAction.Abort` across a real `TGSequence.Stop()` call: zero
     invocations. Tested directly against `.Abort()` here instead, which is
@@ -896,6 +897,32 @@ def test_stop_never_reaches_character_action_abort(monkeypatch):
     s.AddAction(ca, dep, 1.0)
     s.Play()
     assert not ca.IsPlaying()
+
+    s.Stop()
+
+    assert calls == []
+
+
+def test_stop_leaves_a_stopless_action_alone_without_the_catch_all(monkeypatch):
+    """Stage 4d (R1): the same outcome once TGObject's catch-all is gone. A
+    step with no Stop of its own (CharacterAction, TGConditionAction) is
+    neither stopped nor aborted; the catch-all used to answer `Stop` with a
+    no-op stub, and hasattr() would now say no and Abort it."""
+    calls = []
+    real_abort = App.CharacterAction.Abort
+
+    def spy_abort(self):
+        calls.append(True)
+        return real_abort(self)
+
+    monkeypatch.setattr(App.CharacterAction, "Abort", spy_abort, raising=True)
+    ca = App.CharacterAction_Create(
+        None, App.CharacterAction.AT_SAY_LINE, "L1", None, 0, None)
+    dep = App.TGConditionAction_Create()
+    s = App.TGSequence_Create()
+    s.AddAction(dep)
+    s.AddAction(ca, dep, 1.0)
+    s.Play()
 
     s.Stop()
 
@@ -1385,6 +1412,72 @@ def test_aborted_sequence_id_no_longer_resolves():
     assert App.TGObject_GetTGObjectPtr(sid) is s
     s.Abort()
     assert App.TGObject_GetTGObjectPtr(sid) is None
+
+
+# Every action follows the sequence rule: findable by id until it completes,
+# findable again while it is replayed. A completed action left registered was
+# kept for the session: QuickBattle.StartSimulation plays a standalone
+# CharacterAction (Saffi's menu down) and a sequence of one TGScriptAction
+# each battle. OUR design: BC's TGAction lifetime is in Appc; the SDK's own
+# lookups (E2M0 CheckSub*Done, MissionLib.ViewscreenOn) only ever ask for an
+# action still playing, and E1M1's text banner lookup guards for None.
+
+def test_completed_standalone_action_id_no_longer_resolves():
+    for action in (App.TGAction_CreateNull(),
+                   App.TGScriptAction_Create("m", "f"),
+                   App.CharacterAction_Create(None, App.CharacterAction.AT_MENU_DOWN)):
+        aid = action.GetObjID()
+        assert App.TGObject_GetTGObjectPtr(aid) is action     # built, unplayed
+        action.Play()
+        assert not action.IsPlaying()
+        assert App.TGObject_GetTGObjectPtr(aid) is None, type(action).__name__
+
+
+def test_deferred_action_resolves_until_it_completes():
+    """A script action returning 1 stays playing (E2M0 CheckSubOneDone and
+    MissionLib.ViewscreenOn look such an action up by id to complete it)."""
+    import sys
+    import types
+    mod = types.ModuleType("_deferred_probe")
+    mod.f = lambda pAction: 1
+    sys.modules["_deferred_probe"] = mod
+    try:
+        a = App.TGScriptAction_Create("_deferred_probe", "f")
+        aid = a.GetObjID()
+        a.Play()
+        assert App.TGObject_GetTGObjectPtr(aid) is a
+        App.TGAction_Cast(App.TGObject_GetTGObjectPtr(aid)).Completed()
+        assert App.TGObject_GetTGObjectPtr(aid) is None
+    finally:
+        del sys.modules["_deferred_probe"]
+
+
+def test_completed_sequence_members_no_longer_resolve():
+    s = App.TGSequence_Create()
+    a = App.TGScriptAction_Create("m", "f")
+    b = App.TGAction_CreateNull()
+    s.AppendAction(a)
+    s.AppendAction(b)
+    ids_ = (a.GetObjID(), b.GetObjID())
+    s.Play()
+    assert not s.IsPlaying()
+    assert [App.TGObject_GetTGObjectPtr(i) for i in ids_] == [None, None]
+
+
+def test_replayed_sequence_member_resolves_while_it_plays():
+    s = App.TGSequence_Create()
+    cond = App.TGConditionAction_Create()          # stays pending
+    first = App.TGAction_CreateNull()
+    s.AppendAction(first)
+    s.AppendAction(cond)
+    s.Play()
+    assert App.TGObject_GetTGObjectPtr(first.GetObjID()) is None  # done
+    s.Abort()
+    seen = []
+    first._do_play = lambda: seen.append(
+        App.TGObject_GetTGObjectPtr(first.GetObjID()))
+    s.Play()                                        # replay
+    assert seen == [first]
 
 
 def test_queueactiontoplay_starts_fresh_master_after_previous_completes(monkeypatch):

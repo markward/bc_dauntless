@@ -27,6 +27,7 @@ from engine import host_io
 from engine.appc.math import TGPoint3
 from engine.appc.sets import SetClass_Create
 from engine.core.game import Game, _set_current_game
+from engine import hull_visibility
 from engine.core.native_transform_buffer import NativeTransformBuffer
 from engine.systems import celestial, frames, region_hooks, render_scope
 from tests.helpers.mapped_regions import load_region
@@ -86,8 +87,28 @@ class _FakeRenderer:
         pass
 
 
+def _flush(r, sess):
+    """The frame's one hull-visibility decision (the scope writer no longer
+    pushes set_visible itself; hull_visibility.flush does, once a frame).
+    Since native App layer Stage 11+12 Task D2 it pushes natively over the
+    session map's render roster: what it pushed is read back onto `r`."""
+    import _dauntless_host as h
+    hull_visibility.flush()
+    for iid, v in h.hide_last_flush():
+        r.visible[iid] = v
+
+
+def _scope_hide(iid, hidden=True):
+    """The render scope's persistent hide on `iid`'s session-map entry (the
+    hide mask's scope bit; the scene reconcile's write, natively since
+    Stage 11+12 Task D3: _h.render_reconcile)."""
+    import _dauntless_host as h
+    h.hide_set(iid, "scope", hidden)
+
+
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch):
+    hull_visibility.clear()
     def _clear():
         App.g_kSetManager._sets.clear()
         App.g_kSetManager.ClearRenderedSet()
@@ -240,23 +261,28 @@ def test_the_draw_distance_has_hysteresis(ona):
     sess = host_loop.MissionSession(mission_name="t")
     r = _FakeRenderer()
     host_loop._reconcile_runtime_instances(sess, r)
+    _flush(r, sess)
     iid = sess.ship_instances[s]
     assert r.visible.get(iid, True) is True
 
     s.SetTranslateXYZ(*_at_view(ona1, ona2, (1.05 * d, 0.0, 0.0)))
     host_loop._reconcile_runtime_instances(sess, r)
+    _flush(r, sess)
     assert r.visible.get(iid, True) is True, "inside the 10% band: shown"
 
     s.SetTranslateXYZ(*_at_view(ona1, ona2, (1.15 * d, 0.0, 0.0)))
     host_loop._reconcile_runtime_instances(sess, r)
+    _flush(r, sess)
     assert r.visible[iid] is False, "past the band: hidden"
 
     s.SetTranslateXYZ(*_at_view(ona1, ona2, (1.05 * d, 0.0, 0.0)))
     host_loop._reconcile_runtime_instances(sess, r)
+    _flush(r, sess)
     assert r.visible[iid] is False, "inside the band: still hidden"
 
     s.SetTranslateXYZ(*_at_view(ona1, ona2, (0.95 * d, 0.0, 0.0)))
     host_loop._reconcile_runtime_instances(sess, r)
+    _flush(r, sess)
     assert r.visible[iid] is True
     assert sess.ship_instances[s] == iid and iid in r.live
 
@@ -272,16 +298,19 @@ def test_a_damaged_ship_culled_and_brought_back_keeps_its_instance(ona):
     sess = host_loop.MissionSession(mission_name="t")
     r = _FakeRenderer()
     host_loop._reconcile_runtime_instances(sess, r)
+    _flush(r, sess)
     iid = sess.ship_instances[npc]
     r.carves[iid] = "phaser scar"
 
     npc.SetTranslateXYZ(2.0 * d, 0.0, 0.0)
     host_loop._reconcile_runtime_instances(sess, r)
+    _flush(r, sess)
     assert r.visible[iid] is False
     assert sess.ship_instances[npc] == iid and iid in r.live
 
     npc.SetTranslateXYZ(100.0, 0.0, 0.0)
     host_loop._reconcile_runtime_instances(sess, r)
+    _flush(r, sess)
     assert r.visible[iid] is True
     assert sess.ship_instances[npc] == iid and iid in r.live
     assert r.carves[iid] == "phaser scar"
@@ -299,17 +328,20 @@ def test_a_sibling_cutscene_keeps_the_players_region_instances(ona):
     sess = host_loop.MissionSession(mission_name="t")
     r = _FakeRenderer()
     host_loop._reconcile_runtime_instances(sess, r)
+    _flush(r, sess)
     before = dict(sess.ship_instances)
     assert set(before) == {player, a, b}
 
     App.g_kSetManager.MakeRenderedSet("Ona2")
     host_loop._note_camera_eye((0.0, 0.0, 0.0))   # Ona2's origin: ~50k away
     host_loop._reconcile_runtime_instances(sess, r)
+    _flush(r, sess)
     assert sess.ship_instances == before
     assert r.visible[before[a]] is False and r.visible[before[b]] is False
 
     App.g_kSetManager.ClearRenderedSet()          # cut back to Ona1
     host_loop._reconcile_runtime_instances(sess, r)
+    _flush(r, sess)
     assert sess.ship_instances == before
     assert r.visible[before[a]] is True and r.visible[before[b]] is True
 
@@ -515,11 +547,12 @@ def test_the_warp_hide_restore_does_not_reshow_a_scope_hidden_ship(
     sess = host_loop.MissionSession(mission_name="t")
     sess.ship_instances[player] = 1
     sess.ship_instances[npc] = 2
-    sess.scope_hidden.add(2)
+    _scope_hide(2)
     sess.player = player
     # The frame the warp tunnel ends: the hide path restores visibility.
     monkeypatch.setattr(host_loop, "_warp_hidden", True)
     _sync(r, sess, player)
+    _flush(r, sess)
     assert r.visible[2] is False
 
 
@@ -544,18 +577,31 @@ def test_the_cloak_pass_skips_a_scope_hidden_ship():
     sess = host_loop.MissionSession(mission_name="t")
     sess.ship_instances[shown] = 1
     sess.ship_instances[hidden] = 2
-    sess.scope_hidden.add(2)
+    _scope_hide(2)
     host_loop._push_cloak_refraction(r, sess, None)
-    assert r.visible == {1: True}, "the decloaked-hull re-show skips iid 2"
+    # The cloak pass no longer writes visibility at all: a decloaked hull is
+    # not re-shown, so a scope-hidden one cannot be either.
+    assert r.visible == {}
+    _flush(r, sess)
+    assert r.visible == {1: True, 2: False}
 
 
 def test_the_bridge_view_toggle_does_not_reshow_a_scope_hidden_player():
     r = _FakeRenderer()
-    host_loop._apply_bridge_player_visibility(
-        r, 1, is_bridge=False, spv_open=False, scope_hidden=True)
-    assert r.visible[1] is False
+    sess = host_loop.MissionSession(mission_name="t")
+    player = object()
+    sess.ship_instances[player] = 1
+    _scope_hide(1)
+    hull_visibility.begin_frame()
     host_loop._apply_bridge_player_visibility(
         r, 1, is_bridge=False, spv_open=False)
+    _flush(r, sess)
+    assert r.visible[1] is False
+    _scope_hide(1, False)
+    hull_visibility.begin_frame()
+    host_loop._apply_bridge_player_visibility(
+        r, 1, is_bridge=False, spv_open=False)
+    _flush(r, sess)
     assert r.visible[1] is True
 
 

@@ -16,10 +16,12 @@ NOT dt-integration: _advance_weapons runs once per RENDER frame with a constant
 TICK_DT (host_loop.py:6054, :5525), so integrating dt would make reload
 frame-rate dependent -- a Galaxy tube would reload in 20s on a 120Hz display.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
+from tests.helpers.torpedo_fixtures import reload_step
 
 
 @pytest.fixture
@@ -42,11 +44,11 @@ def _tube(max_ready: int = 1, reload_delay: float = 40.0,
     _arm(system)    # a ship and a slot-0 script: tubes launch
     system.TurnOn()
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = reload_delay
-    tube._immediate_delay = immediate_delay
-    tube._max_ready = max_ready
+    _sm.put(tube, _reload_delay=reload_delay)
+    _sm.put(tube, _immediate_delay=immediate_delay)
+    _sm.put(tube, _max_ready=max_ready)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = max_ready
+    _sm.put(tube, _num_ready=max_ready)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return tube
@@ -85,11 +87,11 @@ def test_reload_completes_after_reload_delay_of_game_time(clock):
     assert tube.GetNumReady() == 0
 
     clock(139.0)
-    tube.UpdateReload(0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 0           # 39s -- not yet
 
     clock(140.0)
-    tube.UpdateReload(0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1           # 40s -- reloaded
 
 
@@ -111,7 +113,7 @@ def test_pause_does_not_advance_reload(clock):
     tube.Fire()
 
     for _ in range(3000):                    # >40s worth of dt at 1/60s/frame
-        tube.UpdateReload(1.0 / 60.0)        # clock frozen throughout (paused)
+        reload_step(tube, 1.0 / 60.0)        # clock frozen throughout (paused)
     assert tube.GetNumReady() == 0
 
 
@@ -126,15 +128,15 @@ def test_max_ready_two_reloads_slots_independently(clock):
     assert tube.GetNumReady() == 0
 
     clock(140.0)
-    tube.UpdateReload(0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1           # A done (40s), B has 10s to go
 
     clock(149.0)
-    tube.UpdateReload(0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1           # B still not done
 
     clock(150.0)
-    tube.UpdateReload(0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 2           # B done
 
 
@@ -142,7 +144,7 @@ def test_reload_never_exceeds_max_ready(clock):
     tube = _tube(max_ready=1)
     clock(1000.0)
     for _ in range(5):
-        tube.UpdateReload(0.0)
+        reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1
 
 
@@ -161,11 +163,11 @@ def test_reloads_correctly_when_max_ready_set_without_resize_slots(clock):
     _arm(system)    # a ship and a slot-0 script: tubes launch
     system.TurnOn()
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = 40.0
-    tube._immediate_delay = 0.25
-    tube._max_ready = 1
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _immediate_delay=0.25)
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
-    tube._num_ready = 1
+    _sm.put(tube, _num_ready=1)
     # Deliberately NOT calling tube._resize_slots() -- _reload_timers stays [].
     system.AddChildSubsystem(tube)
 
@@ -174,7 +176,7 @@ def test_reloads_correctly_when_max_ready_set_without_resize_slots(clock):
     assert tube.GetNumReady() == 0
 
     clock(140.0)                             # 40s of game time elapsed
-    tube.UpdateReload(0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1           # self-healed and reloaded
 
 
@@ -190,7 +192,7 @@ def test_set_num_ready_zero_keeps_tube_reloadable(clock):
     assert tube.GetNumReady() == 0
 
     clock(140.0)                             # 40s of game time elapsed
-    tube.UpdateReload(0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 1           # slot was put into cooldown, now reloaded
 
 
@@ -203,5 +205,5 @@ def test_dec_num_ready_keeps_tube_reloadable(clock):
     assert tube.GetNumReady() == 1
 
     clock(140.0)
-    tube.UpdateReload(0.0)
+    reload_step(tube, 0.0)
     assert tube.GetNumReady() == 2           # the decremented slot reloaded

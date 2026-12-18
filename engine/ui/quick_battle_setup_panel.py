@@ -437,6 +437,7 @@ class QuickBattleSetupPanel(Panel):
             "open": True,
             "view": self._view, "victory": self._victory_payload(),
             "wings": s.wings,
+            "instincts": s.instincts,
             "groups": [{"id": g.id, "name": g.name, "player": g.player,
                         "allegiance": g.allegiance, "direction": g.direction,
                         "distance": g.distance, "difficulty": g.difficulty,
@@ -791,6 +792,14 @@ class QuickBattleSetupPanel(Panel):
         self._after_change()
         return True
 
+    def _on_instincts(self, arg) -> bool:
+        """`on` / `off`: the battle's "Species instincts" switch."""
+        if arg not in ("on", "off"):
+            return False
+        self._scenario.instincts = (arg == "on")
+        self._after_change()
+        return True
+
     # dialogs
     def _on_confirm(self, _arg) -> bool:
         pending, self._confirm = self._confirm, None
@@ -847,5 +856,6 @@ class QuickBattleSetupPanel(Panel):
         "cond-ship-remove": _on_cond_ship_remove,
         "cond-minutes": _on_cond_minutes,
         "wings": _on_wings,
+        "instincts": _on_instincts,
         "start": _on_start, "close": _on_close, "esc": _on_esc,
     }

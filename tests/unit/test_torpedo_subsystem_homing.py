@@ -11,29 +11,43 @@ Live report: torpedoes stopped steering to the locked subsystem. They were
 homing on `target.GetWorldLocation()` and never reading the offset they
 carry, so the locked subsystem took damage only when it happened to fall
 inside the splash radius of a hit at the hull centre.
+
+The steering is the kernel's (projectile_geometry.cc guide_torpedo, through
+tests/helpers/k3_fight.guide), on a real target; K3's frozen Python
+`_guide` until hygiene slice 2.6. That the mount an offset belongs to is
+attributed once per shot, and afresh for a new offset or target, is the
+kernel's (gtest K3Projectiles.UnattributedMountAttributedNatively,
+ProjectileGeometry.GuideAttributesTheMountNatively; the attributions a
+fight counts, tests/unit/test_native_k3_dispatch.py).
 """
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
 
 from engine.appc.math import TGPoint3, TGMatrix3
 from engine.appc import projectiles
-from tests.helpers.one_set import InSet, share_one_set
+from engine.appc.ships import ShipClass
+from tests.helpers.one_set import share_one_set
+from tests.helpers.k3_fight import guide
+from tests.helpers import obj_members  # noqa: E402
 
 
-class _FakeTarget(InSet):
-    """A ship 100 GU ahead whose local +Z is world +Z (identity rotation)."""
-    def __init__(self, x=0.0, y=100.0, z=0.0, scale=1.0):
-        self._loc = TGPoint3(x, y, z)
-        self._rot = TGMatrix3()
-        self._scale = scale
+@pytest.fixture(autouse=True)
+def _clear_registry():
+    projectiles._active.clear()
+    yield
+    projectiles._active.clear()
 
-    def GetWorldLocation(self):  return self._loc
-    def GetWorldRotation(self):  return self._rot
-    def GetScale(self):          return self._scale
-    def GetVelocityTG(self):     return TGPoint3(0.0, 0.0, 0.0)
-    def IsDead(self):            return 0
-    def GetName(self):           return "Target"
+
+def _FakeTarget(x=0.0, y=100.0, z=0.0, scale=1.0):
+    """A real ship 100 GU ahead whose local +Z is world +Z (identity
+    rotation), at rest, with no subsystem (no offset is a mount)."""
+    s = ShipClass()
+    s.SetName("Target")
+    s.SetTranslateXYZ(x, y, z)
+    s.SetScale(scale)
+    return s
 
 
 def _torpedo_flying_at(target, offset=None, speed=20.0):
@@ -41,13 +55,13 @@ def _torpedo_flying_at(target, offset=None, speed=20.0):
     with plenty of guidance left."""
     t = projectiles.Torpedo()
     t.SetTranslateXYZ(0.0, 0.0, 0.0)
-    t._velocity = TGPoint3(0.0, speed, 0.0)
-    t._target_ship = target
+    obj_members.put(t, _velocity=TGPoint3(0.0, speed, 0.0))
+    _sm.put(t, _target_ship=target)
     share_one_set(t, target)            # homing is same-set only
-    t._guidance_lifetime = 10.0
-    t._guidance_initial = 10.0
-    t._age = 0.0
-    t._max_angular_accel = 5.0          # generous turn budget
+    _sm.put(t, _guidance_lifetime=10.0)
+    _sm.put(t, _guidance_initial=10.0)
+    _sm.put(t, _age=0.0)
+    _sm.put(t, _max_angular_accel=5.0)          # generous turn budget
     if offset is not None:
         t.SetTargetOffset(offset)
     return t
@@ -58,12 +72,12 @@ def _settle(torpedo, ticks=30):
     (max_angular_accel × dt), so a bearing change takes a few ticks; the
     torpedo does not move here, so it converges on the true bearing."""
     for _ in range(ticks):
-        projectiles._guide(torpedo, dt=1.0 / 60)
+        guide(torpedo, 1.0 / 60)
 
 
 def _aim_elevation_deg(torpedo):
     """Angle of the torpedo's velocity above the XY plane."""
-    v = torpedo._velocity
+    v = _sm.get(torpedo, '_velocity')
     return math.degrees(math.atan2(v.z, math.hypot(v.x, v.y)))
 
 
@@ -93,11 +107,11 @@ def test_the_aim_offset_is_expressed_in_the_targets_own_frame():
     r.SetCol(0, TGPoint3(0.0, 0.0, -1.0))   # right  -> world -Z
     r.SetCol(1, TGPoint3(0.0, 1.0, 0.0))    # forward-> world +Y
     r.SetCol(2, TGPoint3(1.0, 0.0, 0.0))    # up     -> world +X
-    target._rot = r
+    target.SetMatrixRotation(r)
     t = _torpedo_flying_at(target, offset=TGPoint3(0.0, 0.0, 10.0))
     _settle(t)
     assert _aim_elevation_deg(t) == pytest.approx(0.0, abs=0.5)
-    assert t._velocity.x > 0.5              # pulled toward world +X
+    assert _sm.get(t, '_velocity').x > 0.5              # pulled toward world +X
 
 
 def test_the_offset_is_scaled_by_the_targets_scale():
@@ -107,41 +121,3 @@ def test_the_offset_is_scaled_by_the_targets_scale():
     t = _torpedo_flying_at(target, offset=TGPoint3(0.0, 0.0, 10.0))
     _settle(t)
     assert _aim_elevation_deg(t) == pytest.approx(11.31, abs=0.5)   # 20 GU up
-
-
-def _count_mount_scans(monkeypatch):
-    from engine.appc import part_severance
-    calls = []
-    real = part_severance._mounted_subsystems
-    monkeypatch.setattr(part_severance, "_mounted_subsystems",
-                        lambda ship: calls.append(ship) or real(ship))
-    return calls
-
-
-def test_the_locked_mount_is_attributed_once_per_shot(monkeypatch):
-    """Which subsystem an offset is the mount of was re-derived by scanning
-    every subsystem of the target on every guided tick of every torpedo --
-    the biggest piece of torpedo flight at 64 ships. A shot's offset and
-    target do not change in flight, so it is resolved once."""
-    calls = _count_mount_scans(monkeypatch)
-    target = _FakeTarget()
-    t = _torpedo_flying_at(target, offset=TGPoint3(0.0, 0.0, 10.0))
-    _settle(t)
-    assert len(calls) == 1
-    assert _aim_elevation_deg(t) == pytest.approx(5.71, abs=0.5)
-
-
-def test_a_new_offset_or_target_is_attributed_afresh(monkeypatch):
-    calls = _count_mount_scans(monkeypatch)
-    target = _FakeTarget()
-    t = _torpedo_flying_at(target, offset=TGPoint3(0.0, 0.0, 10.0))
-    _settle(t, ticks=3)
-    t.SetTargetOffset(TGPoint3(0.0, 0.0, -10.0))
-    _settle(t)
-    assert len(calls) == 2
-    assert _aim_elevation_deg(t) == pytest.approx(-5.71, abs=0.5)
-    other = _FakeTarget(z=20.0)
-    share_one_set(t, other)
-    t._target_ship = other
-    _settle(t, ticks=3)
-    assert len(calls) == 3

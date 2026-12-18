@@ -13,6 +13,7 @@
 #include <cstring>
 #include <limits>
 #include <unordered_map>
+#include <unordered_set>
 #include <nlohmann/json.hpp>
 
 namespace assets {
@@ -78,6 +79,51 @@ struct PayloadReader {
         return v;
     }
 };
+
+/// BSD2 position/UV0 encoding over a PayloadReader, shared by the shape-edit
+/// and added-shape decoders. Without `kinds` (BSD1) every value is a literal
+/// with no kind byte. Kind byte: 0 = literal, 1 = reference (u32 block, u16
+/// vertex), 2 = reference + 3 x f32 target-local delta (positions only).
+struct VertexAttrReader {
+    PayloadReader& r;
+    bool kinds = true;
+    bool bad_kind = false;
+
+    std::uint8_t kind(std::uint8_t max_kind) {
+        if (!kinds) return 0;
+        const auto k = r.get<std::uint8_t>();
+        if (r.ok && k > max_kind) { bad_kind = true; r.ok = false; }
+        return k;
+    }
+    ShapeEditRef ref() {
+        const auto block = r.get<std::uint32_t>();
+        const auto vertex = r.get<std::uint16_t>();
+        return ShapeEditRef{block, vertex};
+    }
+    ShapeEditPos pos() {
+        ShapeEditPos p;
+        const auto k = kind(2);
+        if (!r.ok) return p;
+        if (k == 0) {
+            for (auto& c : p.literal) c = r.get<float>();
+        } else {
+            p.ref = ref();
+            if (k == 2) for (auto& c : p.delta) c = r.get<float>();
+        }
+        return p;
+    }
+    ShapeEditUv uv() {
+        ShapeEditUv u;
+        const auto k = kind(1);
+        if (!r.ok) return u;
+        if (k == 0) {
+            for (auto& c : u.literal) c = r.get<float>();
+        } else {
+            u.ref = ref();
+        }
+        return u;
+    }
+};
 }  // namespace
 
 std::optional<std::vector<ShapeEdit>> decode_shape_edits(std::string_view bytes,
@@ -91,43 +137,9 @@ std::optional<std::vector<ShapeEdit>> decode_shape_edits(std::string_view bytes,
     if (magic != "BSD1" && magic != "BSD2") return fail("shape_edits: bad magic");
     const bool v2 = magic == "BSD2";
     PayloadReader r{bytes, 4};
-    bool bad_kind = false;
-    // BSD2 kind byte: 0 = literal, 1 = reference (u32 block, u16 vertex),
-    // 2 = reference + 3 x f32 target-local delta (positions only).
-    auto read_kind = [&](std::uint8_t max_kind) -> std::uint8_t {
-        if (!v2) return 0;
-        const auto kind = r.get<std::uint8_t>();
-        if (r.ok && kind > max_kind) { bad_kind = true; r.ok = false; }
-        return kind;
-    };
-    auto read_ref = [&]() {
-        const auto block = r.get<std::uint32_t>();
-        const auto vertex = r.get<std::uint16_t>();
-        return ShapeEditRef{block, vertex};
-    };
-    auto read_pos = [&]() {
-        ShapeEditPos p;
-        const auto kind = read_kind(2);
-        if (!r.ok) return p;
-        if (kind == 0) {
-            for (auto& c : p.literal) c = r.get<float>();
-        } else {
-            p.ref = read_ref();
-            if (kind == 2) for (auto& c : p.delta) c = r.get<float>();
-        }
-        return p;
-    };
-    auto read_uv = [&]() {
-        ShapeEditUv u;
-        const auto kind = read_kind(1);
-        if (!r.ok) return u;
-        if (kind == 0) {
-            for (auto& c : u.literal) c = r.get<float>();
-        } else {
-            u.ref = read_ref();
-        }
-        return u;
-    };
+    VertexAttrReader attrs{r, v2};
+    auto read_pos = [&]() { return attrs.pos(); };
+    auto read_uv = [&]() { return attrs.uv(); };
     const auto shape_count = r.get<std::uint16_t>();
     std::vector<ShapeEdit> out;
     for (std::uint16_t s = 0; s < shape_count && r.ok; ++s) {
@@ -166,9 +178,50 @@ std::optional<std::vector<ShapeEdit>> decode_shape_edits(std::string_view bytes,
                                        r.get<std::uint16_t>()});
         out.push_back(std::move(e));
     }
-    if (bad_kind) return fail("shape_edits: unknown position/uv kind byte");
+    if (attrs.bad_kind) return fail("shape_edits: unknown position/uv kind byte");
     if (!r.ok) return fail("shape_edits: payload truncated");
     if (r.pos != bytes.size()) return fail("shape_edits: trailing bytes after payload");
+    return out;
+}
+
+std::optional<std::vector<AddedShape>> decode_added_shapes(std::string_view bytes,
+                                                           std::string* error) {
+    auto fail = [&](std::string msg) -> std::optional<std::vector<AddedShape>> {
+        if (error) *error = std::move(msg);
+        return std::nullopt;
+    };
+    if (bytes.size() < 4 || bytes.substr(0, 4) != "BSA1") return fail("added_shapes: bad magic");
+    PayloadReader r{bytes, 4};
+    VertexAttrReader attrs{r};
+    const auto shape_count = r.get<std::uint16_t>();
+    std::vector<AddedShape> out;
+    for (std::uint16_t s = 0; s < shape_count && r.ok; ++s) {
+        AddedShape a;
+        a.kind = attrs.kind(1);
+        a.template_block = r.get<std::uint32_t>();
+        const auto name_len = r.get<std::uint16_t>();
+        if (r.ok && r.pos + name_len <= bytes.size()) {
+            a.name.assign(bytes.substr(r.pos, name_len));
+            r.pos += name_len;
+        } else {
+            r.ok = false;
+        }
+        const auto n_vert = r.get<std::uint16_t>();
+        const auto n_tri = r.get<std::uint16_t>();
+        for (std::uint16_t i = 0; i < n_vert && r.ok; ++i) {
+            AddedShapeVertex v;
+            v.pos = attrs.pos();
+            v.uv0 = attrs.uv();
+            a.vertices.push_back(v);
+        }
+        for (std::uint16_t i = 0; i < n_tri && r.ok; ++i)
+            a.triangles.push_back({r.get<std::uint16_t>(), r.get<std::uint16_t>(),
+                                   r.get<std::uint16_t>()});
+        out.push_back(std::move(a));
+    }
+    if (attrs.bad_kind) return fail("added_shapes: unknown shape/position/uv kind byte");
+    if (!r.ok) return fail("added_shapes: payload truncated");
+    if (r.pos != bytes.size()) return fail("added_shapes: trailing bytes after payload");
     return out;
 }
 
@@ -215,9 +268,10 @@ std::optional<MeshFix> parse_mesh_fix(std::string_view text, std::string* error)
         const bool has_edits = j.contains("shape_edits");
         const bool has_textures = j.contains("textures");
         const bool has_smoothing = j.contains("smoothing");
-        if (!has_merges && !has_edits && !has_textures && !has_smoothing)
+        const bool has_added = j.contains("added_shapes");
+        if (!has_merges && !has_edits && !has_textures && !has_smoothing && !has_added)
             return fail("mesh fix has none of \"merges\", \"shape_edits\", \"textures\", "
-                        "\"smoothing\"");
+                        "\"smoothing\", \"added_shapes\"");
 
         if (has_merges) {
             for (const auto& jm : j.at("merges")) {
@@ -280,6 +334,15 @@ std::optional<MeshFix> parse_mesh_fix(std::string_view text, std::string* error)
             auto recs = decode_smoothing(*bytes, &err);
             if (!recs) return fail(err);
             fix.smoothing = std::move(*recs);
+        }
+
+        if (has_added) {
+            auto bytes = base64_decode(j.at("added_shapes").get<std::string>());
+            if (!bytes) return fail("added_shapes: invalid base64");
+            std::string err;
+            auto shapes = decode_added_shapes(*bytes, &err);
+            if (!shapes) return fail(err);
+            fix.added_shapes = std::move(*shapes);
         }
 
         return fix;
@@ -578,26 +641,15 @@ public:
         return d;
     }
 
+    /// `p` in the frame of existing shape `target_block`.
     std::string position(const ShapeEditPos& p, std::uint32_t target_block, glm::vec3* out) {
-        if (!p.ref) {
-            *out = glm::vec3(p.literal[0], p.literal[1], p.literal[2]);
-            return finite(*out) ? "" : "non-finite literal position";
-        }
-        if (!std::isfinite(p.delta[0]) || !std::isfinite(p.delta[1]) || !std::isfinite(p.delta[2]))
-            return "non-finite position delta";
-        std::string why;
-        const auto* d = source(p.ref->block, &why);
-        if (!d) return why;
-        if (p.ref->vertex >= d->num_vertices) return "reference vertex out of range";
-        const nif::Vec3& v = d->vertices[p.ref->vertex];
-        if (p.ref->block == target_block) {
-            *out = glm::vec3(v.x, v.y, v.z);       // same frame: an exact copy
-        } else {
-            const glm::dmat4 to = glm::inverse(world(target_block)) * world(p.ref->block);
-            *out = glm::vec3(to * glm::dvec4(v.x, v.y, v.z, 1.0));
-        }
-        *out += glm::vec3(p.delta[0], p.delta[1], p.delta[2]);
-        return finite(*out) ? "" : "reference resolves to a non-finite position";
+        return position(p, target_block, nullptr, out);
+    }
+
+    /// `p` in a frame no shape of the file has yet (an added shape's), given
+    /// by its world transform.
+    std::string position(const ShapeEditPos& p, const glm::dmat4& target_world, glm::vec3* out) {
+        return position(p, kNoBlock, &target_world, out);
     }
 
     std::string uv(const ShapeEditUv& u, nif::TexCoord* out) const {
@@ -617,6 +669,34 @@ public:
     }
 
 private:
+    static constexpr std::uint32_t kNoBlock = 0xFFFFFFFF;
+
+    /// Target frame: `*target_world` if given, else block `target_block`'s
+    /// world (a reference into that same block is then an exact copy).
+    std::string position(const ShapeEditPos& p, std::uint32_t target_block,
+                         const glm::dmat4* target_world, glm::vec3* out) {
+        if (!p.ref) {
+            *out = glm::vec3(p.literal[0], p.literal[1], p.literal[2]);
+            return finite(*out) ? "" : "non-finite literal position";
+        }
+        if (!std::isfinite(p.delta[0]) || !std::isfinite(p.delta[1]) || !std::isfinite(p.delta[2]))
+            return "non-finite position delta";
+        std::string why;
+        const auto* d = source(p.ref->block, &why);
+        if (!d) return why;
+        if (p.ref->vertex >= d->num_vertices) return "reference vertex out of range";
+        const nif::Vec3& v = d->vertices[p.ref->vertex];
+        if (!target_world && p.ref->block == target_block) {
+            *out = glm::vec3(v.x, v.y, v.z);       // same frame: an exact copy
+        } else {
+            const glm::dmat4& tw = target_world ? *target_world : world(target_block);
+            const glm::dmat4 to = glm::inverse(tw) * world(p.ref->block);
+            *out = glm::vec3(to * glm::dvec4(v.x, v.y, v.z, 1.0));
+        }
+        *out += glm::vec3(p.delta[0], p.delta[1], p.delta[2]);
+        return finite(*out) ? "" : "reference resolves to a non-finite position";
+    }
+
     static bool finite(const glm::vec3& v) {
         return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
     }
@@ -629,6 +709,32 @@ private:
     const nif::File& file_;
     std::unordered_map<std::size_t, glm::dmat4> world_;
 };
+
+/// "" if triangle `t` over a shape's final positions `pos` can be drawn,
+/// else why not (completing "added triangle ...").
+std::string check_triangle(const std::array<std::uint16_t, 3>& t,
+                           const std::vector<glm::vec3>& pos) {
+    if (t[0] >= pos.size() || t[1] >= pos.size() || t[2] >= pos.size())
+        return "index out of range";
+    if (t[0] == t[1] || t[1] == t[2] || t[0] == t[2]) return "repeats an index";
+    const glm::vec3 n = glm::cross(pos[t[1]] - pos[t[0]], pos[t[2]] - pos[t[0]]);
+    if (glm::length(n) <= 1e-10f) return "has zero area";
+    return "";
+}
+
+/// Bound centre (AABB middle) and radius of `d`'s vertices.
+void set_bounds(nif::NiTriShapeData& d) {
+    glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
+    for (const auto& v : d.vertices) {
+        lo = glm::min(lo, glm::vec3(v.x, v.y, v.z));
+        hi = glm::max(hi, glm::vec3(v.x, v.y, v.z));
+    }
+    const glm::vec3 c = (lo + hi) * 0.5f;
+    float r = 0.0f;
+    for (const auto& v : d.vertices) r = std::max(r, glm::length(glm::vec3(v.x, v.y, v.z) - c));
+    d.bound_center = {c.x, c.y, c.z};
+    d.bound_radius = r;
+}
 
 /// Validate edit `e` (index `edit_idx`) against the UNMODIFIED file and
 /// resolve it into `*plan`. Returns "", else the refusal reason
@@ -647,7 +753,9 @@ std::string validate_edit(const nif::File& file, const ShapeEdit& e,
     if (d->has_normals) return prefix + "shape has authored normals (unsupported)";
     if (!d->has_vertices || d->vertices.size() != d->num_vertices)
         return prefix + "shape vertex array inconsistent";
-    if (d->uv_sets.empty()) return prefix + "shape has no UV set";
+    // Moves and removals need no UV0 (a deleted UV-less shape, EBridge b0089).
+    if (d->uv_sets.empty() && !(e.uvs.empty() && e.add_vertices.empty()))
+        return prefix + "shape has no UV set";
     for (std::size_t k = 0; k < d->uv_sets.size(); ++k)
         if (d->uv_sets[k].size() != d->num_vertices)
             return prefix + "uv set " + std::to_string(k) + " size mismatch";
@@ -719,14 +827,9 @@ std::string validate_edit(const nif::File& file, const ShapeEdit& e,
     for (const auto& v : d->vertices) pos.emplace_back(v.x, v.y, v.z);
     for (const auto& [i, p] : out.moves) pos[i] = p;
     for (const auto& ra : out.adds) pos.push_back(ra.pos);
-    for (const auto& t : e.add_triangles) {
-        if (t[0] >= final_v || t[1] >= final_v || t[2] >= final_v)
-            return prefix + "added triangle index out of range";
-        if (t[0] == t[1] || t[1] == t[2] || t[0] == t[2])
-            return prefix + "added triangle repeats an index";
-        const glm::vec3 n = glm::cross(pos[t[1]] - pos[t[0]], pos[t[2]] - pos[t[0]]);
-        if (glm::length(n) <= 1e-10f) return prefix + "added triangle has zero area";
-    }
+    for (const auto& t : e.add_triangles)
+        if (std::string why = check_triangle(t, pos); !why.empty())
+            return prefix + "added triangle " + why;
     *plan = std::move(out);
     return "";
 }
@@ -756,21 +859,185 @@ void apply_edit(nif::File& file, const ShapeEdit& e, const EditPlan& plan) {
     d.num_triangle_points = static_cast<std::uint32_t>(d.triangles.size()) * 3;
     d.num_match_groups = 0;
     d.match_groups.clear();
-
-    glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
-    for (const auto& v : d.vertices) {
-        lo = glm::min(lo, glm::vec3(v.x, v.y, v.z));
-        hi = glm::max(hi, glm::vec3(v.x, v.y, v.z));
-    }
-    const glm::vec3 c = (lo + hi) * 0.5f;
-    float r = 0.0f;
-    for (const auto& v : d.vertices) r = std::max(r, glm::length(glm::vec3(v.x, v.y, v.z) - c));
-    d.bound_center = {c.x, c.y, c.z};
-    d.bound_radius = r;
+    set_bounds(d);
 }
 
-/// Validate texture op `t` (index `tex_idx`) against the UNMODIFIED file.
-/// Returns "" or the refusal reason ("texture N: ...").
+/// One added shape, validated against the UNMODIFIED file and fully built,
+/// except the NiTriShape's data_link (a fresh link id, known at append).
+struct AddedPlan {
+    std::size_t parent_idx = 0;
+    nif::NiTriShapeData data;
+    nif::NiTriShape shape;
+};
+
+/// Set `out`'s translation, rotation and scale so its T·R·S is the inverse
+/// of `av`'s (uniform scale): rotation R⁻¹, scale 1/s, translation
+/// -(1/s)·R⁻¹·t.
+void set_inverse_transform(const nif::AvObjectBase& av, nif::AvObjectBase* out) {
+    glm::dmat3 r;
+    for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 3; ++col) r[col][row] = av.rotation.m[row * 3 + col];
+    const glm::dmat3 r_inv = glm::inverse(r);
+    const double s_inv = 1.0 / av.scale;
+    const glm::dvec3 t =
+        -s_inv * (r_inv * glm::dvec3(av.translation.x, av.translation.y, av.translation.z));
+    for (int row = 0; row < 3; ++row)
+        for (int col = 0; col < 3; ++col)
+            out->rotation.m[row * 3 + col] = static_cast<float>(r_inv[col][row]);
+    out->translation = {static_cast<float>(t.x), static_cast<float>(t.y), static_cast<float>(t.z)};
+    out->scale = static_cast<float>(s_inv);
+}
+
+/// Validate every added shape against the UNMODIFIED file (spec
+/// 2026-11-18-bridge-shape-diff-added-shapes §5-§6) and build its blocks
+/// into `*plans`. Returns "", else the refusal reason ("added shape N ...").
+std::string validate_added(const nif::File& file, const std::vector<AddedShape>& shapes,
+                           RefResolver& refs, std::vector<AddedPlan>* plans) {
+    std::unordered_set<std::string> stock_names;
+    for (const auto& b : file.blocks)
+        if (const auto* s = std::get_if<nif::NiTriShape>(&b)) stock_names.insert(s->av.obj.name);
+    std::unordered_set<std::string> added_names;
+
+    plans->assign(shapes.size(), AddedPlan{});
+    for (std::size_t k = 0; k < shapes.size(); ++k) {
+        const AddedShape& a = shapes[k];
+        const std::string prefix = "added shape " + std::to_string(k) + " '" + a.name + "': ";
+        AddedPlan& plan = (*plans)[k];
+        if (a.name.empty()) return prefix + "name is empty";
+        if (stock_names.count(a.name)) return prefix + "name is a stock shape's";
+        if (!added_names.insert(a.name).second) return prefix + "name is used by another added shape";
+
+        // The frame positions are carried into: the template's world for a
+        // copy, model space for a plain shape.
+        glm::dmat4 frame(1.0);
+        if (a.kind == 1) {
+            if (a.template_block >= file.blocks.size()) return prefix + "template block out of range";
+            const auto* tmpl = std::get_if<nif::NiTriShape>(&file.blocks[a.template_block]);
+            if (!tmpl) return prefix + "template is not a NiTriShape";
+            plan.parent_idx = parent_of(file, a.template_block);
+            if (plan.parent_idx == kNoIndex) return prefix + "template has no parent NiNode";
+            plan.shape.av.translation = tmpl->av.translation;
+            plan.shape.av.rotation = tmpl->av.rotation;
+            plan.shape.av.scale = tmpl->av.scale;
+            // The template's render settings, shared; its texture state is not
+            // (the added shape's albedo comes from its own texture op).
+            for (std::uint32_t link : tmpl->av.property_links) {
+                const std::size_t pi = index_of(file, link);
+                const bool texture =
+                    pi != kNoIndex &&
+                    (std::holds_alternative<nif::NiTextureProperty>(file.blocks[pi]) ||
+                     std::holds_alternative<nif::NiMultiTextureProperty>(file.blocks[pi]));
+                if (!texture) plan.shape.av.property_links.push_back(link);
+            }
+            frame = glm::dmat4(nif_block_world(file, a.template_block));
+        } else if (a.kind == 0) {
+            if (a.template_block != 0xFFFFFFFF) return prefix + "a plain shape names a template";
+            if (file.blocks.empty() || !std::holds_alternative<nif::NiNode>(file.blocks[0]))
+                return prefix + "block 0 is not a NiNode";
+            if (std::get<nif::NiNode>(file.blocks[0]).av.scale == 0.0f)
+                return prefix + "root scale is 0";
+            plan.parent_idx = 0;
+            set_inverse_transform(std::get<nif::NiNode>(file.blocks[0]).av, &plan.shape.av);
+        } else {
+            return prefix + "unknown kind " + std::to_string(a.kind);
+        }
+        plan.shape.av.obj.name = a.name;
+        plan.shape.av.flags = 0x0004;
+
+        if (a.vertices.empty() || a.vertices.size() > 65535)
+            return prefix + "vertex count must be 1..65535";
+        if (a.triangles.empty() || a.triangles.size() > 65535)
+            return prefix + "triangle count must be 1..65535";
+        auto& d = plan.data;
+        d.uv_sets.resize(1);
+        std::vector<glm::vec3> pos;
+        pos.reserve(a.vertices.size());
+        for (std::size_t i = 0; i < a.vertices.size(); ++i) {
+            glm::vec3 p;
+            if (std::string why = refs.position(a.vertices[i].pos, frame, &p); !why.empty())
+                return prefix + "vertex " + std::to_string(i) + ": " + why;
+            nif::TexCoord uv;
+            if (std::string why = refs.uv(a.vertices[i].uv0, &uv); !why.empty())
+                return prefix + "vertex " + std::to_string(i) + ": " + why;
+            pos.push_back(p);
+            d.vertices.push_back({p.x, p.y, p.z});
+            d.uv_sets[0].push_back(uv);
+        }
+        for (const auto& t : a.triangles)
+            if (std::string why = check_triangle(t, pos); !why.empty())
+                return prefix + "triangle " + why;
+
+        d.num_vertices = static_cast<std::uint16_t>(d.vertices.size());
+        d.has_vertices = true;
+        d.data_flags = 1;
+        d.has_uv = true;
+        d.triangles = a.triangles;
+        d.num_triangles = static_cast<std::uint16_t>(d.triangles.size());
+        d.num_triangle_points = static_cast<std::uint32_t>(d.triangles.size()) * 3;
+        set_bounds(d);
+    }
+    return "";
+}
+
+/// The blocks a fix's smoothing records and texture ops may name: the
+/// UNMODIFIED file's, then each added shape k's NiTriShapeData (N + 2k) and
+/// NiTriShape (N + 2k + 1), read from its plan before anything is appended.
+struct BlocksWithAdded {
+    const nif::File& file;
+    const std::vector<AddedPlan>& added;
+
+    std::size_t size() const { return file.blocks.size() + 2 * added.size(); }
+    const nif::NiTriShape* shape(std::size_t i) const {
+        if (i < file.blocks.size()) return std::get_if<nif::NiTriShape>(&file.blocks[i]);
+        const std::size_t k = i - file.blocks.size();
+        return k < 2 * added.size() && k % 2 == 1 ? &added[k / 2].shape : nullptr;
+    }
+    /// Block index of shape `i`'s data, or kNoIndex (shape(i) must be set).
+    std::size_t data_index(std::size_t i) const {
+        return i < file.blocks.size() ? index_of(file, shape(i)->data_link) : i - 1;
+    }
+    const nif::NiTriShapeData* data(std::size_t i) const {
+        if (i < file.blocks.size()) return std::get_if<nif::NiTriShapeData>(&file.blocks[i]);
+        const std::size_t k = i - file.blocks.size();
+        return k < 2 * added.size() && k % 2 == 0 ? &added[k / 2].data : nullptr;
+    }
+};
+
+/// Appends blocks to `file` with fresh link ids, handed out in append order
+/// from one past the file's highest id; a synthetic file with no block_ids
+/// keeps link == index.
+class BlockAppender {
+public:
+    explicit BlockAppender(nif::File& file) : file_(file), identity_(file.block_ids.empty()) {
+        std::uint32_t max_id = 0;
+        for (std::uint32_t id : file.block_ids) max_id = std::max(max_id, id);
+        next_id_ = identity_ ? static_cast<std::uint32_t>(file.blocks.size()) : max_id + 1;
+    }
+    std::uint32_t next_id() const { return next_id_; }
+    std::uint32_t append(nif::Block b) {
+        file_.blocks.push_back(std::move(b));
+        if (!identity_) file_.block_ids.push_back(next_id_);
+        return next_id_++;
+    }
+
+private:
+    nif::File& file_;
+    bool identity_;
+    std::uint32_t next_id_ = 0;
+};
+
+/// Append each planned added shape as a NiTriShapeData then a NiTriShape
+/// linked under its parent NiNode, and record the shape's block index.
+void apply_added(nif::File& file, std::vector<AddedPlan>& plans) {
+    BlockAppender app(file);
+    for (auto& plan : plans) {
+        plan.shape.data_link = app.append(std::move(plan.data));
+        const std::uint32_t shape_id = app.append(std::move(plan.shape));
+        std::get<nif::NiNode>(file.blocks[plan.parent_idx]).child_links.push_back(shape_id);
+        file.added_shape_blocks.push_back(static_cast<std::uint32_t>(file.blocks.size() - 1));
+    }
+}
+
 /// "" if `name` can bind as a plain Base diffuse, else why not (`what` names
 /// the field in the message, e.g. "albedo" or "flipbook frame 3").
 std::string check_albedo_name(const std::string& name, const std::string& what) {
@@ -810,12 +1077,13 @@ std::string check_albedo_name(const std::string& name, const std::string& what) 
 constexpr std::size_t kFlipbookMinFrames = 2;
 constexpr std::size_t kFlipbookMaxFrames = 256;
 
-std::string validate_texture(const nif::File& file, const MeshFixTexture& t,
+/// Validate texture op `t` (index `tex_idx`) against the unmodified file plus
+/// the added shapes. Returns "" or the refusal reason ("texture N: ...").
+std::string validate_texture(const BlocksWithAdded& blocks, const MeshFixTexture& t,
                              std::size_t tex_idx) {
     const std::string prefix = "texture " + std::to_string(tex_idx) + ": ";
-    if (t.block >= file.blocks.size()) return prefix + "block out of range";
-    if (!std::holds_alternative<nif::NiTriShape>(file.blocks[t.block]))
-        return prefix + "block is not a NiTriShape";
+    if (t.block >= blocks.size()) return prefix + "block out of range";
+    if (!blocks.shape(t.block)) return prefix + "block is not a NiTriShape";
     if (std::string err = check_albedo_name(t.albedo, "albedo"); !err.empty())
         return prefix + err;
     if (!t.flipbook) return "";
@@ -835,9 +1103,10 @@ std::string validate_texture(const nif::File& file, const MeshFixTexture& t,
 }
 
 /// Give shape `t.block` its OWN NiTextureProperty, appended with fresh link
-/// ids. gather_material_inputs visits the shape's own property_links before
-/// any ancestor's, so it wins over the inherited (shared) texture while
-/// siblings keep theirs.
+/// ids and linked FIRST in its property_links. gather_material_inputs visits
+/// the shape's own links in order before any ancestor's, and the first
+/// texture property wins, so it beats both an inherited (shared) texture and
+/// one the shape carries itself, while siblings keep theirs.
 ///
 /// Plain op: property -> one external NiImage (`t.albedo`); field values
 /// mirror the stock DBridge pair (NiTextureProperty flags 0; NiImage
@@ -854,30 +1123,20 @@ std::string validate_texture(const nif::File& file, const MeshFixTexture& t,
 /// NiImage per frame. delta = 1 / fps.
 void apply_texture(nif::File& file, const MeshFixTexture& t) {
     // Link ids are handed out in append order, so block k appended after
-    // this point has id first_id + k. Identity ids (empty block_ids) for
-    // synthetic files: link == index.
-    const bool identity = file.block_ids.empty();
-    std::uint32_t max_id = 0;
-    for (std::uint32_t id : file.block_ids) max_id = std::max(max_id, id);
-    const std::uint32_t first_id =
-        identity ? static_cast<std::uint32_t>(file.blocks.size()) : max_id + 1;
-    std::uint32_t appended = 0;
-    auto append = [&](nif::Block b) {
-        file.blocks.push_back(std::move(b));
-        if (!identity) file.block_ids.push_back(first_id + appended);
-        ++appended;
-    };
+    // this point has id first_id + k.
+    BlockAppender app(file);
+    const std::uint32_t first_id = app.next_id();
     std::uint32_t prop_id = first_id;
 
     if (!t.flipbook) {
         nif::NiImage img;
         img.use_external = 1;
         img.file_name = t.albedo;
-        append(img);
+        app.append(img);
         prop_id = first_id + 1;
         nif::NiTextureProperty prop;
         prop.image_link = first_id;
-        append(prop);
+        app.append(prop);
     } else {
         const auto& fb = *t.flipbook;
         const auto n = static_cast<std::uint32_t>(fb.frames.size());
@@ -885,7 +1144,7 @@ void apply_texture(nif::File& file, const MeshFixTexture& t) {
         nif::NiTextureProperty prop;
         prop.image_link = 0;
         prop.obj.controller_link = ctrl_id;
-        append(prop);
+        app.append(prop);
         nif::NiFlipController ctrl;
         ctrl.flags = 0x0009;
         ctrl.frequency = 1.0f;
@@ -897,16 +1156,20 @@ void apply_texture(nif::File& file, const MeshFixTexture& t) {
         ctrl.texture_slot = 0;
         ctrl.num_sources = n;
         for (std::uint32_t k = 0; k < n; ++k) ctrl.image_links.push_back(ctrl_id + 1 + k);
-        append(ctrl);
+        app.append(ctrl);
         for (const auto& name : fb.frames) {
             nif::NiImage img;
             img.use_external = 1;
             img.file_name = name;
-            append(img);
+            app.append(img);
         }
     }
 
-    std::get<nif::NiTriShape>(file.blocks[t.block]).av.property_links.push_back(prop_id);
+    // FIRST, not last: gather_material_inputs takes the first texture
+    // property among the shape's own links, so a shape with its own stock
+    // texture property (EBridge blocks 16, 106) would otherwise keep it.
+    auto& links = std::get<nif::NiTriShape>(file.blocks[t.block]).av.property_links;
+    links.insert(links.begin(), prop_id);
 }
 
 }  // namespace
@@ -922,30 +1185,29 @@ glm::mat4 nif_block_world(const nif::File& file, std::size_t block_index) {
 
 namespace {
 
-/// Validate one smoothing record against the unmodified file (spec
+/// Validate one smoothing record against the unmodified file plus the added
+/// shapes (spec
 /// 2026-10-27-bridge-authored-smoothing-design §3.2) and return its data
 /// block index in *data_idx. Returns "", else the refusal reason.
-std::string validate_smoothing(const nif::File& file, const MeshFixSmoothing& m,
+std::string validate_smoothing(const BlocksWithAdded& blocks, const MeshFixSmoothing& m,
                                std::size_t idx, const MeshFix& fix,
                                const std::vector<MergePlan>& plans,
                                std::size_t* data_idx) {
     const std::string prefix = "smoothing " + std::to_string(idx) + ": ";
-    if (m.block >= file.blocks.size()) return prefix + "block out of range";
-    const auto* shape = std::get_if<nif::NiTriShape>(&file.blocks[m.block]);
-    if (!shape) return prefix + "block is not a NiTriShape";
-    *data_idx = index_of(file, shape->data_link);
-    if (*data_idx == kNoIndex || *data_idx >= file.blocks.size())
+    if (m.block >= blocks.size()) return prefix + "block out of range";
+    if (!blocks.shape(m.block)) return prefix + "block is not a NiTriShape";
+    *data_idx = blocks.data_index(m.block);
+    if (*data_idx == kNoIndex || *data_idx >= blocks.size())
         return prefix + "data_link unresolved";
-    const auto* d = std::get_if<nif::NiTriShapeData>(&file.blocks[*data_idx]);
+    const auto* d = blocks.data(*data_idx);
     if (!d) return prefix + "data_link does not point at NiTriShapeData";
     for (std::size_t mi = 0; mi < plans.size(); ++mi) {
         if (*data_idx == plans[mi].target_data_idx || *data_idx == plans[mi].patch_data_idx)
             return prefix + "data block " + std::to_string(*data_idx) +
                    " is used by merge " + std::to_string(mi);
     }
-    for (std::size_t bi = 0; bi < file.blocks.size(); ++bi) {
-        const auto* other = std::get_if<nif::NiTriShape>(&file.blocks[bi]);
-        if (other && bi != m.block && index_of(file, other->data_link) == *data_idx)
+    for (std::size_t bi = 0; bi < blocks.size(); ++bi) {
+        if (blocks.shape(bi) && bi != m.block && blocks.data_index(bi) == *data_idx)
             return prefix + "data block " + std::to_string(*data_idx) +
                    " is shared with shape " + std::to_string(bi);
     }
@@ -1019,13 +1281,21 @@ std::string apply_mesh_fix(nif::File& file, const MeshFix& fix) {
         }
     }
 
+    // Added shapes resolve their references on the unmodified file too, and
+    // are built here; smoothing and texture ops may name them by the block
+    // numbers they take when appended.
+    std::vector<AddedPlan> added_plans;
+    if (std::string err = validate_added(file, fix.added_shapes, refs, &added_plans); !err.empty())
+        return err;
+    const BlocksWithAdded blocks{file, added_plans};
+
     // Smoothing records only annotate a shape's final vertices, so they may
     // follow a shape edit of the same block but never a merge (which grows
     // or hides the data), and a data block takes one record.
     std::vector<std::size_t> smoothing_data(fix.smoothing.size(), 0);
     std::unordered_map<std::size_t, std::size_t> smoothing_owner;  // data idx -> first record
     for (std::size_t i = 0; i < fix.smoothing.size(); ++i) {
-        std::string err = validate_smoothing(file, fix.smoothing[i], i, fix, plans, &smoothing_data[i]);
+        std::string err = validate_smoothing(blocks, fix.smoothing[i], i, fix, plans, &smoothing_data[i]);
         if (!err.empty()) return err;
         auto [it, inserted] = smoothing_owner.try_emplace(smoothing_data[i], i);
         if (!inserted)
@@ -1038,7 +1308,7 @@ std::string apply_mesh_fix(nif::File& file, const MeshFix& fix) {
     // op whether or not it is also merged or edited.
     std::unordered_map<std::uint32_t, std::size_t> texture_owner;  // block -> first op
     for (std::size_t i = 0; i < fix.textures.size(); ++i) {
-        std::string err = validate_texture(file, fix.textures[i], i);
+        std::string err = validate_texture(blocks, fix.textures[i], i);
         if (!err.empty()) return err;
         for (const auto& plan : plans) {
             if (plan.patch_shape_idx == fix.textures[i].block)
@@ -1059,15 +1329,16 @@ std::string apply_mesh_fix(nif::File& file, const MeshFix& fix) {
     }
     for (std::size_t i = 0; i < fix.shape_edits.size(); ++i)
         apply_edit(file, fix.shape_edits[i], edit_plans[i]);
+    // Appending may reallocate `blocks`; File::root points at block 0.
+    const bool had_root = file.root.ptr != nullptr;
+    const std::size_t stock_blocks = file.blocks.size();
+    apply_added(file, added_plans);
     for (std::size_t i = 0; i < fix.smoothing.size(); ++i)
         std::get<nif::NiTriShapeData>(file.blocks[smoothing_data[i]]).authored_edges =
             fix.smoothing[i].edges;
-    if (!fix.textures.empty()) {
-        // Appending may reallocate `blocks`; File::root points at block 0.
-        const bool had_root = file.root.ptr != nullptr;
-        for (const auto& t : fix.textures) apply_texture(file, t);
-        if (had_root) file.root = nif::BlockHandle{&file.blocks.front()};
-    }
+    for (const auto& t : fix.textures) apply_texture(file, t);
+    if (had_root && file.blocks.size() != stock_blocks)
+        file.root = nif::BlockHandle{&file.blocks.front()};
     return "";
 }
 

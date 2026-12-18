@@ -2,8 +2,9 @@
 //
 // The combat effect queue (spec 2026-11-02-combat-fire-events-design.md
 // §4.1-4.2, roadmap decision 6): ONE ordered queue for the weapon events and
-// weapon sounds the combat step produces, delivered by Python
-// (engine/appc/effect_queue.py) at the tick boundary.
+// weapon sounds the combat step produces, delivered at the tick boundary by
+// the C drain (effect_drain.h, Stage 9+10 D4; each delivery a call of
+// engine/appc/effect_queue.py's _DELIVER).
 //
 // An entry is a kind plus its operands (at most kMaxOperands: a spelled
 // HIT_PRESENT is the longest), in one emission order whoever appends it:
@@ -62,13 +63,57 @@ enum class EffectKind : int {
                          //  ship (fire control native only, R8)
     TRACTOR_STOPPED,     // (tractor system, ship)  ET_TRACTOR_BEAM_STOPPED_
                          //  FIRING
+    // The subsystem stage's kinds (native App layer Stage 3a, spec
+    // 2026-11-13-native-app-stage3a-power-shields-design.md 2.2): the
+    // SDK-visible events the native stage's walk reports, delivered on ANY
+    // flush like the weapon kinds (never held for a boundary), their
+    // operands frozen (effect_kind_operands):
+    SHIELD_CROSS,        // RIDD (generator, shield index 0-6, old, new)
+                         //  that watcher's crossed checks
+    BATTERY_CROSS,       // RIDD (plant, 0 main / 1 backup, old, new)
+    BREACH,              // R (plant)  the breach trigger (C delivery)
+    DECLOAK,             // RB (cloak, was cloaked) forced decloak's log,
+                         //  contact mark and ET_DECLOAK_COMPLETED
+    CLOAK_DONE,          // RB (cloak, 1 cloaked / 0 decloaked)
+    REPAIR_CANNOT,       // RR (bay, member)  ET_REPAIR_CANNOT_BE_COMPLETED
+    REPAIR_DONE,         // RR (bay, item)    discard, ET_REPAIR_COMPLETED
+    // The nebula tracker's kinds (native App layer Stage 4d Task 1, spec
+    // 2026-11-16-native-app-stage4d-main-design.md 2.1; combat
+    // nebula_track.h THE ENTRIES): delivered on ANY flush like the stage
+    // kinds, never held for a boundary, with NO deletion skip (the nebula
+    // kinds' gone rule, effect_queue.py: today's loop served every ship of
+    // its snapshot):
+    NEB_ENTER,           // RRBDD (nebula, ship, first sighting, hull,
+                         //  shield) ET_ENTERED_NEBULA, sensor scale, and
+                         //  on a first sighting the creation hit
+    NEB_ENV,             // RR (nebula, ship)  ET_ENVIRONMENT_DAMAGE, then
+                         //  the tracker's listeners
+    NEB_EXIT,            // RR (nebula, ship)  ET_EXITED_NEBULA, sensor
+                         //  restore
+    NEB_RESTORE,         // R (ship)           sensor restore
+    // The radiation driver's kind (native App layer Stage 4d Task 2, spec
+    // 2026-11-16-native-app-stage4d-main-design.md 2.2; combat
+    // radiation_step.h THE ENTRY): delivered on ANY flush like the stage
+    // kinds, never held for a boundary; its subject is the ship, skipped
+    // when DELETED (the radiation kind's gone rule, effect_queue.py):
+    RAD_ENV,             // RDD (ship, r, m)   ET_ENVIRONMENT_DAMAGE, then
+                         //  apply_chunk(ship, r, m) if the chain passed
+    // The defensive-cloak controller's kinds (native App layer Stage 4d
+    // Task 3, spec 2026-11-16-native-app-stage4d-main-design.md 2.3;
+    // combat defensive_cloak.h THE ENTRIES): delivered on ANY flush like the
+    // stage kinds, never held for a boundary; skipped when the ship is
+    // DELETED (the cloak kinds' subject is the cloak, its gone rule reads
+    // the cloak's ship as the stage kinds' does; DEF_LOG's is the ship):
+    CLOAK_BEGIN,         // R (cloak)          StartCloaking's side effects
+    DECLOAK_BEGIN,       // R (cloak)          StopCloaking's side effects
+    DEF_LOG,             // RID (ship, code, hull fraction)  the dev trace
     // The damage kinds (spec 2026-11-02-native-damage-design.md M2, §4.3):
     // what a condition write and a hit REPORT, in today's synchronous order
     // minus nesting. Unlike the weapon kinds they are queued in both switch
     // states and, outside the tick scope, held for the next BOUNDARY
     // (effect_queue.boundary), never delivered by a session's end. Their
-    // operand layouts are FROZEN (effect_kind_operands; effect_queue.py's
-    // OPERANDS and *_FIELDS name each operand):
+    // operand layouts are FROZEN (effect_kind_operands; the tests'
+    // effect_operands.py OPERANDS and *_FIELDS name each operand):
     COND_WATCH,          // RIDD (subsystem, which CondWatch, old, new)
                          //  crossed checks
     SUBSYS_EVENT,        // RI (subsystem, which SubsysEvent)
@@ -76,19 +121,20 @@ enum class EffectKind : int {
                          //  internal blast
     REPAIR_ADD,          // R (subsystem)          AddToRepairList
     ZERO_CROSS,          // RRBH (ship, subsystem, crossed, killer)  the
-                         //  boundary death check (death_check._check)
+                         //  boundary death check (death_native.h)
     SPLASH,              // R (ship)               its death splash
     HIT_PRESENT,         // 35 operands: hit_feedback.dispatch's inputs,
-                         //  points as xyz (effect_queue.HIT_PRESENT_FIELDS)
+                         //  points as xyz (tests/helpers/effect_operands.py)
     WEAPON_HIT,          // 14 operands: the WeaponHitEvent's fields
-                         //  (effect_queue.WEAPON_HIT_FIELDS)
+                         //  (tests/helpers/effect_operands.py)
     kCount
 };
 const char* effect_kind_name(EffectKind k);
 
-// A damage kind's operand layout, one letter per operand:
+// A damage or stage kind's operand layout, one letter per operand:
 //   R  a mirror handle (-1 None), resolved at delivery; the entry's SUBJECT
-//      (its ship, or a subsystem) is one. A rebind may leave an object.
+//      (its ship, or a subsystem) is one. The layout check also takes an
+//      object there (a rebind once left one; Stage 3e deleted it).
 //   H  an object the entry HOLDS (OwnedObject; -1 for None): a hit's
 //      source, a death's killer -- never resolved, never skipped
 //   D  a double   I  an int code (EffectInt)   B  a flag (EffectBool)
@@ -191,7 +237,9 @@ public:
     void append_native_entry(const EffectEntry& e);
 
     // Python's entry: each pointer a reference the queue now owns (at most
-    // kMaxOperands).
+    // kMaxOperands). The GIL held (Debug guard). Accepted while a compute
+    // is released (no released compute reads the entries; Track A+B fix
+    // round 1, ruling AB-1).
     void append_objects(EffectKind kind, std::span<void* const> objs);
 
     // Every entry, in order; the queue is empty after. The caller owns the
@@ -199,16 +247,6 @@ public:
     std::vector<EffectEntry> take();
     // Drop every entry (released).
     void clear();
-
-    // A row about to be unregistered (native_combat._drop: a value the
-    // mirror cannot hold) while kernel entries naming it wait: every pending
-    // NATIVE operand equal to `handle` becomes `object`, the queue taking
-    // one reference per operand through `acquire(object)` (released as any
-    // object operand is). -1 (None) is never a row. Returns how many
-    // operands were replaced. A row freed instead (the object is gone) has
-    // nothing to rebind to: its entries are skipped at delivery.
-    std::size_t rebind(std::int64_t handle, void* object,
-                       void* (*acquire)(void*));
 
     std::size_t size() const { return entries_.size(); }
     bool empty() const { return entries_.empty(); }

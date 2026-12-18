@@ -16,7 +16,7 @@
 // FALLBACK. As in sensor_detect.h a function throws std::invalid_argument
 // (Python ValueError) when it cannot answer exactly as the Python would:
 //   * a ref it reaches is unrepresentable (-2) or names a row that is gone;
-//   * the ship has no real IsDead (has_real_is_dead == 0: its stub records
+//   * the ship has no real IsDead (is_damageable == 0: its stub records
 //     telemetry in Python, which the kernel cannot reproduce);
 //   * the row is not of a kind the function handles (`can_fire` takes banks,
 //     cannons, tractor beams and tubes only), or a parent is not a weapon
@@ -40,6 +40,24 @@ bool ship_dead(const Mirror& m, int64_t ship);
 // then the radiation and out-of-action checks (shared with the sensor
 // `_is_offline`, sensor_detect.h).
 bool weapon_system_offline(const Mirror& m, int64_t sys);
+
+// weapon_subsystems._cloak_blocks_fire on the firing ship `ship` (the
+// weapon system's GetParentShip, -1 for None): the ship's cloaking
+// subsystem IsTryingToCloak -- its `_cloak_state` CLOAKING (1) or CLOAKED
+// (2). No ship, no cloak, or a ship that is not a ShipClass row (only
+// ShipClass has GetCloakingSubsystem) is False. A stale ship or an unnamed
+// or stale cloak ref throws (see FALLBACK).
+bool cloak_blocks_fire(const Mirror& m, int64_t ship);
+
+// sub.IsDisabled() / sub.IsDestroyed() as the subsystem's class answers:
+// WeaponSystem's aggregate over its children for a weapon system or energy
+// bank (weapon_kind 1-7), ShipSubsystem's condition rule for anything else.
+// Throws std::invalid_argument where the mirror cannot answer (a stale or
+// unnamed child, a chain deeper than Python could recurse). The caller
+// proves the class has one of those two methods (the glow item checks it
+// at registration: engine/appc/native_render_feed.py).
+bool subsystem_class_is_disabled(const Mirror& m, const SubsystemRow& s);
+bool subsystem_class_is_destroyed(const Mirror& m, const SubsystemRow& s);
 
 struct CanFireResult {
     bool ok = false;

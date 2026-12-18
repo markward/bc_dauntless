@@ -83,7 +83,8 @@ double world_radius(const Mirror& m, int64_t object);
 bool shields_block(const Mirror& m, int64_t target, bool npc_shields_off,
                    int64_t player);
 
-// combat.shield_bubble_entry (F15-F16), _hull_box_for's rules included. A
+// shield_bubble_entry (F15-F16; its Python reference is tests/helpers/
+// combat_geometry_twins.py), _hull_box_for's rules included. A
 // point with NaN coordinates is a result, not nullopt (map F16).
 std::optional<Vec3> shield_bubble_entry(const Mirror& m, int64_t target,
                                         const Vec3& origin, const Vec3& dir,

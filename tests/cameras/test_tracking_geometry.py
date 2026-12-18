@@ -301,6 +301,20 @@ def _sphere_fit(tc, radius):
     return fit_distance(ext, (0, 1, 0), (0, 0, 1), tc.v_fov_rad, tc.aspect)
 
 
+def _box_ship(loc_xyz, scale):
+    """A real ship (radius 10) whose hull box the realize step's C setter
+    wrote: centre 5 GU above its origin, half extents (4, 12, 3) at scale
+    1 (combat._hull_box_for reads a ShipClass's record by type)."""
+    import App
+    from tests.helpers import obj_members
+    tgt = App.ShipClass_Create("Boxed")
+    tgt.SetTranslateXYZ(*loc_xyz)
+    obj_members.put(tgt, _radius=10.0)
+    tgt.SetScale(scale)
+    tgt._set_shield_hull_box(((0.0, 0.0, 5.0), (4.0, 12.0, 3.0)))
+    return tgt
+
+
 def _zoom_cam(scale=None):
     from engine.cameras.tracking import _TrackingCamera
     tc = _TrackingCamera()
@@ -331,8 +345,7 @@ def test_zoom_target_fits_a_scaled_rock_from_far():
 def test_zoom_target_looks_at_the_box_centre_not_the_aim_point():
     from engine.appc.math import TGPoint3, TGMatrix3
     tc = _zoom_cam()
-    tgt = _FakeShip(TGPoint3(0.0, 200.0, 0.0), TGMatrix3(), radius=10.0)
-    tgt._shield_hull_box = ((0.0, 0.0, 5.0), (4.0, 12.0, 3.0))   # centre 5 GU above
+    tgt = _box_ship((0.0, 200.0, 0.0), scale=1.0)   # box centre 5 GU above
     eye, look_at, _ = tc.compute(
         player=_FakeShip(TGPoint3(0.0, 0.0, 0.0), TGMatrix3()), target=tgt,
         dt=None, aim_point=TGPoint3(3.0, 200.0, 0.0))
@@ -615,15 +628,8 @@ def _view(eye, look_at, up):
     return f, r
 
 
-class _ScaledBoxShip(_Scaled):
-    pass
-
-
 def _boxed(loc, scale=3.0):
-    from engine.appc.math import TGMatrix3
-    tgt = _ScaledBoxShip(loc, TGMatrix3(), radius=10.0, scale=scale)
-    tgt._shield_hull_box = ((0.0, 0.0, 5.0), (4.0, 12.0, 3.0))
-    return tgt
+    return _box_ship((loc.x, loc.y, loc.z), scale=scale)
 
 
 def test_zoom_target_live_box_path_fits_the_scaled_box_in_frame():

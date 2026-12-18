@@ -292,24 +292,78 @@ void MinorField::step(const StepInput& in) {
     stats_.bins = static_cast<int>(bins_.size());
 }
 
-void MinorField::build_bins(const glm::mat4& view, const glm::mat4& proj,
-                            float viewport_h, std::vector<Bin>& out, int* drawn,
-                            std::vector<SpeckGpu>* specks) const {
-    out.clear();
-    if (specks != nullptr) specks->clear();
-    const bool emit_specks = specks_on_ && specks != nullptr;
-    if (drawn != nullptr) *drawn = 0;
-    if (!stepped_) return;                       // no poses yet
-    const double t = last_time_;                 // the poses' game time
-    // Frustum planes (Gribb-Hartmann), normalised: inside iff dot(n,p)+d >= -r.
-    const glm::mat4 vp = proj * view;
-    const glm::vec4 r0 = glm::row(vp, 0), r1 = glm::row(vp, 1),
-                    r2 = glm::row(vp, 2), r3 = glm::row(vp, 3);
-    glm::vec4 planes[6] = {r3 + r0, r3 - r0, r3 + r1, r3 - r1, r3 + r2, r3 - r2};
-    for (auto& p : planes) p /= glm::length(glm::vec3(p));
-    const float px_per_gu = proj[1][1] * 0.5f * viewport_h;
+namespace {
 
-    std::map<std::tuple<int, int, int>, std::vector<InstanceGpu>> binned;
+// Cull, LOD-pick and bin one posed minor at a time against one camera: the
+// body MinorField::build_bins shares between the live field and a DrawState.
+class Binner {
+public:
+    Binner(const glm::mat4& view, const glm::mat4& proj, float viewport_h, const Dials& dials,
+           bool emit_specks, float speck_p_min, std::vector<SpeckGpu>* specks)
+        : view_(view), dials_(dials), emit_specks_(emit_specks),
+          speck_p_min_(speck_p_min), specks_(specks) {
+        // Frustum planes (Gribb-Hartmann), normalised: inside iff dot(n,p)+d >= -r.
+        const glm::mat4 vp = proj * view;
+        const glm::vec4 r0 = glm::row(vp, 0), r1 = glm::row(vp, 1),
+                        r2 = glm::row(vp, 2), r3 = glm::row(vp, 3);
+        planes_[0] = r3 + r0; planes_[1] = r3 - r0; planes_[2] = r3 + r1;
+        planes_[3] = r3 - r1; planes_[4] = r3 + r2; planes_[5] = r3 - r2;
+        for (auto& p : planes_) p /= glm::length(glm::vec3(p));
+        px_per_gu_ = proj[1][1] * 0.5f * viewport_h;
+    }
+
+    // `r`: the faded radius; `frags`: the family's fragments (non-empty).
+    void add(const glm::vec3& p, float r, int family, const std::vector<Fragment>& frags,
+             std::uint32_t mesh_u, float angle, const glm::vec3& tumble_axis) {
+        for (const auto& pl : planes_)
+            if (glm::dot(glm::vec3(pl), p) + pl.w < -r) return;
+        const float z_view = (view_ * glm::vec4(p, 1.0f)).z;
+        const float pixel_r = r * px_per_gu_ / std::max(-z_view, 1e-3f);
+        const int slot = static_cast<int>(mesh_u % frags.size());
+        if (pixel_r < dials_.min_pixel_radius) {
+            if (emit_specks_ && pixel_r >= speck_p_min_)
+                specks_->push_back(SpeckGpu{p, pixel_r, frags[slot].albedo, 1.0f});
+            return;
+        }
+        const int lod = pixel_r >= dials_.lod0_pixel_radius ? 0 : 1;
+        const float s = r / frags[slot].bound_radius_mu;   // model units straight to GU
+        const glm::mat3 rs = rotation(angle, tumble_axis) * s;
+        InstanceGpu g;   // rows of [R·s | t]; glm is column-major: rs[col][row]
+        g.row0 = {rs[0][0], rs[1][0], rs[2][0], p.x};
+        g.row1 = {rs[0][1], rs[1][1], rs[2][1], p.y};
+        g.row2 = {rs[0][2], rs[1][2], rs[2][2], p.z};
+        binned_[{family, slot, lod}].push_back(g);
+    }
+
+    void finish(std::vector<Bin>& out, int* drawn) {
+        for (auto& [key, items] : binned_) {
+            Bin b;
+            std::tie(b.family, b.slot, b.lod) = key;
+            if (drawn != nullptr) *drawn += static_cast<int>(items.size());
+            b.items = std::move(items);
+            out.push_back(std::move(b));
+        }
+    }
+
+private:
+    glm::mat4 view_;
+    const Dials& dials_;
+    bool emit_specks_;
+    float speck_p_min_;
+    std::vector<SpeckGpu>* specks_;
+    glm::vec4 planes_[6];
+    float px_per_gu_ = 0.0f;
+    std::map<std::tuple<int, int, int>, std::vector<InstanceGpu>> binned_;
+};
+
+}  // namespace
+
+// The posed minors of the last step, in clouds_ order, with each minor's
+// faded radius and its rotation angle at the step's time; calls
+// f(pos, faded_r, family, frags, minor, angle) per minor build_bins would test.
+template <class F>
+void MinorField::for_each_posed(F&& f) const {
+    const double t = last_time_;                 // the poses' game time
     for (auto& [id, c] : clouds_) {
         (void)id;
         if (!c.anchor_ok) continue;
@@ -329,46 +383,67 @@ void MinorField::build_bins(const glm::mat4& view, const glm::mat4& proj,
         const std::size_t posed = std::min(c.minors.size(), c.pos.size());
         for (std::size_t i = 0; i < posed; ++i) {
             const Minor& m = c.minors[i];
-            const glm::vec3 p = c.pos[i];
             float spin = 0.0f;
             if (auto sh = c.shoves.find(static_cast<std::uint32_t>(i)); sh != c.shoves.end())
                 spin = sh->second.spin;
-
-            const float r = m.radius * fade;
-            bool inside = true;
-            for (const auto& pl : planes)
-                if (glm::dot(glm::vec3(pl), p) + pl.w < -r) { inside = false; break; }
-            if (!inside) continue;
-            const float z_view = (view * glm::vec4(p, 1.0f)).z;
-            const float pixel_r = r * px_per_gu / std::max(-z_view, 1e-3f);
-            const int slot = static_cast<int>(m.mesh_u % frags.size());
-            if (pixel_r < dials_.min_pixel_radius) {
-                if (emit_specks && pixel_r >= speck_p_min_)
-                    specks->push_back(SpeckGpu{p, pixel_r, frags[slot].albedo, 1.0f});
-                continue;
-            }
-            const int lod = pixel_r >= dials_.lod0_pixel_radius ? 0 : 1;
-
             const float angle = m.phase
                 + glm::mix(dials_.tumble_min, dials_.tumble_max, m.tumble_u) * static_cast<float>(t)
                 + spin;
-            const float s = r / frags[slot].bound_radius_mu;   // model units straight to GU
-            const glm::mat3 rs = rotation(angle, m.tumble_axis) * s;
-            InstanceGpu g;   // rows of [R·s | t]; glm is column-major: rs[col][row]
-            g.row0 = {rs[0][0], rs[1][0], rs[2][0], p.x};
-            g.row1 = {rs[0][1], rs[1][1], rs[2][1], p.y};
-            g.row2 = {rs[0][2], rs[1][2], rs[2][2], p.z};
-            binned[{d.family, slot, lod}].push_back(g);
+            f(c.pos[i], m.radius * fade, d.family, frags, m, angle);
         }
     }
+}
 
-    for (auto& [key, items] : binned) {
-        Bin b;
-        std::tie(b.family, b.slot, b.lod) = key;
-        if (drawn != nullptr) *drawn += static_cast<int>(items.size());
-        b.items = std::move(items);
-        out.push_back(std::move(b));
-    }
+void MinorField::build_bins(const glm::mat4& view, const glm::mat4& proj,
+                            float viewport_h, std::vector<Bin>& out, int* drawn,
+                            std::vector<SpeckGpu>* specks) const {
+    out.clear();
+    if (specks != nullptr) specks->clear();
+    if (drawn != nullptr) *drawn = 0;
+    if (!stepped_) return;                       // no poses yet
+    Binner b(view, proj, viewport_h, dials_, specks_on_ && specks != nullptr, speck_p_min_,
+             specks);
+    for_each_posed([&](const glm::vec3& p, float r, int family,
+                       const std::vector<Fragment>& frags, const Minor& m, float angle) {
+        b.add(p, r, family, frags, m.mesh_u, angle, m.tumble_axis);
+    });
+    b.finish(out, drawn);
+}
+
+const std::vector<Fragment>& MinorField::DrawState::fragments_of(int family) const {
+    static const std::vector<Fragment> kNone;
+    auto it = fragments.find(family);
+    return it == fragments.end() ? kNone : it->second;
+}
+
+MinorField::DrawState MinorField::draw_state() const {
+    DrawState ds;
+    ds.stepped = stepped_;
+    ds.dials = dials_;
+    ds.specks_on = specks_on_;
+    ds.speck_p_min = speck_p_min_;
+    ds.fragments = fragments_;
+    if (!stepped_) return ds;
+    for_each_posed([&](const glm::vec3& p, float r, int family,
+                       const std::vector<Fragment>&, const Minor& m, float angle) {
+        ds.minors.push_back(DrawMinor{p, r, m.tumble_axis, angle, family, m.mesh_u});
+    });
+    return ds;
+}
+
+void MinorField::build_bins(const DrawState& ds, const glm::mat4& view,
+                            const glm::mat4& proj, float viewport_h, std::vector<Bin>& out,
+                            int* drawn, std::vector<SpeckGpu>* specks) {
+    out.clear();
+    if (specks != nullptr) specks->clear();
+    if (drawn != nullptr) *drawn = 0;
+    if (!ds.stepped) return;
+    Binner b(view, proj, viewport_h, ds.dials, ds.specks_on && specks != nullptr,
+             ds.speck_p_min, specks);
+    for (const DrawMinor& m : ds.minors)
+        b.add(m.pos, m.radius, m.family, ds.fragments_of(m.family), m.mesh_u, m.angle,
+              m.tumble_axis);
+    b.finish(out, drawn);
 }
 
 void MinorField::step_contact(const PlayerBox& box, const glm::dvec3& render_origin,

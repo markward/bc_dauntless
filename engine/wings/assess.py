@@ -41,13 +41,6 @@ def side_strength(views, anchor_pos, within_gu: float) -> float:
                if dist(v.pos, anchor_pos) <= within_gu)
 
 
-def weakest(views) -> Optional[ShipView]:
-    views = list(views)
-    if not views:
-        return None
-    return min(views, key=lambda v: (strength(v), v.name))
-
-
 def fraction_beyond(member_views, anchor_pos, radius_gu: float) -> float:
     member_views = list(member_views)
     if not member_views:

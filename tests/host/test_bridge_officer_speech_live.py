@@ -73,9 +73,9 @@ def test_quickbattle_helm_clicks_speak_through_live_path(monkeypatch):
     # GetMenu bug crashed, and the stubbed HelmCharacterHandlers no-opped).
     from engine.appc.windows import TacticalControlWindow
     helm = TacticalControlWindow.GetInstance().FindMenu("Helm")
-    assert helm._handlers.get(App.ET_REPORT) == \
+    assert helm.GetAllInstanceHandlers().get(App.ET_REPORT) == \
         ["Bridge.HelmCharacterHandlers.Report"]
-    assert helm._handlers.get(App.ET_ALL_STOP, []).count(
+    assert helm.GetInstanceHandlers(App.ET_ALL_STOP).count(
         "Bridge.HelmCharacterHandlers.AllStop") == 1
 
     # Real speech capture: bus level, AFTER TGL resolution — both subtitle

@@ -13,6 +13,7 @@ from engine.appc.properties import (
     WeaponSystemProperty,
 )
 from engine.appc.ships import ShipClass_Create
+from tests.helpers import ship_members
 from engine.appc.subsystems import (
     ImpulseEngineSubsystem,
     PhaserSystem,
@@ -84,7 +85,7 @@ def test_setup_properties_wires_subsystem_back_references():
         ("_tractor_beam_system",      TractorBeamSystem,      WeaponSystemProperty,   WeaponSystemProperty.WST_TRACTOR),
     )
     for slot, sub_cls, prop_cls, wst in expected:
-        sub = getattr(ship, slot)
+        sub = ship_members.get(ship, slot)
         assert isinstance(sub, sub_cls), f"{slot} not populated"
         prop = sub.GetProperty()
         assert prop is not None, f"{slot}.GetProperty() is None (back-ref missing)"

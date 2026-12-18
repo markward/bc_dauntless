@@ -69,6 +69,23 @@ def test_a_corrupt_marker_does_not_stop_the_game(monkeypatch, tmp_path):
     assert "checkout" in ver.banner()   # degrades, does not raise
 
 
+def test_a_checkout_displays_its_version(monkeypatch):
+    monkeypatch.setattr(ver, "read_build_info", dict)
+    assert ver.display_version() == ver.VERSION
+
+
+def test_a_packaged_build_displays_the_stamped_version(monkeypatch):
+    """Same rule as banner(): the marker describes the bytes that shipped."""
+    monkeypatch.setattr(ver, "read_build_info",
+                        lambda: {"version": "9.9.9", "commit": "abc1234"})
+    assert ver.display_version() == "9.9.9"
+
+
+def test_a_marker_without_a_version_displays_ours(monkeypatch):
+    monkeypatch.setattr(ver, "read_build_info", lambda: {"commit": "abc1234"})
+    assert ver.display_version() == ver.VERSION
+
+
 def test_a_marker_that_is_not_an_object_is_ignored(monkeypatch, tmp_path):
     from engine import paths
     monkeypatch.setattr(paths, "PROJECT_ROOT", tmp_path)

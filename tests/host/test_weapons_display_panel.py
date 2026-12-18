@@ -7,6 +7,7 @@ below it, and phaser-field indicator overlays that light up while
 each bank fires. No target version — this panel is always the
 player's own loadout.
 """
+from tests.helpers import sub_members as _sm
 import json
 
 import pytest
@@ -144,8 +145,8 @@ def test_icon_num_zero_mounts_skipped():
 
 def test_descriptor_carries_firing_state():
     ship = _build_galaxy_as_player()
-    bank = ship.GetPhaserSystem()._children[0]
-    bank._firing = True
+    bank = _sm.get(ship.GetPhaserSystem(), '_children')[0]
+    _sm.put(bank, _firing=True)
     descriptors = _resolve_icon_descriptors(ship)
     matching = next(
         (d for d in descriptors
@@ -159,7 +160,7 @@ def test_descriptor_carries_firing_state():
 
 def test_descriptor_carries_destroyed_state():
     ship = _build_galaxy_as_player()
-    bank = ship.GetPhaserSystem()._children[0]
+    bank = _sm.get(ship.GetPhaserSystem(), '_children')[0]
     bank.SetDestroyed(1)
     descriptors = _resolve_icon_descriptors(ship)
     matching = next(
@@ -185,8 +186,8 @@ def test_render_payload_re_emits_after_firing_flag_flips():
     ship = _build_galaxy_as_player()
     panel = WeaponsDisplayPanel()
     panel.render_payload()  # prime the cache
-    bank = ship.GetPhaserSystem()._children[0]
-    bank._firing = True
+    bank = _sm.get(ship.GetPhaserSystem(), '_children')[0]
+    _sm.put(bank, _firing=True)
     again = panel.render_payload()
     assert again is not None
 
@@ -273,9 +274,9 @@ def test_in_firing_arc_independent_of_charge_and_firing_state():
     ship.SetTarget(_StubTarget(0.0, 100.0, 0.0))
     # Drain every phaser bank fully and turn the system OFF — none
     # of these flips should affect in_firing_arc.
-    for bank in ship.GetPhaserSystem()._children:
-        bank._charge_level = 0.0
-        bank._firing = False
+    for bank in _sm.get(ship.GetPhaserSystem(), '_children'):
+        _sm.put(bank, _charge_level=0.0)
+        _sm.put(bank, _firing=False)
     descriptors = _resolve_icon_descriptors(ship)
     forward_phasers = [d for d in descriptors
                        if 330 <= d["icon_num"] <= 366
@@ -310,8 +311,8 @@ def test_descriptor_online_with_full_charge_when_powered_on():
     ship = _build_galaxy_as_player()
     phasers = ship.GetPhaserSystem()
     phasers.TurnOn()
-    for bank in phasers._children:
-        bank._charge_level = bank._max_charge
+    for bank in _sm.get(phasers, '_children'):
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
     descriptors = _resolve_icon_descriptors(ship)
     phaser_icons = [d for d in descriptors if 330 <= d["icon_num"] <= 366]
     assert phaser_icons
@@ -327,8 +328,8 @@ def test_descriptor_partial_charge_reflects_bank_state():
     ship = _build_galaxy_as_player()
     phasers = ship.GetPhaserSystem()
     phasers.TurnOn()
-    bank = phasers._children[0]
-    bank._charge_level = bank._max_charge * 0.5
+    bank = _sm.get(phasers, '_children')[0]
+    _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge') * 0.5)
     descriptors = _resolve_icon_descriptors(ship)
     matching = next(
         (d for d in descriptors
@@ -347,8 +348,8 @@ def test_destroyed_mount_is_offline_regardless_of_parent_power():
     ship = _build_galaxy_as_player()
     phasers = ship.GetPhaserSystem()
     phasers.TurnOn()
-    bank = phasers._children[0]
-    bank._charge_level = bank._max_charge
+    bank = _sm.get(phasers, '_children')[0]
+    _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
     bank.SetDestroyed(1)
     descriptors = _resolve_icon_descriptors(ship)
     matching = next(
@@ -368,7 +369,7 @@ def test_torpedo_tubes_online_with_loaded_round_at_full_ratio():
     ship = _build_galaxy_as_player()
     torps = ship.GetTorpedoSystem()
     torps.TurnOn()
-    for tube in torps._children:
+    for tube in _sm.get(torps, '_children'):
         tube.SetNumReady(tube.GetMaxReady())
     descriptors = _resolve_icon_descriptors(ship)
     torp_icons = [d for d in descriptors if d["icon_num"] == 370]
@@ -387,7 +388,7 @@ def test_torpedo_tube_drops_to_empty_immediately_after_firing():
     ship = _build_galaxy_as_player()
     torps = ship.GetTorpedoSystem()
     torps.TurnOn()
-    tube = torps._children[0]
+    tube = _sm.get(torps, '_children')[0]
     tube.SetNumReady(0)
     descriptors = _resolve_icon_descriptors(ship)
     matching = next(
@@ -407,7 +408,7 @@ def test_torpedo_tube_with_loaded_round_reads_full_ratio():
     ship = _build_galaxy_as_player()
     torps = ship.GetTorpedoSystem()
     torps.TurnOn()
-    tube = torps._children[0]
+    tube = _sm.get(torps, '_children')[0]
     tube.SetNumReady(tube.GetMaxReady())
     descriptors = _resolve_icon_descriptors(ship)
     matching = next(
@@ -426,19 +427,19 @@ def test_charge_bucket_change_invalidates_snapshot():
     ship = _build_galaxy_as_player()
     phasers = ship.GetPhaserSystem()
     phasers.TurnOn()
-    for bank in phasers._children:
-        bank._charge_level = bank._max_charge * 0.5  # bucket = 5
+    for bank in _sm.get(phasers, '_children'):
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge') * 0.5)  # bucket = 5
     panel = WeaponsDisplayPanel()
     panel.render_payload()
     # Sub-bucket nudge — stays in bucket 5.
-    for bank in phasers._children:
-        bank._charge_level = bank._max_charge * 0.54
+    for bank in _sm.get(phasers, '_children'):
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge') * 0.54)
     assert panel.render_payload() is None, (
         "0.50 → 0.54 stays in the 10% bucket; snapshot must not re-emit"
     )
     # Cross-bucket — bucket 6 vs 5.
-    for bank in phasers._children:
-        bank._charge_level = bank._max_charge * 0.62
+    for bank in _sm.get(phasers, '_children'):
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge') * 0.62)
     assert panel.render_payload() is not None, (
         "0.54 → 0.62 crosses a bucket; snapshot must re-emit"
     )
@@ -512,7 +513,7 @@ def test_disabled_torpedo_tube_reads_disabled_not_online():
     ship = _build_galaxy_as_player()
     torps = ship.GetTorpedoSystem()
     torps.TurnOn()
-    tube = torps._children[0]
+    tube = _sm.get(torps, '_children')[0]
     tube.SetNumReady(tube.GetMaxReady())
     tube.SetCondition(tube.GetMaxCondition() * 0.1)
     assert tube.IsDisabled() and not tube.IsDestroyed()
@@ -528,7 +529,7 @@ def test_destroyed_tube_reads_destroyed_not_disabled():
     ship = _build_galaxy_as_player()
     torps = ship.GetTorpedoSystem()
     torps.TurnOn()
-    tube = torps._children[0]
+    tube = _sm.get(torps, '_children')[0]
     tube.SetDestroyed(1)
     d = next(d for d in _resolve_icon_descriptors(ship)
              if d["icon_num"] == tube.GetIconNum()
@@ -544,6 +545,6 @@ def test_render_payload_re_emits_when_a_tube_becomes_disabled():
     torps.TurnOn()
     from engine.ui.weapons_display_panel import _frozen_icon_descriptors
     before = _frozen_icon_descriptors(ship)
-    tube = torps._children[0]
+    tube = _sm.get(torps, '_children')[0]
     tube.SetCondition(tube.GetMaxCondition() * 0.1)
     assert _frozen_icon_descriptors(ship) != before

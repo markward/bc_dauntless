@@ -12,83 +12,45 @@ We model that with apply_hit(damage_hull=False):
 """
 import pytest
 
-from engine import host_io
+# Every hit goes through combat.apply_hit, THE DAMAGE ENTRY (native,
+# damage.h), on a real ship (tests/helpers/hit_ship.py). Hygiene slice 2.7
+# retired the frozen Python reference these used to pin on duck-typed fakes
+# (tests/helpers/oracle_apply_hit.py).
 from engine.appc.combat import apply_hit
 from engine.appc import hit_feedback
-from engine.appc import damage_decals as dd
 from engine.appc import damage_eligibility as de
-from engine.appc.math import TGMatrix3, TGPoint3
-import App
+from engine.appc.math import TGPoint3
+from tests.helpers import hit_ship
 
 
 # --- apply_hit-level: hull condition suppression -------------------------
 
-class _FakeSub:
-    def __init__(self, name, pos, radius, max_condition=1000.0):
-        self.name = name
-        self._pos = pos
-        self._radius = radius
-        self._max = max_condition
-        self._condition = max_condition
-
-    def GetPosition(self):     return self._pos
-    def GetRadius(self):       return self._radius
-    def GetCondition(self):    return self._condition
-    def GetMaxCondition(self): return self._max
-    def IsDamaged(self):       return self._condition < self._max
-    def IsDisabled(self):      return False
-    def IsDestroyed(self):     return False
-
-
-class _FakeShip(App.TGEventHandlerObject):
-    def __init__(self, hull, subsystems):
-        super().__init__()
-        self._hull = hull
-        self._subs = list(subsystems)
-        self._loc = TGPoint3(0.0, 0.0, 0.0)
-        self._rot = TGMatrix3()
-        self.damage_log = []
-
-    def GetHull(self):          return self._hull
-    def GetSubsystems(self):    return list(self._subs)
-    def GetWorldLocation(self): return self._loc
-    def GetWorldRotation(self): return self._rot
-    def GetShields(self):       return None  # unshielded for these tests
-
-    def DamageSystem(self, sub, amount, source=None):
-        self.damage_log.append((sub.name, amount))
-        sub._condition = max(0.0, sub._condition - amount)
-
-
-@pytest.fixture
-def restore_event_manager():
-    orig = App.g_kEventManager.AddEvent
-    yield
-    App.g_kEventManager.AddEvent = orig
-
-
 def _ship_with_sensor():
-    hull = _FakeSub("Hull", TGPoint3(0, 0, 0), radius=1.0)
-    sensor = _FakeSub("Sensors", TGPoint3(0.3, 0, 0), radius=0.28)
-    return _FakeShip(hull=hull, subsystems=[hull, sensor]), hull, sensor
+    ship, hull, (sensor,) = hit_ship.ship([("Sensors", (0.3, 0, 0), 0.28)])
+    return ship, hull, sensor
 
 
-def test_light_intensity_spares_hull_but_damages_subsystem(restore_event_manager):
+def _hit(ship, **kw):
+    """The hit's damage by subsystem name (the hull's "Hull")."""
+    before = hit_ship.conditions(ship)
+    apply_hit(ship, source=None, **kw)
+    return hit_ship.taken(before, hit_ship.conditions(ship))
+
+
+def test_light_intensity_spares_hull_but_damages_subsystem():
     ship, hull, sensor = _ship_with_sensor()
-    apply_hit(ship, damage=100.0, hit_point=TGPoint3(0.3, 0.0, 0.0),
-              source=None, normal=None, damage_hull=False)
-    names = [n for n, _ in ship.damage_log]
+    names = _hit(ship, damage=100.0, hit_point=TGPoint3(0.3, 0.0, 0.0),
+                 normal=None, damage_hull=False)
     assert "Hull" not in names          # hull HP untouched on LIGHT
     assert hull.GetCondition() == 1000.0
     assert "Sensors" in names           # subsystem still disabled-damaged
     assert sensor.GetCondition() < 1000.0
 
 
-def test_full_intensity_damages_hull_and_subsystem(restore_event_manager):
+def test_full_intensity_damages_hull_and_subsystem():
     ship, hull, sensor = _ship_with_sensor()
-    apply_hit(ship, damage=100.0, hit_point=TGPoint3(0.3, 0.0, 0.0),
-              source=None, normal=None, damage_hull=True)
-    names = [n for n, _ in ship.damage_log]
+    names = _hit(ship, damage=100.0, hit_point=TGPoint3(0.3, 0.0, 0.0),
+                 normal=None, damage_hull=True)
     assert "Hull" in names
     assert hull.GetCondition() == 900.0
     assert "Sensors" in names
@@ -101,82 +63,75 @@ class _Pt:
         self.x, self.y, self.z = x, y, z
 
 
-class _DecalWearSpy:
-    """Captures the scorch decal (host_io) and the structural phaser wear
-    (hull_wear.accumulate_phaser)."""
-    def __init__(self):
-        self.decal_calls = []
-        self.wear_calls = []
-
-    def damage_decal_add(self, instance_id, world_point, world_normal,
-                         radius, intensity, weapon_class, time,
-                         world_tangent=None, dent=0.0):
-        self.decal_calls.append(instance_id)
-
-    def accumulate_phaser(self, ship, iid, world_point, world_normal,
-                          radius, wear):
-        self.wear_calls.append(iid)
-
-
-class _Hull:
-    def IsDestroyed(self):
-        return 0
-
-
-class _Ship:
-    def GetHull(self):
-        return _Hull()
-
-
 @pytest.fixture
 def host(monkeypatch):
-    """Patch host_io.damage_decal_add + hull_wear.accumulate_phaser with
-    capturing spies, plus world_to_body -> None (no spark path). Returns the
-    spy holder (kept named `host` so the assertions read
-    `host.decal_calls` / `host.wear_calls`)."""
-    from engine.appc import hull_wear
-    spy = _DecalWearSpy()
-    monkeypatch.setattr(host_io, "damage_decal_add", spy.damage_decal_add)
-    monkeypatch.setattr(hull_wear, "accumulate_phaser", spy.accumulate_phaser)
-    monkeypatch.setattr(hull_wear, "flush", lambda ship: None)
-    monkeypatch.setattr(host_io, "hull_damage_add", lambda *a, **k: None)
-    monkeypatch.setattr(host_io, "world_to_body", lambda *a, **k: None)
-    return spy
+    """HIT_PRESENT's native body (Stage 9+10 Task D5), observed: the scorch
+    decal and the structural phaser wear (its accumulated tick, flushed on
+    the decal's emit), by instance."""
+    from tests.helpers.hit_present_spy import observe
+    monkeypatch.setattr(hit_feedback, "_play_audio", lambda *a, **k: None)
+    calls = observe(monkeypatch)
+
+    class _View:
+        @property
+        def decal_calls(self):
+            return [a[0] for a, _k in calls.decals]
+
+        @property
+        def wear_calls(self):
+            return [a[0] for a, _k in calls.body_wear + calls.wear]
+    return _View()
 
 
 @pytest.fixture
 def wear_env(monkeypatch):
-    monkeypatch.setattr(dd, "current_game_time", lambda: 100.0)
-    hit_feedback._last_decal_emit.clear()
+    from engine.appc import hull_wear
+    from tests.helpers import game_clock
+    game_clock.pin(monkeypatch, 100.0)
+    hit_feedback.reset_decal_throttle()
+    hull_wear.reset()
     de.reset()
-    yield
-    hit_feedback._last_decal_emit.clear()
+    import _dauntless_host as _h
+    iid = _h.create_instance(0)
+    yield iid
+    hit_feedback.reset_decal_throttle()
+    hull_wear.reset()
     de.reset()
+    _h.destroy_instance(iid)
 
 
-def _dispatch(ship, *, allow_structural_wear):
-    hit_feedback.dispatch(
+def _dispatch(ship, iid, *, allow_structural_wear):
+    from tests.helpers.hit_present_spy import present
+    present(
         ship=ship, source=None, point=_Pt(1, 2, 3), normal=_Pt(0, 0, 1),
         damage=10.0, subsystem=None,
         absorbed_shields=0.0, absorbed_subsystem=0.0,
         absorbed_hull=60.0, sub_transition=None,
-        ship_instances={ship: "IID"},
+        ship_instances={ship: iid},
         weapon_type="phaser", radius=0.2, persist_decal=True,
         allow_structural_wear=allow_structural_wear,
     )
 
 
+def _ids(iids):
+    return [(i.index, i.generation) for i in iids]
+
+
 def test_light_hit_scorches_but_leaves_no_wear(wear_env, host):
-    ship = _Ship()
-    de.set_current(frozenset({id(ship)}))
-    _dispatch(ship, allow_structural_wear=False)
-    assert host.decal_calls == ["IID"]   # scorch decal still fires
-    assert host.wear_calls == []         # but no structural wear
+    from tests.helpers.hit_present_spy import mark_eligible, ship as make_ship
+    ship = make_ship("Light")
+    mark_eligible(ship)
+    _dispatch(ship, wear_env, allow_structural_wear=False)
+    me = (wear_env.index, wear_env.generation)
+    assert _ids(host.decal_calls) == [me]   # scorch decal still fires
+    assert host.wear_calls == []           # but no structural wear
 
 
 def test_full_hit_scorches_and_wears(wear_env, host):
-    ship = _Ship()
-    de.set_current(frozenset({id(ship)}))
-    _dispatch(ship, allow_structural_wear=True)
-    assert host.decal_calls == ["IID"]
-    assert host.wear_calls == ["IID"]
+    from tests.helpers.hit_present_spy import mark_eligible, ship as make_ship
+    ship = make_ship("Full")
+    mark_eligible(ship)
+    _dispatch(ship, wear_env, allow_structural_wear=True)
+    me = (wear_env.index, wear_env.generation)
+    assert _ids(host.decal_calls) == [me]
+    assert _ids(host.wear_calls) == [me]

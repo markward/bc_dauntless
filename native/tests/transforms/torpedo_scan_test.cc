@@ -2,7 +2,9 @@
 #include "dauntless/torpedo_scan.h"
 #include "dauntless/transform_store.h"
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 using dauntless::TorpedoScan;
@@ -147,4 +149,17 @@ TEST(TorpedoScanTest, ClearEmptiesTheTable) {
     f.scan.clear();
     EXPECT_EQ(f.scan.size(), 0u);
     EXPECT_TRUE(f.incoming(18.0).empty());
+}
+
+// A row's velocity, read back (the K3 scan write's tests, Stage 3c).
+TEST(TorpedoScanTest, VelocityReadsTheRow) {
+    Fixture f;
+    f.torp(1, 0, 10, 0, 1, 2, 3);
+    EXPECT_EQ(f.scan.velocity(1), (std::optional<std::array<double, 3>>(
+                                      std::array<double, 3>{1, 2, 3})));
+    f.scan.set_velocity(1, 4, 5, 6);
+    EXPECT_EQ(*f.scan.velocity(1), (std::array<double, 3>{4, 5, 6}));
+    EXPECT_FALSE(f.scan.velocity(2).has_value());
+    f.scan.remove(1);
+    EXPECT_FALSE(f.scan.velocity(1).has_value());
 }

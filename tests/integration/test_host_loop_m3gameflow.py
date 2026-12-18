@@ -17,12 +17,13 @@ import os
 import pytest
 
 from tests.helpers import bc_assets
+from tests.helpers import ship_members
 
 pytest.importorskip("_dauntless_host")
 
 # Probe the BC game install. The bridge interior NIF
 # ("data/Models/Sets/DBridge/Dbridge.NIF") is loaded by the SDK path during
-# mission load (host_loop.realize_set via realize_all_sets) — a missing file there would
+# mission load (host_loop.realize_set via _realize_bridge) — a missing file there would
 # surface as a renderer-side RuntimeError. Skip rather than fail in
 # environments without BC assets.
 _BRIDGE_NIF = (
@@ -91,7 +92,7 @@ def test_host_loop_m3gameflow_30_second_combat(monkeypatch):
     assert galaxy1 is not None, "Galaxy 1 missing from Biranu1 after run"
     # At minimum: Galaxy 1's AI subtree ran and wrote a speed setpoint
     # (the friendly responded to the enemy by maneuvering).
-    assert galaxy1._speed_setpoint is not None, (
+    assert ship_members.get(galaxy1, "_speed_setpoint") is not None, (
         "after 30 game-seconds, Galaxy 1 should have written a speed "
         "setpoint (FriendlyAI ran)"
     )

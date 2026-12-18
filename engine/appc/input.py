@@ -5,10 +5,11 @@ chain that BC's input system uses.  Mission scripts that call
 g_kKeyboardBinding.BindKey(...) (e.g. DefaultKeyboardBinding.py) work
 unmodified once these classes are alive.
 """
-from engine.core.ids import TGObject
+from engine.core.ids import TGObject, implements
 from engine.appc.constants_generated import MODULE_CONSTANTS
 from engine.appc.events import (
     TGBoolEvent, TGEvent, TGEventManager, TGKeyboardEvent, ET_KEYBOARD_EVENT,
+    instance_handlers,
 )
 
 
@@ -180,6 +181,11 @@ def _window_takes_raw_input(window) -> bool:
     focus prepend outright. Only a real int 0 closes the gate — see CLAUDE.md's
     numeric-coercion table for the bug class.
     """
+    if isinstance(window, TGObject) and not implements(window, "IsInteractive"):
+        # No IsInteractive of its own (most main windows): takes input.
+        # TGObject's catch-all used to answer a stub here, which the int
+        # test below also read as "takes input" (Stage 4d R1).
+        return True
     probe = getattr(window, "IsInteractive", None)
     if not callable(probe):
         return True
@@ -252,8 +258,7 @@ def _raw_keyboard_destination():
         events_obj = getattr(top, "_events", None)
         candidates.append(events_obj if events_obj is not None else top)
     for cand in candidates:
-        handlers = getattr(cand, "_handlers", None)
-        if isinstance(handlers, dict) and handlers.get(et):
+        if instance_handlers(cand, et):
             return cand
     return None
 
@@ -404,8 +409,8 @@ class TGInputManager(TGObject):
         moves onto the SDK binding path, the general poller delivers only the
         raw window event, which is the half no other consumer duplicates.
 
-        The four special-cased host pollers (mouse buttons, crew-talk F-keys,
-        fire keys, ALT/CTRL/CAPS chords) keep using _emit and therefore keep
+        The special-cased host pollers (mouse buttons, crew-talk F-keys,
+        fire keys, target keys, ALT/CTRL/CAPS chords) keep using _emit and therefore keep
         BOTH halves; their ET_INPUT_* consumers are live and wanted.
         """
         if wc_code not in self._registered_codes:
@@ -528,7 +533,12 @@ class KeyboardBinding(TGObject):
         # unchanged — that is what keeps the bridge crew menus on F1-F5.
         import App as _App
         _top = _App.TopWindow_GetTopWindow()
-        _focus = _top.GetFocus() if _top is not None else None
+        # A TopWindow double with no GetFocus (tests) has no focus. The
+        # catch-all used to answer a stub, which found no main window below
+        # either (Stage 4d R1).
+        _focus = (_top.GetFocus()
+                  if _top is not None and implements(_top, "GetFocus")
+                  else None)
         if _focus is not None:
             _mains = getattr(_top, "_main_windows", None)
             if isinstance(_mains, dict) and any(w is _focus for w in _mains.values()):
@@ -546,7 +556,7 @@ class KeyboardBinding(TGObject):
             # The real _TopWindow (engine/appc/top_window.py) stores its
             # instance-handler chain by COMPOSITION on `_events` (a real
             # TGEventHandlerObject) rather than inheriting one directly, so
-            # `top` itself has no `_handlers` dict and isinstance-fails
+            # `top` itself has no instance handlers and isinstance-fails
             # TGEventManager.AddEvent's destination check. Route through
             # `_events` when present so both the handler-probe below and the
             # eventual AddEvent dispatch land on an object that actually
@@ -556,8 +566,7 @@ class KeyboardBinding(TGObject):
             events_obj = getattr(top, "_events", None)
             candidates.append(events_obj if events_obj is not None else top)
         for cand in candidates:
-            handlers = getattr(cand, "_handlers", None)
-            if isinstance(handlers, dict) and handlers.get(int(event_type)):
+            if instance_handlers(cand, int(event_type)):
                 return cand
         return tcw
 

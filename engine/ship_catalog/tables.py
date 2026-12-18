@@ -50,3 +50,21 @@ STOCK_SPECIES = (
 )
 
 MANDATORY = ("era", "role", "playable", "title", "species")
+
+
+_BANDS = ((100, "Federation"), (200, "Cardassian"), (300, "Romulan"),
+          (400, "Klingon"), (500, "Kessok"), (600, "Ferengi"))
+_BORG_NUMBER = 715
+
+
+def species_for_number(n) -> Optional[str]:
+    try:
+        n = int(n)
+    except Exception:
+        return None
+    if n == _BORG_NUMBER:
+        return "Borg"
+    for lo, name in _BANDS:
+        if lo <= n < lo + 100:
+            return name
+    return None

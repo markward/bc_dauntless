@@ -11,6 +11,7 @@ from engine.appc.ai import (
     ArtificialIntelligence, PlainAI_Create, PreprocessingAI_Create,
 )
 from engine.appc.ai_driver import tick_ai
+from tests.helpers import ai_fields
 
 
 class _Child:
@@ -39,7 +40,7 @@ def _build(interruptable: int):
     node = PreprocessingAI_Create(None, "wrap")
     child_ai = PlainAI_Create(None, "child")
     child = _Child()
-    child_ai._script_instance = child
+    ai_fields.set(child_ai, "_script_instance", child)
     child_ai.SetInterruptable(interruptable)
     node.SetContainedAI(child_ai)
     pre = _Blocker()
@@ -65,7 +66,7 @@ def test_a_non_active_non_interruptable_child_does_not_bypass():
     """The bypass requires the child to be ACTIVE. A done/dormant child must not
     shield the node from its own preprocessor."""
     node, pre, child, child_ai = _build(interruptable=0)
-    child_ai._status = ArtificialIntelligence.US_DONE
+    ai_fields.set(child_ai, "_status", ArtificialIntelligence.US_DONE)
     tick_ai(node, 0.0)
     assert pre.updates == 1
 
@@ -123,7 +124,7 @@ def test_bypass_holds_on_the_cadence_skipped_tick_too():
     node = PreprocessingAI_Create(None, "wrap")
     child_ai = PlainAI_Create(None, "child")
     child = _Child()
-    child_ai._script_instance = child
+    ai_fields.set(child_ai, "_script_instance", child)
     node.SetContainedAI(child_ai)
     pre = _SlowDonePreproc()
     node.SetPreprocessingMethod(pre, "Update")
@@ -139,7 +140,7 @@ def test_bypass_holds_on_the_cadence_skipped_tick_too():
 
     # The contained AI now enters its non-interruptable action (the dynamic
     # SetInterruptable(0) the SDK does mid-flight), while remaining ACTIVE.
-    child_ai._status = ArtificialIntelligence.US_ACTIVE
+    ai_fields.set(child_ai, "_status", ArtificialIntelligence.US_ACTIVE)
     child_ai.SetInterruptable(0)
 
     # t=1.0: the 5 s cadence has NOT elapsed -- this tick would take the

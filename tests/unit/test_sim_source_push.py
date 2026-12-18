@@ -48,9 +48,13 @@ def _scene():
 
 
 def _sync(session, player):
+    # The ships are row-less stand-ins (`_Obj`), which the render feed
+    # refuses since native App layer Stage 3e Task 6: every iid is sent to
+    # the Python body these pin (the SPV's forced path, python_iids).
     host_loop._sync_instance_transforms(
         _FakeRenderer(), session, player, NativeTransformBuffer(), 0.5,
-        game_time=1.0, model_scale=2.0)
+        game_time=1.0, model_scale=2.0,
+        python_iids=set(session.ship_instances.values()))
 
 
 def test_every_ship_gets_its_slot_scale_and_view_offset(sources):

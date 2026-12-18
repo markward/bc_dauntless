@@ -8,6 +8,11 @@
 
 #include <gtest/gtest.h>
 
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
 using renderer::FrameTimer;
 using GpuTimer = renderer::FrameTimer::GpuTimer;
 
@@ -103,4 +108,191 @@ TEST(FrameTimerGpuFocus, OnlyANestedFocusScopeWithNoFocusOpenSplitsTheQuery) {
     EXPECT_TRUE(FrameTimer::focus_splits(4, true, false));
     EXPECT_FALSE(FrameTimer::focus_splits(3, true, true));
     EXPECT_FALSE(FrameTimer::focus_splits(3, false, false));
+}
+
+// ── Two timers (render-thread spec 6.9) ──────────────────────────────────────
+// Main's half of the frame and the render side's are timed apart; a scope
+// lands on the CALLING thread's current timer. None of these issue GL: every
+// timer here is GPU-incapable (the render timer probes the driver on its
+// first enabled frame, which needs a context: tests/host covers it).
+
+namespace {
+std::vector<std::string> raw_names(const FrameTimer& t) {
+    std::vector<std::string> out;
+    for (const auto& r : t.last_frame_raw()) out.push_back(r.name);
+    return out;
+}
+}  // namespace
+
+TEST(FrameTimerThreads, AScopeLandsOnTheCallingThreadsCurrentTimer) {
+    FrameTimer a(false), b(false);
+    a.set_enabled(true);
+    b.set_enabled(true);
+    a.begin_frame();
+    b.begin_frame();
+    {
+        renderer::ScopedCurrentFrameTimer use_a(a);
+        DAUNTLESS_FRAME_SCOPE("on_a");
+        {
+            renderer::ScopedCurrentFrameTimer use_b(b);
+            DAUNTLESS_FRAME_SCOPE("on_b");
+        }
+        DAUNTLESS_FRAME_SCOPE("on_a_again");
+    }
+    a.end_frame();
+    b.end_frame();
+    EXPECT_EQ(raw_names(a), (std::vector<std::string>{"on_a", "on_a_again"}));
+    EXPECT_EQ(raw_names(b), (std::vector<std::string>{"on_b"}));
+    // Restored: no scoped timer left, so the thread's timer is main's.
+    EXPECT_EQ(&renderer::frame_timer(), &renderer::frame_timer_main());
+}
+
+TEST(FrameTimerThreads, EachThreadHasItsOwnCurrentTimer) {
+    FrameTimer other(false);
+    renderer::FrameTimer* seen_there = nullptr;
+    std::thread t([&] {
+        renderer::ScopedCurrentFrameTimer use(other);
+        seen_there = &renderer::frame_timer();
+    });
+    t.join();
+    EXPECT_EQ(seen_there, &other);
+    EXPECT_EQ(&renderer::frame_timer(), &renderer::frame_timer_main());
+}
+
+TEST(FrameTimerThreads, TheMainTimerNeverTimesTheGpu) {
+    FrameTimer& m = renderer::frame_timer_main();
+    EXPECT_FALSE(m.gpu_capable());
+    EXPECT_TRUE(renderer::frame_timer_render().gpu_capable());
+    m.set_gpu_requested(true);
+    EXPECT_FALSE(m.gpu_requested());
+    // Enabled with no GL context: a GPU-capable timer would probe the driver
+    // here; main's issues no GL call at all.
+    m.set_enabled(true);
+    m.begin_frame();
+    { DAUNTLESS_FRAME_SCOPE("publish"); }
+    m.end_frame();
+    EXPECT_EQ(m.gpu_timer(), GpuTimer::None);
+    EXPECT_EQ(raw_names(m), (std::vector<std::string>{"publish"}));
+    m.set_enabled(false);
+}
+
+// Main reads the render thread's timer through a copy
+// the render thread takes at the end of each frame (FrameTimer is not
+// thread-safe), so the copy must carry every reading the profiler bindings
+// report.
+TEST(FrameTimerThreads, AViewCopiesEveryReading) {
+    renderer::FrameTimer t(/*gpu_capable=*/false);
+    t.set_enabled(true);
+    t.set_gpu_focus({"space.opaque"});
+    for (int i = 0; i < 6; ++i) {
+        t.begin_frame();
+        t.push("render");
+        t.push("render.uploads");
+        t.pop();
+        t.pop();
+        t.end_frame();
+    }
+    const renderer::FrameTimerView v = t.view();
+    EXPECT_TRUE(v.enabled);
+    EXPECT_EQ(v.frames_resolved, t.frames_resolved());
+    EXPECT_GT(v.frames_resolved, 0u);
+    ASSERT_EQ(v.results.size(), t.results().size());
+    for (std::size_t i = 0; i < v.results.size(); ++i) {
+        EXPECT_EQ(v.results[i].name, t.results()[i].name);
+        EXPECT_EQ(v.results[i].depth, t.results()[i].depth);
+        EXPECT_EQ(v.results[i].calls, t.results()[i].calls);
+        EXPECT_EQ(v.results[i].cpu_ms, t.results()[i].cpu_ms);
+    }
+    ASSERT_EQ(v.last_raw.size(), 2u);
+    EXPECT_EQ(v.last_raw[1].name, "render.uploads");
+    EXPECT_EQ(v.last_raw_cpu_ms, t.last_frame_raw_cpu_ms());
+    EXPECT_EQ(v.frame_cpu_ms, t.frame_cpu_ms());
+    EXPECT_EQ(v.gpu_focus, t.gpu_focus());
+    EXPECT_EQ(v.gpu_requested, t.gpu_requested());
+    EXPECT_EQ(v.gpu_timer, t.gpu_timer());
+    EXPECT_EQ(v.timestamp_bits, t.timestamp_bits());
+    EXPECT_EQ(v.elapsed_bits, t.elapsed_bits());
+}
+
+// The render thread begins a frame
+// before it waits for a packet; a profiler request arriving in the wait
+// abandons that frame explicitly rather than beginning another over it.
+TEST(FrameTimerThreads, ADroppedFrameLeavesNoTrace) {
+    renderer::FrameTimer t(/*gpu_capable=*/false);
+    t.set_enabled(true);
+    t.begin_frame();
+    t.push("first");
+    t.pop();
+    t.end_frame();
+    t.begin_frame();
+    t.push("dropped");
+    t.push("left_open");   // an early exit with a scope still open
+    t.drop_frame();
+    t.push("after_drop");  // no frame open: ignored
+    t.pop();
+    t.end_frame();         // no frame open: records nothing
+    ASSERT_EQ(t.last_frame_raw().size(), 1u);
+    EXPECT_EQ(t.last_frame_raw()[0].name, "first");
+    t.drop_frame();        // nothing open: a no-op
+    t.begin_frame();
+    t.push("kept");
+    t.pop();
+    t.end_frame();
+    ASSERT_EQ(t.last_frame_raw().size(), 1u);
+    EXPECT_EQ(t.last_frame_raw()[0].name, "kept");
+    EXPECT_EQ(t.last_frame_raw()[0].depth, 0);
+    for (int i = 0; i < FrameTimer::kRingDepth; ++i) {
+        t.begin_frame();
+        t.end_frame();
+    }
+    // The two ended frames resolved, the newest last; the dropped one never
+    // did.
+    EXPECT_EQ(t.frames_resolved(), 2u);
+    std::vector<std::string> names;
+    for (const auto& r : t.results()) names.push_back(r.name);
+    EXPECT_EQ(names, (std::vector<std::string>{"kept"}));
+}
+
+// The render side's frame on an exit that skips end_frame (the render
+// thread's loop leaving on stop or an exception, the inline hand_over's draw
+// throwing): the guard declared after begin_frame drops it, so nothing it
+// opened is left running into the next frame.
+TEST(FrameTimerThreads, AGuardDropsAFrameLeftOpenByAnException) {
+    renderer::FrameTimer t(/*gpu_capable=*/false);
+    t.set_enabled(true);
+    t.begin_frame();
+    t.push("first");
+    t.pop();
+    t.end_frame();
+    try {
+        t.begin_frame();
+        renderer::FrameDropGuard guard(t);
+        t.push("thrown_out_of");
+        throw std::runtime_error("the draw failed");
+    } catch (const std::runtime_error&) {
+    }
+    t.end_frame();   // dropped: no frame open, so this records nothing
+    ASSERT_EQ(t.last_frame_raw().size(), 1u);
+    EXPECT_EQ(t.last_frame_raw()[0].name, "first");
+}
+
+TEST(FrameTimerThreads, AGuardDropsAFrameLeftOpenByAnEarlyReturn) {
+    renderer::FrameTimer t(/*gpu_capable=*/false);
+    t.set_enabled(true);
+    auto loop_once = [&t](bool stop) {
+        t.begin_frame();
+        renderer::FrameDropGuard guard(t);
+        t.push(stop ? "stopped" : "drawn");
+        if (stop) return false;
+        t.pop();
+        t.end_frame();
+        return true;   // the guard's drop after end_frame is a no-op
+    };
+    EXPECT_TRUE(loop_once(false));
+    ASSERT_EQ(t.last_frame_raw().size(), 1u);
+    EXPECT_EQ(t.last_frame_raw()[0].name, "drawn");
+    EXPECT_FALSE(loop_once(true));
+    t.end_frame();
+    ASSERT_EQ(t.last_frame_raw().size(), 1u);
+    EXPECT_EQ(t.last_frame_raw()[0].name, "drawn");
 }

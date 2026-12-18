@@ -3,8 +3,8 @@
 Projects the three SDK widgets built by Bridge.TacticalMenuHandlers
 (CreateOrdersStatusDisplay): g_pOrdersStatusUIPane (the TGPane the order
 buttons are actually AddChild'd onto — NOT the g_pOrdersStatusUI
-STStylizedWindow container around it, which stays permanently childless
-under our STStylizedWindow_CreateW shim), g_pTacticsStatusUIMenu,
+STStylizedWindow container around it, whose only child is that pane),
+g_pTacticsStatusUIMenu,
 g_pManeuversStatusUIMenu. Reads label/chosen/enabled per button each tick and
 emits setTacticalOrders({...}); a click resolves the matching SDK button
 WITHIN its own group (row ids are group-qualified — BC's localized labels
@@ -19,7 +19,8 @@ IsDisabled()/IsChosen() — we only read it.
 Sub-step 3a (widget-construction probe) found g_pTacticsStatusUIMenu /
 g_pManeuversStatusUIMenu (STCharacterMenu instances) had no
 GetFirstChild/GetNextChild override, so SDK code (and this panel) walking
-their children via TGObject.__getattr__'s truthy _Stub never terminated.
+their children via TGObject's catch-all __getattr__ (removed in Stage 4d)
+and its truthy _Stub never terminated.
 Fixed at the widget layer: engine/appc/tg_ui/st_widgets.py's
 STCharacterMenu now has real sibling traversal, mirroring
 engine/appc/target_menu.py's STTargetMenu.
@@ -61,12 +62,10 @@ class TacticalOrdersPanel(Panel):
         Orders reads g_pOrdersStatusUIPane (the TGPane the order buttons are
         actually AddChild'd onto — SDK Bridge/TacticalMenuHandlers.py:591,
         609/611), NOT g_pOrdersStatusUI (the STStylizedWindow *container*
-        around that pane). The SDK's own UpdateOrderMenus walks
-        g_pOrdersStatusUIPane.GetFirstChild()/GetNextChild() (lines
-        1507-1510, 1581-1600) for exactly this reason — our
-        STStylizedWindow_CreateW (engine/appc/windows.py) discards the pane
-        arg, so g_pOrdersStatusUI._children is permanently empty. Reading
-        the wrong global here shipped the Orders group empty (fixed after
+        around that pane, whose only child is the pane). The SDK's own
+        UpdateOrderMenus walks g_pOrdersStatusUIPane.GetFirstChild()/
+        GetNextChild() (lines 1507-1510, 1581-1600) for exactly this reason.
+        Reading the window here shipped the Orders group empty (fixed after
         code review — tests/unit/test_tactical_orders_panel.py's
         test_resolve_panes_reads_orders_status_ui_pane covers it).
         """
@@ -107,8 +106,8 @@ class TacticalOrdersPanel(Panel):
         #
         # Every check below uses ids.implements(), NOT hasattr() — STButton
         # has no IsDisabled() method (grep engine/appc/characters.py), so
-        # hasattr(button, "IsDisabled") was VACUOUSLY True via TGObject.
-        # __getattr__'s truthy _Stub fallback (engine/core/ids.py), making
+        # hasattr(button, "IsDisabled") was VACUOUSLY True via TGObject's
+        # catch-all __getattr__ (removed in Stage 4d; it now raises), making
         # button.IsDisabled() always return a truthy stub and every row
         # collapse to enabled=False regardless of the SDK's real
         # SetEnabled/SetDisabled state (round-tripped through the REAL

@@ -132,7 +132,7 @@ def _astern_torpedo_shot(aimed):
     App.g_kSetManager._sets["S"] = pSet
     ours = ShipClass(); pSet.AddObjectToSet(ours, "Ours")
     target = ShipClass(); pSet.AddObjectToSet(target, "Target")
-    target.SetTranslateY(-500.0)  # dead astern (ship-forward is +Y)
+    target.SetTranslateXYZ(0.0, -500.0, 0.0)  # dead astern (ship-forward is +Y)
 
     torps = TorpedoSystem("Torpedoes")
     prop = TorpedoSystemProperty("Torpedoes")

@@ -3,9 +3,11 @@
 A bolt is one hit of `projectile GetDamage() × PulseWeapon.GetDamageScale()`;
 a torpedo is one hit of the projectile script's GetDamage(), applied whole.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.oracle.conftest import FRONT, bible_xfail
+from tests.helpers import event_posts
 
 
 def _hits(scene, seconds, min_step=1.0):
@@ -220,16 +222,15 @@ def _tube_events(monkeypatch):
     posted from now on, in order."""
     import App
     seen = []
-    orig = App.g_kEventManager.AddEvent
 
-    def add(evt):
+    def add(evt, _orig):
         et = evt.GetEventType()
         if et in (App.ET_TORPEDO_FIRED, App.ET_TORPEDO_RELOAD):
             d = evt.GetDestination()
             seen.append(("FIRED" if et == App.ET_TORPEDO_FIRED else "RELOAD",
                          evt.GetSource(), d.GetName() if d is not None else None))
-        return orig(evt)
-    monkeypatch.setattr(App.g_kEventManager, "AddEvent", add)
+        return _orig(evt)
+    event_posts.observe(monkeypatch, add)
     return seen
 
 
@@ -241,7 +242,7 @@ def _tubes(s):
 def _hold_two(tube):
     """Forward Torpedo 1 patched to hold two rounds, as the captures'
     `--hp-patch sovereign:ForwardTorpedo1.SetMaxReady=2`."""
-    tube._max_ready = 2
+    _sm.put(tube, _max_ready=2)
     tube._resize_slots()
     tube.SetNumReady(2)
 

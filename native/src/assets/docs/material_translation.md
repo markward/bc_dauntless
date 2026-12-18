@@ -12,23 +12,31 @@ at draw time.
 
 ## NiAlphaProperty
 
-`flags` is a packed bitfield (D3D7-era). Decoded as:
+`flags` is a packed bitfield (NetImmerse names). Decoded as:
 
 | bit(s) | meaning                                |
 |-------:|----------------------------------------|
 | 0      | alpha-blend enable                     |
-| 1-4    | src blend factor (D3DBLEND_*)          |
-| 5-8    | dst blend factor (D3DBLEND_*)          |
+| 1-4    | src blend factor (NetImmerse table)    |
+| 5-8    | dst blend factor (NetImmerse table)    |
 | 9      | alpha-test enable                      |
-| 10-12  | alpha-test func (D3DCMP_*)             |
-| 13     | zwrite enable when blended             |
+| 10-12  | alpha-test func (NetImmerse test func) |
+| 13     | no sorter (not depth-sorted)           |
+
+Blend factors: 0 ONE, 1 ZERO, 2 SRC_COLOR, 3 ONE_MINUS_SRC_COLOR, 4 DST_COLOR,
+5 ONE_MINUS_DST_COLOR, 6 SRC_ALPHA, 7 ONE_MINUS_SRC_ALPHA, 8 DST_ALPHA,
+9 ONE_MINUS_DST_ALPHA, 10 SRC_ALPHA_SATURATE.
 
 `threshold` → `Material::alpha_test_threshold` (uint8 0–255).
+
+Blended shapes never write depth in Dauntless (spec §6.2), whatever
+`NiZBufferProperty` says.
 
 ## NiZBufferProperty
 
 `flags`: bit 0 = depth-test enable; bit 1 = depth-write enable; bits 2-4 =
-comparison function (D3DCMP_*).
+comparison function (the NetImmerse test-function table: 0 ALWAYS, 1 LESS,
+2 EQUAL, 3 LEQUAL, 4 GREATER, 5 NOTEQUAL, 6 GEQUAL, 7 NEVER).
 
 ## NiVertexColorProperty
 

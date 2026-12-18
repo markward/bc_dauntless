@@ -1,9 +1,12 @@
 // native/src/renderer/system_nebula_pass.cc
 #include "renderer/system_nebula_pass.h"
 
+#include "renderer/thread_role.h"
+
 #include "renderer/nebula_noise.h"
 #include "renderer/nebula_pass.h"   // NebulaVolume
 #include "renderer/frame.h"          // Lighting
+#include "renderer/frame_timer.h"
 #include "renderer/pipeline.h"
 
 #include <scenegraph/camera.h>
@@ -83,8 +86,6 @@ void SystemNebulaPass::destroy_profile_textures() {
 
 void SystemNebulaPass::set_profile(const atmosphere::RadialProfile& profile,
                                    const atmosphere::LookParams& look) {
-    namespace atm = atmosphere;
-    destroy_profile_textures();
     profile_ = profile;
     look_ = look;
     // Keep dials_ in sync with whatever LookParams the pass actually renders
@@ -96,17 +97,39 @@ void SystemNebulaPass::set_profile(const atmosphere::RadialProfile& profile,
     dials_.floor = look.floor;
 
     // A cache hit (or a finished prebuild) skips the multi-second CPU build;
-    // a miss -- a new system, or a g/floor dial change -- builds here.
-    const std::shared_ptr<const atm::BuiltProfile> built = cache_.get(profile, look);
+    // a miss -- a new system, or a g/floor dial change -- builds here, on
+    // the caller's thread (the cache is main-thread only). The upload waits
+    // for apply_pending() on the render thread.
+    std::shared_ptr<const atmosphere::BuiltProfile> built = cache_.get(profile, look);
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        pending_built_ = std::move(built);
+        ++pending_gen_;
+    }
+    has_profile_ = true;
+    ++profile_rebuild_count_;
+}
 
+void SystemNebulaPass::apply_pending() {
+    DAUNTLESS_ASSERT_RENDER();
+    namespace atm = atmosphere;
+    std::shared_ptr<const atm::BuiltProfile> built;
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        if (pending_gen_ == applied_gen_) return;
+        applied_gen_ = pending_gen_;
+        built = pending_built_;
+    }
+    DAUNTLESS_FRAME_SCOPE("system_nebula.upload");
+    destroy_profile_textures();
+    if (!built) return;   // a clear
     radial_tex_ = make_float_texture(GL_RG32F, GL_RG, atm::kRadialTexels, 1,
                                      &built->radial[0].x);
     table_tau_ = make_float_texture(GL_RGB32F, GL_RGB, atm::kTableR, atm::kTableMu,
                                     &built->tau[0].x);
     table_S_ = make_float_texture(GL_RGB32F, GL_RGB, atm::kTableR, atm::kTableMu,
                                   &built->inscatter[0].x);
-    has_profile_ = true;
-    ++profile_rebuild_count_;
+    ++profile_upload_count_;
 }
 
 void SystemNebulaPass::set_dials(const Dials& dials) {
@@ -134,7 +157,11 @@ void SystemNebulaPass::set_flashes(const std::vector<GodrayFlash>& flashes) {
 }
 
 void SystemNebulaPass::clear_profile() {
-    destroy_profile_textures();
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        pending_built_.reset();
+        ++pending_gen_;
+    }
     has_profile_ = false;
     profile_ = atmosphere::RadialProfile{};
     clear_star();
@@ -195,7 +222,36 @@ void SystemNebulaPass::ensure_half_targets(int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-void SystemNebulaPass::render(const scenegraph::Camera& /*camera*/,
+SystemNebulaDrawState SystemNebulaPass::draw_state() const {
+    SystemNebulaDrawState ds;
+    ds.has_profile = has_profile_;
+    ds.has_star = has_star_;
+    ds.star = star_;
+    ds.flashes = flashes_;
+    ds.dials = dials_;
+    ds.look = look_;
+    ds.k_sys = profile_.k_sys;
+    ds.cloud_rgb = profile_.cloud_rgb;
+    ds.star_rgb = profile_.star_rgb;
+    return ds;
+}
+
+void SystemNebulaPass::render(const scenegraph::Camera& camera,
+                              Pipeline& pipeline,
+                              const std::vector<NebulaVolume>& volumes,
+                              const Lighting& lighting,
+                              std::uint32_t hdr_color_tex,
+                              std::uint32_t hdr_depth_tex,
+                              const glm::mat4& inv_view_proj,
+                              const glm::vec3& eye,
+                              float time,
+                              const glm::dvec3& origin) {
+    render(draw_state(), camera, pipeline, volumes, lighting, hdr_color_tex, hdr_depth_tex,
+           inv_view_proj, eye, time, origin);
+}
+
+void SystemNebulaPass::render(const SystemNebulaDrawState& ds,
+                              const scenegraph::Camera& /*camera*/,
                               Pipeline& pipeline,
                               const std::vector<NebulaVolume>& volumes,
                               const Lighting& /*lighting: the star lights the haze*/,
@@ -205,8 +261,10 @@ void SystemNebulaPass::render(const scenegraph::Camera& /*camera*/,
                               const glm::vec3& eye,
                               float time,
                               const glm::dvec3& origin) {
+    apply_pending();   // a profile stored since the last draw
     // The profile haze is star-centred: without a star it cannot be placed.
-    const bool draw_haze = has_profile_ && has_star_;
+    // radial_tex_: the APPLIED profile (has_profile is the requested one).
+    const bool draw_haze = radial_tex_ != 0 && ds.has_star;
     // Nothing to draw => zero GL work.
     if (!draw_haze && volumes.empty()) return;
     if (!initialized_) initialize_gl();
@@ -275,19 +333,19 @@ void SystemNebulaPass::render(const scenegraph::Camera& /*camera*/,
 
     // Atmosphere: star-centred profile + look dials.
     march.set_int("u_has_profile", draw_haze ? 1 : 0);
-    march.set_int("u_has_star", has_star_ ? 1 : 0);
-    march.set_vec3("u_star", star_);
-    march.set_float("u_far_gu", look_.far_gu);
-    march.set_float("u_k_sys", profile_.k_sys);
-    march.set_vec3("u_cloud_rgb", profile_.cloud_rgb);
-    march.set_vec3("u_star_rgb", profile_.star_rgb);
-    march.set_float("u_g", look_.g);
-    march.set_float("u_floor", look_.floor);
-    march.set_float("u_scatter", look_.scatter);
-    march.set_float("u_near_range", dials_.near_range);
+    march.set_int("u_has_star", ds.has_star ? 1 : 0);
+    march.set_vec3("u_star", ds.star);
+    march.set_float("u_far_gu", ds.look.far_gu);
+    march.set_float("u_k_sys", ds.k_sys);
+    march.set_vec3("u_cloud_rgb", ds.cloud_rgb);
+    march.set_vec3("u_star_rgb", ds.star_rgb);
+    march.set_float("u_g", ds.look.g);
+    march.set_float("u_floor", ds.look.floor);
+    march.set_float("u_scatter", ds.look.scatter);
+    march.set_float("u_near_range", ds.dials.near_range);
     march.set_int("u_steps", kSteps);
-    march.set_float("u_lane_size", dials_.lane_size);
-    march.set_float("u_lane_contrast", dials_.lane_contrast);
+    march.set_float("u_lane_size", ds.dials.lane_size);
+    march.set_float("u_lane_contrast", ds.dials.lane_contrast);
     // The lanes' fbm is sampled at the WORLD point, p + origin, so the
     // structure stays put while the origin follows the camera.
     march.set_vec3("u_noise_origin", glm::vec3(origin));
@@ -311,14 +369,14 @@ void SystemNebulaPass::render(const scenegraph::Camera& /*camera*/,
     // Lightning flashes: light arriving from each flash direction, scattered
     // by the haze and the clumps. Zero flashes => the shader's flash loop
     // never runs and the output is exactly the flash-free path.
-    const int flash_count = static_cast<int>(flashes_.size());
+    const int flash_count = static_cast<int>(ds.flashes.size());
     march.set_int("u_flash_count", flash_count);
     if (flash_count > 0) {
         glm::vec3 flash_dir[kMaxFlashes];
         glm::vec3 flash_col[kMaxFlashes];
         for (int i = 0; i < flash_count; ++i) {
-            flash_dir[i] = glm::normalize(flashes_[i].dir);
-            flash_col[i] = flashes_[i].color * flashes_[i].intensity;
+            flash_dir[i] = glm::normalize(ds.flashes[i].dir);
+            flash_col[i] = ds.flashes[i].color * ds.flashes[i].intensity;
         }
         march.set_vec3_array("u_flash_dir", flash_dir, flash_count);
         march.set_vec3_array("u_flash_col", flash_col, flash_count);

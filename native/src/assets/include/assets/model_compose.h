@@ -17,7 +17,8 @@
 //     welded MeshCpu list (authored weights kept, indices remapped by name),
 //     attaches them to a node. No GL.
 //   * graft_head     — calls graft_head_cpu, uploads each MeshCpu, appends the
-//     GL Mesh to body.meshes. Needs a current GL context.
+//     GL Mesh to body.meshes. Needs a current GL context unless the host's
+//     upload hook queues the uploads (assets/gpu_names.h).
 #pragma once
 
 #include <filesystem>
@@ -77,7 +78,8 @@ std::vector<int> weld_head_bones(Skeleton& body, const Skeleton& head);
 
 /// Full graft: graft_head_cpu + GL upload. Appends one GL Mesh to body.meshes
 /// per grafted MeshCpu and registers each on the chosen body node's mesh list.
-/// Requires a current GL context. `head` is cannibalized (its textures are
+/// Requires a current GL context unless the host's upload hook queues the
+/// uploads (assets/gpu_names.h). `head` is cannibalized (its textures are
 /// moved into `body`).
 ///
 /// Returns the body.meshes indices of the newly-appended (grafted head) meshes,
@@ -148,7 +150,8 @@ std::vector<std::filesystem::path> face_texture_candidates(
 /// head materials with `head_tex`. Returns the composed Model by value
 /// (mutable, GL handles uploaded). Both models are built with keep_cpu_data so
 /// cpu-walking passes (bounds, shields) keep working. Requires a current GL
-/// context. Throws on NIF load/build failure.
+/// context unless the host's upload hook queues the uploads (assets/
+/// gpu_names.h). Throws on NIF load/build failure.
 ///
 /// `body_tex` / `head_tex` are per-officer skin FILE paths (e.g.
 /// "…/Bodies/BodyFemS/FedFemRed_body.tga"). BC officer skins are

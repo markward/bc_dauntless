@@ -333,39 +333,6 @@ TEST(SetIndex, DropBucketForgetsOnlyThatBucket) {
     EXPECT_EQ(ix.entry_count(S), 1u);
 }
 
-namespace {
-struct Visited {
-    Keys seen;
-    std::size_t stop_after = 1000;
-};
-bool record(void* ctx, IndexKey obj) {
-    auto* v = static_cast<Visited*>(ctx);
-    v->seen.push_back(obj);
-    return v->seen.size() < v->stop_after;
-}
-}  // namespace
-
-TEST(SetIndex, VisitBucketWalksWhatBucketListsAndStopsWhenAsked) {
-    SetIndex ix = with_bucket();
-    put(ix, S, "a", A);
-    put(ix, S, "b", B);
-    put(ix, S, "a2", A);  // two entries: visited twice, as bucket lists it
-    put(ix, S, "c", C);
-    ix.mark_leaving(S, "c");  // LEAVING entries stay in the bucket
-    Visited all;
-    EXPECT_TRUE(ix.visit_bucket(S, CLS, record, &all));
-    EXPECT_EQ(all.seen, ix.bucket(S, CLS));
-    EXPECT_EQ(all.seen, (Keys{A, B, A, C}));
-    Visited two;
-    two.stop_after = 2;
-    EXPECT_FALSE(ix.visit_bucket(S, CLS, record, &two));
-    EXPECT_EQ(two.seen, (Keys{A, B}));
-    Visited none;
-    EXPECT_TRUE(ix.visit_bucket(S2, CLS, record, &none));     // unknown set
-    EXPECT_TRUE(ix.visit_bucket(S, CLS + 1, record, &none));  // unknown bucket
-    EXPECT_TRUE(none.seen.empty());
-}
-
 TEST(SetIndex, HasDuplicatesFollowsObjectsHeldByMoreThanOneEntry) {
     SetIndex ix = with_bucket();
     EXPECT_FALSE(ix.has_duplicates(S));
@@ -388,4 +355,382 @@ TEST(SetIndex, HasDuplicatesFollowsObjectsHeldByMoreThanOneEntry) {
     EXPECT_TRUE(ix.has_duplicates(S));
     ix.forget_set(S);
     EXPECT_FALSE(ix.has_duplicates(S));
+}
+
+// The native rosters' reads (native App layer Stage 3c, Task 7): members in
+// dict slot order with multiplicity (LEAVING included: still in _objects),
+// and the class flags as last pushed, gone with the object's last entry.
+TEST(SetIndex, MembersAndClassFlags) {
+    SetIndex ix;
+    ix.add(S, "a", A, true);
+    ix.add(S, "r", B, true, kNoTarget, kNoId, /*is_rock=*/true);
+    ix.add(S, "c", C, false);
+    ix.add(S, "a2", A, true);
+    ix.add(S2, "d", D, true);
+    ix.mark_leaving(S, "c");
+    EXPECT_EQ(ix.members(S), (Keys{A, B, C, A}));
+    EXPECT_EQ(ix.members(S2), (Keys{D}));
+    EXPECT_TRUE(ix.members(CLS).empty());  // an unknown set
+    ix.remove(S, "a");
+    ix.add(S, "a", A, true);  // popped and re-added: the end
+    EXPECT_EQ(ix.members(S), (Keys{B, C, A, A}));
+    auto fb = ix.flags(B);
+    ASSERT_TRUE(fb.has_value());
+    EXPECT_TRUE(fb->is_ship);
+    EXPECT_TRUE(fb->is_rock);
+    auto fc = ix.flags(C);
+    ASSERT_TRUE(fc.has_value());
+    EXPECT_FALSE(fc->is_ship);
+    EXPECT_FALSE(fc->is_rock);
+    ix.set_is_rock(A, true);  // reclassified while held
+    EXPECT_TRUE(ix.flags(A)->is_rock);
+    ix.set_is_rock(A, false);
+    EXPECT_FALSE(ix.flags(A)->is_rock);
+    ix.remove(S2, "d");
+    EXPECT_FALSE(ix.flags(D).has_value());  // no set holds it
+    ix.set_is_rock(D, true);                 // nothing to change
+    EXPECT_FALSE(ix.flags(D).has_value());
+    ix.add(S2, "d", D, true);                // add brings the flags
+    EXPECT_FALSE(ix.flags(D)->is_rock);
+}
+
+// The rosters' handles (native App layer Stage 3e, Task 7): one per object,
+// shared by its entries, pushed at add and by set_handle, cleared whole, and
+// gone with the object's record. The record's serial is new each time a set
+// takes an object no set held, so a stale borrowed key is told apart.
+TEST(SetIndex, HandlesAndRecordSerials) {
+    SetIndex ix;
+    ix.add(S, "a", A, true, kNoTarget, kNoId, false, 70);
+    ix.add(S, "a2", A, true, kNoTarget, kNoId, false, 70);
+    ix.add(S, "c", C, false);  // no handle
+    ix.add(S2, "a3", A, true, kNoTarget, kNoId, false, 70);
+    EXPECT_EQ(ix.handles(S), (std::vector<int64_t>{70, 70, kNoHandle}));
+    EXPECT_EQ(ix.handles(S2), (std::vector<int64_t>{70}));
+    EXPECT_TRUE(ix.handles(CLS).empty());  // an unknown set
+    auto ra = ix.record(A);
+    ASSERT_TRUE(ra.has_value());
+    EXPECT_TRUE(ra->is_ship);
+    EXPECT_FALSE(ra->is_rock);
+    EXPECT_EQ(ra->handle, 70);
+    const uint64_t serial_a = ra->serial;
+    EXPECT_NE(serial_a, 0u);
+    EXPECT_NE(ix.record(C)->serial, serial_a);
+    ix.set_handle(C, 71);  // registered after joining
+    EXPECT_EQ(ix.handles(S), (std::vector<int64_t>{70, 70, 71}));
+    ix.set_handle(D, 72);  // held by no set: nothing
+    EXPECT_FALSE(ix.record(D).has_value());
+    ix.remove(S, "a");  // still held: same record
+    EXPECT_EQ(ix.record(A)->serial, serial_a);
+    ix.clear_handles();
+    EXPECT_EQ(ix.handles(S), (std::vector<int64_t>{kNoHandle, kNoHandle}));
+    EXPECT_EQ(ix.record(A)->handle, kNoHandle);
+    ix.set_handle(A, 73);
+    EXPECT_EQ(ix.handles(S2), (std::vector<int64_t>{73}));
+    // The last entry goes: the record goes; a later add makes a new one.
+    ix.remove(S, "a2");
+    ix.remove(S2, "a3");
+    EXPECT_FALSE(ix.record(A).has_value());
+    ix.add(S, "a", A, true, kNoTarget, kNoId, false, 74);
+    ASSERT_TRUE(ix.record(A).has_value());
+    EXPECT_NE(ix.record(A)->serial, serial_a);
+    EXPECT_EQ(ix.record(A)->handle, 74);
+    // An overwrite by another object: the replaced one's record goes with
+    // its last entry, the new one's record is made.
+    const uint64_t serial_c = ix.record(C)->serial;
+    ix.add(S, "c", D, true, kNoTarget, kNoId, false, 75);
+    EXPECT_FALSE(ix.record(C).has_value());
+    EXPECT_EQ(ix.record(D)->handle, 75);
+    EXPECT_NE(ix.record(D)->serial, serial_c);
+    EXPECT_EQ(ix.handles(S), (std::vector<int64_t>{75, 74}));
+    // reset forgets every record, and no serial is ever handed out again:
+    // a record made after it is newer than every one seen before (a
+    // counter restarted at 1 would reuse serial_a's).
+    const uint64_t max_seen =
+        std::max({serial_a, serial_c, ix.record(A)->serial,
+                  ix.record(D)->serial});
+    ix.reset();
+    EXPECT_FALSE(ix.record(D).has_value());
+    ix.add(S, "c", C, false);
+    EXPECT_GT(ix.record(C)->serial, max_seen);
+}
+
+// Stage 4c rosters (spec 2026-11-15-native-app-stage4c-rosters section 2.1):
+// the planet and sun class flags (pushed at add and on reclassification, a
+// class fact) and the delete-me flag (pushed at add and by SetDeleteMe), in
+// the record the native rosters read, gone with the object's last entry.
+TEST(SetIndex, PlanetSunAndDeleteMeFlags) {
+    SetIndex ix;
+    ix.add(S, "p", A, false, kNoTarget, kNoId, false, 10,
+           /*is_planet=*/true, /*is_sun=*/false, /*delete_me=*/false);
+    ix.add(S, "s", B, false, kNoTarget, kNoId, false, 11, true, true, false);
+    ix.add(S, "c", C, true, kNoTarget, kNoId, false, 12, false, false, true);
+    auto ra = ix.record(A);
+    ASSERT_TRUE(ra.has_value());
+    EXPECT_TRUE(ra->is_planet);
+    EXPECT_FALSE(ra->is_sun);
+    EXPECT_FALSE(ra->delete_me);
+    EXPECT_TRUE(ix.record(B)->is_planet);
+    EXPECT_TRUE(ix.record(B)->is_sun);
+    EXPECT_FALSE(ix.record(C)->is_planet);
+    EXPECT_TRUE(ix.record(C)->delete_me);
+    EXPECT_TRUE(ix.flags(B)->is_planet);
+    EXPECT_TRUE(ix.flags(B)->is_sun);
+    // Pushed while held.
+    ix.set_delete_me(A, true);
+    EXPECT_TRUE(ix.record(A)->delete_me);
+    ix.set_delete_me(C, false);
+    EXPECT_FALSE(ix.record(C)->delete_me);
+    ix.set_is_planet(C, true);
+    ix.set_is_sun(C, true);
+    EXPECT_TRUE(ix.record(C)->is_planet);
+    EXPECT_TRUE(ix.record(C)->is_sun);
+    // A second entry of a held object: add's flags are the current ones.
+    ix.add(S2, "p2", A, false, kNoTarget, kNoId, false, 10, true, false, false);
+    EXPECT_FALSE(ix.record(A)->delete_me);
+    // Held by no set: nothing to change; add brings the flags.
+    ix.set_delete_me(D, true);
+    ix.set_is_planet(D, true);
+    ix.set_is_sun(D, true);
+    EXPECT_FALSE(ix.record(D).has_value());
+    ix.add(S2, "d", D, true);
+    EXPECT_FALSE(ix.record(D)->is_planet);
+    EXPECT_FALSE(ix.record(D)->is_sun);
+    EXPECT_FALSE(ix.record(D)->delete_me);
+    // The record keeps its serial through a flag push.
+    const uint64_t serial = ix.record(D)->serial;
+    ix.set_delete_me(D, true);
+    EXPECT_EQ(ix.record(D)->serial, serial);
+}
+
+// Stage 4c Task 6: the deletion pass's reads. delete_me_records() is the
+// number of held objects flagged (records only: an object under two names
+// counts once); flagged_idents(set) the set's flagged entries' identifiers
+// in slot order, LEAVING entries included.
+TEST(SetIndex, DeleteMeCountAndFlaggedIdents) {
+    SetIndex ix;
+    auto add = [&](IndexKey set, const char* id, IndexKey o, bool del) {
+        ix.add(set, id, o, false, kNoTarget, kNoId, false, kNoHandle, false,
+               false, del);
+    };
+    EXPECT_EQ(ix.delete_me_records(), 0u);
+    add(S, "a", A, false);
+    add(S, "b", B, true);
+    add(S, "c", C, false);
+    EXPECT_EQ(ix.delete_me_records(), 1u);
+    ix.set_delete_me(A, true);
+    ix.set_delete_me(A, true);  // idempotent
+    EXPECT_EQ(ix.delete_me_records(), 2u);
+    add(S, "a2", A, true);      // a second name: still one record
+    add(S2, "x", A, true);
+    EXPECT_EQ(ix.delete_me_records(), 2u);
+    EXPECT_EQ(ix.flagged_idents(S), (std::vector<std::string>{"a", "b", "a2"}));
+    // An overwrite keeps the slot; a re-add goes last; LEAVING is included.
+    add(S, "c", D, true);
+    ix.remove(S, "a");
+    add(S, "a", A, true);
+    ix.hide_contacts(S);
+    EXPECT_EQ(ix.flagged_idents(S),
+              (std::vector<std::string>{"b", "c", "a2", "a"}));
+    EXPECT_EQ(ix.delete_me_records(), 3u);  // A, B, D (C is gone)
+    // A later add's flag is the object's (unflags every entry of it).
+    add(S2, "y", A, false);
+    EXPECT_EQ(ix.flagged_idents(S), (std::vector<std::string>{"b", "c"}));
+    EXPECT_EQ(ix.delete_me_records(), 2u);
+    // An add that overwrites the object's own only entry.
+    add(S2, "d", D, false);
+    ix.remove(S, "c");
+    EXPECT_EQ(ix.delete_me_records(), 1u);
+    add(S2, "d", D, true);       // its only entry, overwritten by itself
+    EXPECT_EQ(ix.delete_me_records(), 2u);
+    // The last removal erases the record and its flag.
+    ix.remove(S, "b");
+    EXPECT_EQ(ix.delete_me_records(), 1u);
+    ix.set_delete_me(B, true);   // held by no set: nothing
+    EXPECT_EQ(ix.delete_me_records(), 1u);
+    // forget_set and reset.
+    ix.forget_set(S2);
+    EXPECT_EQ(ix.delete_me_records(), 0u);
+    add(S, "t", T, true);
+    EXPECT_EQ(ix.delete_me_records(), 1u);
+    ix.reset();
+    EXPECT_EQ(ix.delete_me_records(), 0u);
+    EXPECT_TRUE(ix.flagged_idents(S).empty());  // an unknown set
+}
+
+// Stage 7d (spec 2026-11-18-native-app-stage7d-set-membership section 2.2):
+// the torpedo flag, decided at the door (`add`) and re-pushed on
+// reclassification (set_is_torpedo), like the planet / sun flags: the
+// `_non_torpedo` rebuild reads it, and the add door reads a replaced
+// object's flag BEFORE the core add (the add may erase its record).
+TEST(SetIndex, TorpedoFlag) {
+    SetIndex ix;
+    auto add = [&](IndexKey set, const char* id, IndexKey o, bool torp) {
+        ix.add(set, id, o, false, kNoTarget, kNoId, false, kNoHandle, false,
+               false, false, torp);
+    };
+    add(S, "t", T, true);
+    add(S, "a", A, false);
+    EXPECT_TRUE(ix.torpedo(T));
+    EXPECT_FALSE(ix.torpedo(A));
+    EXPECT_FALSE(ix.torpedo(B));  // held by no set
+    // Pushed while held; a no-op for an object no set holds.
+    ix.set_is_torpedo(A, true);
+    EXPECT_TRUE(ix.torpedo(A));
+    ix.set_is_torpedo(A, false);
+    ix.set_is_torpedo(B, true);
+    EXPECT_FALSE(ix.torpedo(B));
+    // A later add's flag is the object's, shared by every entry of it.
+    add(S2, "t2", T, false);
+    EXPECT_FALSE(ix.torpedo(T));
+    add(S2, "t2", T, true);
+    EXPECT_TRUE(ix.torpedo(T));
+    // An overwrite of the object's last entry erases its record and flag.
+    ix.remove(S2, "t2");
+    EXPECT_TRUE(ix.torpedo(T));
+    add(S, "t", A, false);
+    EXPECT_FALSE(ix.torpedo(T));
+    EXPECT_FALSE(ix.record(T).has_value());
+    // The default add is not a torpedo.
+    ix.add(S, "d", D);
+    EXPECT_FALSE(ix.torpedo(D));
+}
+
+// holds(set, obj): any entry of obj in set, LEAVING included (the removal
+// door's "still a member under another name" test, which the `values()`
+// scan answered); object_at(set, ident): the entry's object; bucket_holds:
+// the contact test of an entry's object.
+TEST(SetIndex, HoldsObjectAtAndBucketHolds) {
+    SetIndex ix = with_bucket();
+    EXPECT_FALSE(ix.holds(S, A));
+    EXPECT_FALSE(ix.holds(S2, A));  // an unknown set
+    put(ix, S, "a", A);
+    ix.add(S, "a2", A);
+    ix.add(S, "b", B);
+    EXPECT_TRUE(ix.holds(S, A));
+    EXPECT_TRUE(ix.bucket_holds(S, CLS, A));
+    EXPECT_FALSE(ix.bucket_holds(S, CLS, B));     // B: not in the bucket
+    EXPECT_FALSE(ix.bucket_holds(S, CLS + 1, A));  // no such bucket
+    EXPECT_FALSE(ix.bucket_holds(S2, CLS, A));     // an unknown set
+    EXPECT_EQ(ix.object_at(S, "a2"), A);
+    EXPECT_EQ(ix.object_at(S, "b"), B);
+    EXPECT_FALSE(ix.object_at(S, "z").has_value());
+    EXPECT_FALSE(ix.object_at(S2, "a").has_value());
+    ix.hide_contacts(S);
+    EXPECT_TRUE(ix.holds(S, A));   // LEAVING entries count
+    EXPECT_FALSE(ix.visible(S, A));
+    ix.remove(S, "a");
+    EXPECT_TRUE(ix.holds(S, A));   // still held under "a2"
+    ix.remove(S, "a2");
+    EXPECT_FALSE(ix.holds(S, A));
+    EXPECT_TRUE(ix.holds(S, B));
+}
+
+// by_id / next_after_id (Stage 7d Task 4): SetClass.GetNextObject with an
+// exact int. The entry after the FIRST entry (slot order) whose object's own
+// id matches, wrapping to the first entry; LEAVING entries included; kNoId
+// never matches.
+namespace {
+void add_id(SetIndex& ix, IndexKey set, const char* ident, IndexKey o, int64_t id) {
+    ix.add(set, ident, o, false, kNoTarget, id);
+}
+}  // namespace
+
+TEST(SetIndex, NextAfterIdFollowsSlotOrderAndWraps) {
+    SetIndex ix;
+    EXPECT_FALSE(ix.next_after_id(S, 10).has_value());  // an unknown set
+    add_id(ix, S, "a", A, 10);
+    EXPECT_EQ(ix.next_after_id(S, 10), A);  // one entry: wraps to itself
+    add_id(ix, S, "b", B, 20);
+    add_id(ix, S, "c", C, 30);
+    EXPECT_EQ(ix.next_after_id(S, 10), B);
+    EXPECT_EQ(ix.next_after_id(S, 20), C);
+    EXPECT_EQ(ix.next_after_id(S, 30), A);  // wrap
+    EXPECT_FALSE(ix.next_after_id(S, 99).has_value());
+    EXPECT_FALSE(ix.next_after_id(S, kNoId).has_value());
+    EXPECT_FALSE(ix.next_after_id(S2, 10).has_value());
+}
+
+TEST(SetIndex, NextAfterIdIsTheEntryAfterTheFirstMatch) {
+    SetIndex ix;
+    add_id(ix, S, "a", A, 10);
+    add_id(ix, S, "b", B, 20);
+    add_id(ix, S, "a2", A, 10);
+    add_id(ix, S, "c", C, 30);
+    EXPECT_EQ(ix.next_after_id(S, 10), B);  // the first of A's two entries
+    ix.remove(S, "a");
+    EXPECT_EQ(ix.next_after_id(S, 10), C);  // now "a2" is the first
+    ix.remove(S, "a2");
+    EXPECT_FALSE(ix.next_after_id(S, 10).has_value());
+    EXPECT_EQ(ix.next_after_id(S, 20), C);
+}
+
+TEST(SetIndex, NextAfterIdIncludesLeavingEntries) {
+    SetIndex ix;
+    add_id(ix, S, "a", A, 10);
+    add_id(ix, S, "b", B, 20);
+    ix.mark_leaving(S, "b");
+    EXPECT_EQ(ix.next_after_id(S, 10), B);
+    EXPECT_EQ(ix.next_after_id(S, 20), A);
+    ix.hide_contacts(S);
+    EXPECT_EQ(ix.next_after_id(S, 10), B);
+    EXPECT_EQ(ix.next_after_id(S, 20), A);
+}
+
+TEST(SetIndex, NextAfterIdFollowsOverwritePopAndReAdd) {
+    SetIndex ix;
+    add_id(ix, S, "a", A, 10);
+    add_id(ix, S, "b", B, 20);
+    add_id(ix, S, "c", C, 30);
+    add_id(ix, S, "b", D, 40);  // an overwrite keeps the slot
+    EXPECT_FALSE(ix.next_after_id(S, 20).has_value());
+    EXPECT_EQ(ix.next_after_id(S, 10), D);
+    EXPECT_EQ(ix.next_after_id(S, 40), C);
+    ix.remove(S, "a");  // pop then re-add: to the end
+    add_id(ix, S, "a", A, 10);
+    EXPECT_EQ(ix.next_after_id(S, 30), A);
+    EXPECT_EQ(ix.next_after_id(S, 10), D);  // wraps to "b"
+}
+
+TEST(SetIndex, NextAfterIdNeverMatchesNoIdButReturnsAnIdLessNext) {
+    SetIndex ix;
+    add_id(ix, S, "a", A, 10);
+    add_id(ix, S, "e", B, kNoId);  // an id-less member
+    add_id(ix, S, "c", C, 30);
+    EXPECT_EQ(ix.next_after_id(S, 10), B);  // returned as the next entry
+    EXPECT_FALSE(ix.next_after_id(S, kNoId).has_value());
+    EXPECT_EQ(ix.next_after_id(S, 30), A);
+}
+
+TEST(SetIndex, NextAfterIdForgetSetAndReset) {
+    SetIndex ix;
+    add_id(ix, S, "a", A, 10);
+    add_id(ix, S2, "a", A, 10);
+    ix.forget_set(S);
+    EXPECT_FALSE(ix.next_after_id(S, 10).has_value());
+    EXPECT_EQ(ix.next_after_id(S2, 10), A);
+    add_id(ix, S, "a", A, 10);  // a forgotten set starts again
+    EXPECT_EQ(ix.next_after_id(S, 10), A);
+    ix.reset();
+    EXPECT_FALSE(ix.next_after_id(S, 10).has_value());
+    EXPECT_FALSE(ix.next_after_id(S2, 10).has_value());
+}
+
+// The record's id is the object's (one per object, the last add's): an add
+// that records another id re-keys every entry of the object in every set.
+TEST(SetIndex, NextAfterIdFollowsTheObjectsRecordedId) {
+    SetIndex ix;
+    add_id(ix, S, "a", A, 10);
+    add_id(ix, S, "b", B, 20);
+    add_id(ix, S2, "a", A, 10);
+    add_id(ix, S2, "c", C, 30);
+    add_id(ix, S2, "a2", A, 11);
+    EXPECT_FALSE(ix.next_after_id(S, 10).has_value());
+    EXPECT_FALSE(ix.next_after_id(S2, 10).has_value());
+    EXPECT_EQ(ix.next_after_id(S, 11), B);
+    EXPECT_EQ(ix.next_after_id(S2, 11), C);  // "a" is still A's first entry
+    EXPECT_EQ(ix.obj_id(A), 11);
+    add_id(ix, S, "a", A, kNoId);  // an overwrite to no id
+    EXPECT_FALSE(ix.next_after_id(S, 11).has_value());
+    EXPECT_FALSE(ix.next_after_id(S2, 11).has_value());
+    EXPECT_EQ(ix.next_after_id(S2, 30), A);  // still a member, just id-less
 }

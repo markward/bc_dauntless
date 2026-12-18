@@ -1,6 +1,10 @@
-"""Native K3 torpedoes are bit-identical to the Python `cb.projectiles` step
-in a fight with REAL render instances (native combat phase 3, Task 6; spec
-docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md §7).
+"""Native K3 torpedoes are bit-identical to the frozen Python
+`cb.projectiles` step in a fight with REAL render instances (native combat
+phase 3, Task 6; spec
+docs/superpowers/specs/2026-11-01-native-combat-k3-k4-design.md §7; native
+App layer Stage 3b, Task 5: the reference arm is the oracles'; hygiene
+slice 2.3: its fights are recorded vectors,
+tests/fixtures/fight_k3_vectors.json.gz, recorded at 2f384da93).
 
 The headless differential (tests/integration/test_native_k3_differential.py)
 has no instances, so every torpedo hit lands on its fallback tier. This one
@@ -13,8 +17,9 @@ natively through the renderer's compiled trace -- the mesh tier, the sphere
 tier when the ray misses the mesh but crosses the hull sphere, and the
 shield bubble on real boxes.
 
-Two fresh loads -- Python (``DAUNTLESS_NATIVE_COMBAT=0``) and native
-(``=1``) -- get the same seeded torpedo schedule (hand launches at close
+A fresh load, native, is held to the recorded fight of the reference (K0,
+K2, K3 and K4 run by their frozen oracles where the engine runs the
+kernels), which had the same seeded torpedo schedule (hand launches at close
 range from both sides, aimed at points scattered over each target's hull
 sphere, so some rays meet the mesh and some only the sphere; guided shots at
 the hull and at subsystems) and the same seeded op stream (the ships' real
@@ -27,11 +32,13 @@ RENDER SYNC, as the K2 file: at the top of each frame every realized ship's
 instance is set to host_loop's `_ship_world_matrix`; ops later in the frame
 are seen by the trace only at the next frame's sync.
 
-Per tick both arms record everything tests/helpers/k3_fight.py lists, and the
-full call and event logs; they must be equal. The native arm's kernel records
+Per tick the native arm records everything tests/helpers/k3_fight.py lists,
+and the full call and event logs; they must equal the recorded reference
+(k3_fight.trace). The native arm's kernel records
 are tallied: the mesh, sphere and bubble branches must have happened IN THE
 KERNEL.
 """
+from tests.helpers import ship_members
 import math
 import os
 import random
@@ -41,6 +48,7 @@ import pytest
 
 import App
 from tests.helpers import bc_assets
+from tests.helpers import driver_hooks  # noqa: E402
 
 try:
     import _dauntless_host as _h
@@ -64,20 +72,22 @@ from engine.core.tracked_instances import TrackedInstances  # noqa: E402
 from tests.helpers import headless_mission  # noqa: E402
 from tests.helpers.fight_audio import isolate_fight_audio  # noqa: E402
 from tests.helpers.k3_fight import (K3Tally, Recorder, aim_velocity,  # noqa: E402
-                                    check_guide_asks,
+                                    check_no_refusals,
                                     check_native_attributions,
-                                    check_weapon_state_paths, compare, face,
+                                    check_registered,
+                                    check_weapon_state_paths, face,
                                     fire, nebula_around, presented,
                                     round_trips, seed_every_rng,
                                     subsystems, xyz)
+from tests.helpers.k3_fight import trace as k3_trace  # noqa: E402
+from tests.helpers import fight_vectors as fv  # noqa: E402
 
 GALAXY_NIF = (bc_assets.GAME_ROOT / "data" / "Models" / "Ships" / "Galaxy"
               / "Galaxy.nif")
 
 TICKS = 600
 SEED = 20261102
-OFF = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
+ON = {}
 VOLLEY_FROM, VOLLEY_TO, VOLLEY_EVERY = 70, 560, 5
 # Shields down on half the fleet for a stretch: hulls, not bubbles.
 BARE = ("Player", "Friend-1", "Friend-2", "Enemy-1", "Enemy-2")
@@ -125,8 +135,6 @@ def _hermetic(monkeypatch, tmp_path):
 
 class _Scene:
     def __init__(self, mp, r, env):
-        mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
-        mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
         # Radii come from the models (realize), as live.
         mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)
         mp.setenv("DAUNTLESS_COMBAT_SHIPS", "8")
@@ -147,7 +155,7 @@ class _Scene:
         self.ships = list(iter_ships())
         assert len(self.ships) == 9
         assert all(s in self.session.ship_instances for s in self.ships)
-        assert all(getattr(s, "_shield_hull_box", None) is not None
+        assert all(ship_members.get(s, "_shield_hull_box", None) is not None
                    for s in self.ships)
         assert all(s.GetRadius() > 0.0 for s in self.ships)
         self.by_name = {s.GetName(): s for s in self.ships}
@@ -156,7 +164,6 @@ class _Scene:
             face(ship, self.foe(face_rng, ship))
         step_memo.forget()
         nc.configure(env)
-        assert nc.enabled() is (env is ON)
         self.native = env is ON
         self.torpedo_systems = [s.GetTorpedoSystem() for s in self.ships
                                 if s.GetTorpedoSystem() is not None]
@@ -165,8 +172,11 @@ class _Scene:
                             ship_instances=self.session.ship_instances,
                             native=self.native)
         if self.native:
-            self.rec.tally = K3Tally(_h.combat_k3_next)
-            mp.setattr(_h, "combat_k3_next", self.rec.tally)
+            # The K3 driver is C (T20 slice 20-I2b): the tally wraps the
+            # driver's "k3.next" hook point (tests/helpers/driver_hooks.py).
+            self.rec.tally = K3Tally(driver_hooks.current("k3.next")
+                                     or _h.combat_k3_next)
+            driver_hooks.hook(mp, "k3.next", self.rec.tally)
 
     def close(self):
         projectiles._active.clear()
@@ -274,6 +284,9 @@ class _Scene:
                                                   host_loop.BC_MODEL_SCALE))
 
     def run(self, ticks_per_frame, ticks=TICKS):
+        # The fight's damage only (Stage 7a: reset() keeps the mirror live,
+        # so the load's and realize's own condition writes count natively).
+        dmg_base = nc.damage_counts()
         rng = random.Random(SEED)
         beat_rng = random.Random(SEED + 1)
         instances = self.session.ship_instances
@@ -305,73 +318,79 @@ class _Scene:
                     self.op(rng)
             sensor_contacts.tick(self.player,
                                  App.g_kUtopiaModule.GetGameTime())
-        self.audit = []
         if self.native:
-            nc.audit_mirror()
-            self.audit = list(nc.audit_failures())
             assert not _h.combat_k3_open()
         self.counts = nc.counts()
+        end = nc.damage_counts()
+        self.damage_counts = {k: end[k] - dmg_base.get(k, 0) for k in end}
         return self
 
 
-def _both(monkeypatch, r, ticks_per_frame, ticks=TICKS):
-    runs = []
-    for env in (OFF, ON):
-        with monkeypatch.context() as mp:
-            scene = _Scene(mp, r, env)
-            try:
-                runs.append(scene.run(ticks_per_frame, ticks=ticks))
-            finally:
-                scene.close()
-    ref, nat = runs
-    compare(ref.rec, nat.rec)
-    assert nat.audit == [], nat.audit
-    assert ref.counts.get("k3_runs", 0) == 0, ref.counts
-    assert ref.counts.get("k4_runs", 0) == 0, ref.counts
-    return ref, nat
+def _fight(monkeypatch, r, env, ticks_per_frame, ticks):
+    with monkeypatch.context() as mp:
+        scene = _Scene(mp, r, env)
+        try:
+            return scene.run(ticks_per_frame, ticks=ticks)
+        finally:
+            scene.close()
+
+
+def _native(monkeypatch, r, case, ticks_per_frame, ticks=TICKS):
+    """The native fight, held to `case` of
+    tests/fixtures/fight_k3_vectors.json.gz: the reference arm's fight (the
+    kernels' frozen oracles) recorded at 2f384da93 while the two agreed
+    (tests/helpers/fight_vectors.py; replay only)."""
+    got = {}
+
+    def live():
+        got["nat"] = _fight(monkeypatch, r, ON, ticks_per_frame, ticks)
+        return k3_trace(got["nat"].rec)
+
+    fv.hold("k3", case, live)
+    return got["nat"]
 
 
 @pytest.mark.parametrize("ticks_per_frame", (1, 4))
-def test_k3_matches_python_with_real_instances(monkeypatch, host,
-                                               ticks_per_frame):
+def test_k3_holds_its_recorded_fight_with_real_instances(monkeypatch, host,
+                                                   ticks_per_frame):
     t0 = time.perf_counter()
-    ref, nat = _both(monkeypatch, host, ticks_per_frame)
+    nat = _native(monkeypatch, host, "host/tpf%d" % ticks_per_frame,
+                  ticks_per_frame)
     elapsed = time.perf_counter() - t0
     n = nat.rec.tally.n
-    k3_why = {k: v for k, v in nat.counts["k3_python_reasons"].items() if v}
-    k4_why = {k: v for k, v in nat.counts["k4_python_reasons"].items() if v}
-    print("\nk3 host differential (tpf=%d): %.1f s for 2 x %d ticks;\n  "
-          "kernel records %r\n  k3_runs %d k3_asks %r k3_guide_reasons %r\n"
-          "  k4_runs %d k4 %r\n  k3 python reasons %r\n  k4 python reasons "
+    k3_why = {k: v for k, v in nat.counts["k3_refusals"].items() if v}
+    k4_why = {k: v for k, v in nat.counts["k4_refusals"].items() if v}
+    print("\nk3 host differential (tpf=%d): %.1f s for %d ticks;\n  "
+          "kernel records %r\n  k3_runs %d k3_guide_reasons %r\n"
+          "  k4_runs %d k4 %r\n  k3 refusals %r\n  k4 refusals "
           "%r\n  hits %d, presented %d, events %d"
           % (ticks_per_frame, elapsed, TICKS, dict(sorted(n.items())),
-             nat.counts["k3_runs"], nat.counts["k3_asks"],
+             nat.counts["k3_runs"],
              nat.counts["k3_guide_reasons"], nat.counts["k4_runs"],
              nat.rec.k4, k3_why, k4_why,
-             len([c for c in ref.rec.calls if c[0] == "hit"]),
-             len([c for c in ref.rec.calls if c[0] == "hit_present"]),
-             len(ref.rec.events)))
+             len([c for c in nat.rec.calls if c[0] == "hit"]),
+             len([c for c in nat.rec.calls if c[0] == "hit_present"]),
+             len(nat.rec.events)))
     print("  latched (pair x tick) %d" % nat.rec.latched)
     print("  round trips %r, presentation calls %d"
-          % (round_trips(nat.counts), presented(ref.rec.calls)))
+          % (round_trips(nat.counts), presented(nat.rec.calls)))
     # Round trips Task 4: the mounts were attributed natively; and K1
     # walked the ships' tubes with no WALK_START record (Task 1). A torpedo
     # fight: no beam sustains or batched contacts (measured 0).
     check_native_attributions(nat.counts, nat.rec.tally)
-    # K0 charged and reloaded every weapon, writes were C-applied and
-    # scalar pushes made in one call (native weapon state).
+    # Every torpedo was numbered at its registration, the tubes' too
+    # (the launch's observer; checkpoint A sweep A8a).
+    check_registered(nat.rec)
+    # K0 charged and reloaded every weapon (native weapon state).
     check_weapon_state_paths(nat.counts)
     assert nat.counts["k1_logged"]["walk_start"] > 0, round_trips(
         nat.counts)
-    # Native damage Task 4: K3 applies every hit itself, none handed back.
+    # K3 and K4 decided every step with no refusal (Stage 3b); K3 applied
+    # every hit itself.
     assert nat.counts["k3_native_hits"] > 0, nat.counts
-    assert nat.counts["k3_hit_python"] == 0, nat.counts["k3_hit_python_reasons"]
-    assert nat.counts["k3_runs"] > 0 and nat.counts["k3_python_steps"] == 0, \
-        nat.counts
+    assert nat.counts["k3_runs"] > 0 and not k3_why, nat.counts
     assert nat.counts["k4_runs"] == TICKS and not k4_why, nat.counts
-    # Every torpedo's target and source is a scanned ship of one set: no
-    # _guide is ever handed to Python.
-    check_guide_asks(nat.counts, nat.rec.tally, expected=())
+    check_no_refusals(nat.counts, nat.rec.tally)
     # The latch row compared something: a can_detect lock broke.
     assert nat.rec.latched > 0
     # The narrow phase on real instances: the mesh and sphere tiers, the
@@ -381,11 +400,14 @@ def test_k3_matches_python_with_real_instances(monkeypatch, host,
     for key in ("tier:mesh", "tier:sphere", "bubble", "normal",
                 "guided_visible", "steer_point:native_mount", "ttl"):
         assert n.get(key, 0) > 0, (key, n)
-    # A mesh hit through the bubble, and one with the shields down.
-    hits = [c for c in ref.rec.calls if c[0] == "hit"]
-    assert any(c[5] is not None and c[6] is not None for c in hits), \
+    # A mesh hit through the bubble, and one with the shields down. Read
+    # off each hit's HIT_PRESENT row (k3_fight.spy_hits: [6] the normal, a
+    # mesh hit's; [9] the shield point): Stage 3c deleted `_bubble_entry`,
+    # so the "hit" rows no longer carry it.
+    hits = [c for c in nat.rec.calls if c[0] == "hit_present"]
+    assert any(c[6] is not None and c[9] is not None for c in hits), \
         "no mesh hit behind a bubble entry"
-    assert any(c[5] is not None and c[6] is None for c in hits), \
+    assert any(c[6] is not None and c[9] is None for c in hits), \
         "no bare-hull mesh hit"
-    events = [e for e in ref.rec.events if e[0] == App.ET_WEAPON_HIT]
+    events = [e for e in nat.rec.events if e[0] == App.ET_WEAPON_HIT]
     assert events and all(e[4] is not None for e in events)

@@ -5,6 +5,7 @@ A firing tractor emitter yields the outer-shell + inner-core descriptor pair
 texture geometry read off the Galaxy-style hardpoint. A non-firing tractor —
 and a ship with no tractor system — yields nothing.
 """
+from tests.helpers import sub_members as _sm
 
 import pytest
 
@@ -19,6 +20,7 @@ from tests.helpers import native_render_feeds
 from tests.helpers.viewed_set import viewed  # noqa: F401  (fixture)
 
 from tests.helpers.native_on import native_combat_on  # noqa: F401  (fixture)
+from tests.helpers import ship_members
 
 # Tractors are native only (fire control native only, M4), as is the feed.
 pytestmark = pytest.mark.usefixtures("native_combat_on")
@@ -48,11 +50,11 @@ def _make_emitter(name):
     prop.SetOuterShellColor(blue)
     prop.SetInnerCoreColor(blue)
     emitter.SetProperty(prop)
-    emitter._max_charge = 5.0
-    emitter._min_firing_charge = 3.0
-    emitter._normal_discharge_rate = 1.0
-    emitter._recharge_rate = 0.5
-    emitter._charge_level = 5.0
+    _sm.put(emitter, _max_charge=5.0)
+    _sm.put(emitter, _min_firing_charge=3.0)
+    _sm.put(emitter, _normal_discharge_rate=1.0)
+    _sm.put(emitter, _recharge_rate=0.5)
+    _sm.put(emitter, _charge_level=5.0)
     return emitter
 
 
@@ -63,8 +65,8 @@ def _ship_with_tractor():
     parent.TurnOn()
     parent.SetProperty(WeaponSystemProperty("Tractors"))
     parent.SetSingleFire(1)
-    parent._parent_ship = ship
-    ship._tractor_beam_system = parent
+    _sm.put(parent, _parent_ship=ship)
+    ship_members.put(ship, _tractor_beam_system=parent)
     parent.AddChildSubsystem(_make_emitter("Aft Tractor"))
     return ship, parent
 

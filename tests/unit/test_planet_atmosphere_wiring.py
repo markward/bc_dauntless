@@ -49,12 +49,10 @@ def test_live_registry_clears_on_teardown():
     assert atmo.live() == ()
 
 
-class _Iid:
-    """pybind InstanceId stand-in: index/generation, no __eq__."""
-
-    def __init__(self, index, generation):
-        self.index = index
-        self.generation = generation
+def _Iid(index, generation):
+    """The real InstanceId: a value, equal by (index, generation)."""
+    import _dauntless_host
+    return _dauntless_host.InstanceId(index, generation)
 
 
 def test_forget_live_matches_iid_by_index_and_generation():

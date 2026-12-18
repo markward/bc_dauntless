@@ -1,6 +1,8 @@
 """Tests for the hull-death subsystem cascade (engine/appc/subsystem_cascade.py)."""
+from tests.helpers import sub_members as _sm
 import pytest
 
+import _dauntless_host as _h
 from engine.appc import subsystem_cascade
 
 
@@ -8,12 +10,12 @@ class _Sub:
     def __init__(self, name, cond=100.0):
         self.name = name
         self._c = cond
-        self._destroyed = False
+        _sm.put(self, _destroyed=False)
 
     def GetCondition(self):   return self._c
     def SetCondition(self, v): self._c = v
-    def SetDestroyed(self, v): self._destroyed = bool(v)
-    def IsDestroyed(self):     return self._destroyed
+    def SetDestroyed(self, v): _sm.put(self, _destroyed=bool(v))
+    def IsDestroyed(self):     return _sm.get(self, '_destroyed')
 
 
 class _Ship:
@@ -53,7 +55,7 @@ def _make_ship(**kw):
 def test_schedule_then_advance_past_delay_zeroes_all_subsystems():
     ship, hull, power, sensors = _make_ship()
     subsystem_cascade.schedule(ship)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY)
     destroyed = set(ship.destroyed)
     assert power in destroyed and sensors in destroyed and hull in destroyed
     assert power.GetCondition() == 0.0
@@ -62,7 +64,7 @@ def test_schedule_then_advance_past_delay_zeroes_all_subsystems():
 def test_does_not_fire_before_delay():
     ship, _, power, _ = _make_ship()
     subsystem_cascade.schedule(ship)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY / 2.0)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY / 2.0)
     assert ship.destroyed == []
     assert power.GetCondition() == 100.0
 
@@ -70,7 +72,7 @@ def test_does_not_fire_before_delay():
 def test_destroy_broken_systems_flag_off_suppresses_cascade():
     ship, _, power, _ = _make_ship(destroy_broken=False)
     subsystem_cascade.schedule(ship)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY * 2)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY * 2)
     assert ship.destroyed == []
     assert power.GetCondition() == 100.0
 
@@ -79,7 +81,7 @@ def test_schedule_is_idempotent():
     ship, _, power, _ = _make_ship()
     subsystem_cascade.schedule(ship)
     subsystem_cascade.schedule(ship)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY)
     # Warp core destroyed exactly once despite the double schedule.
     assert ship.destroyed.count(power) == 1
 
@@ -88,7 +90,7 @@ def test_reset_clears_pending():
     ship, _, power, _ = _make_ship()
     subsystem_cascade.schedule(ship)
     subsystem_cascade.reset()
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY)
     assert ship.destroyed == []
 
 
@@ -113,7 +115,7 @@ def test_real_shipclass_opt_out_suppresses_cascade():
     ship = ShipClass_Create("Warbird")
     ship.SetDestroyBrokenSystems(0)   # E3M2: "doesn't get blown up by being broken"
     subsystem_cascade.schedule(ship)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY * 2)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY * 2)
     # Opted-out ship never enters the pending registry, so nothing is zeroed.
     power = ship.GetPowerSubsystem()
     assert power.GetCondition() == power.GetMaxCondition()
@@ -124,5 +126,5 @@ def test_real_shipclass_default_runs_cascade():
     ship = ShipClass_Create("Galaxy")
     # No SetDestroyBrokenSystems call — default ON, cascade should zero systems.
     subsystem_cascade.schedule(ship)
-    subsystem_cascade.advance(subsystem_cascade.CASCADE_DELAY)
+    subsystem_cascade.advance(_h.SUBSYS_CASCADE_DELAY)
     assert ship.GetPowerSubsystem().GetCondition() == 0.0

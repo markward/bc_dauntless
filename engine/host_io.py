@@ -42,12 +42,10 @@ _logger = logging.getLogger(__name__)
 _REQUIRED_BINDINGS = frozenset({
     "key_state", "key_pressed", "mouse_button_pressed", "mouse_button_released",
     "consume_mouse_delta", "set_cursor_locked", "framebuffer_size", "window_size",
-    "set_shockwaves", "set_hit_vfx", "set_particle_emitters",
-    "set_warp_in_flashes", "set_warp_in_flash_params",
     "cursor_pos",
     "shield_hit", "world_to_body", "damage_decal_add",
     "hull_damage_add", "hull_damage_add_body",
-    "model_nodes", "model_nearest_part", "set_instance_decals",
+    "model_nodes", "set_instance_decals",
     "hull_split_parts", "structure_part_at", "instance_severed_parts",
     "breach_burst",
     "ray_trace_mesh", "instance_translation",
@@ -87,10 +85,12 @@ _OPTIONAL_BINDINGS = frozenset({
     "profiler_set_gpu_focus",
     "profiler_scopes", "profiler_frame", "profiler_last_frame_raw",
     "set_swap_interval", "swap_interval",
-    "set_cursor_shape",
+    "set_cursor_shape", "window_content_scale",
     "ray_trace_mesh_pick", "model_identity", "set_bridge_highlight",
     "set_bridge_material_overrides", "set_bridge_pbr_enabled",
+    "set_bridge_shadow",
     "set_bridge_probe_origin", "set_bridge_probe_scales",
+    "set_bridge_probe_tints",
     "request_bridge_probe_capture",
     "set_bridge_spots", "set_bridge_alert_level",
     "set_bridge_spot_colours", "set_bridge_glow",
@@ -98,6 +98,7 @@ _OPTIONAL_BINDINGS = frozenset({
     "set_bridge_glow_captures", "set_bridge_probe_layers",
     "bridge_probe_signatures", "bridge_quality", "reload_bridge_panels",
     "set_bridge_probe_state", "set_bridge_layer_values",
+    "reload_bridge_model",
 })
 
 
@@ -238,6 +239,23 @@ def window_size() -> Tuple[int, int]:
     return _h.window_size()
 
 
+def window_content_scale() -> Optional[float]:
+    """The desktop's UI scale for the window's monitor (GLFW's
+    glfwGetWindowContentScale; the vertical axis): 1.5 at Windows' 150%,
+    Xft.dpi / 96 on Linux X11, 2 on a Retina Mac. None when headless, on a
+    stale build without the binding, or if it raises -- the caller then
+    keeps the old scale-1 behaviour (engine/ui/ui_scale.py)."""
+    fn = getattr(_h, "window_content_scale", None)
+    if fn is None:
+        return None
+    try:
+        _sx, sy = fn()
+        return float(sy)
+    except Exception as exc:
+        _logger.debug("window_content_scale failed: %s", exc)
+        return None
+
+
 def set_cursor_shape(shape: str) -> None:
     """OS pointer shape: "arrow" or "crosshair" (Manual Aim). Soft-guarded:
     a stale .so leaves the arrow in place rather than raising mid-frame."""
@@ -293,40 +311,10 @@ def cef_reset_text_translator() -> None:
 
 # ── Per-frame VFX descriptor lists ───────────────────────────────────────────
 # The torpedoes, the dynamic lights and both beam feeds are written natively
-# (native_combat.torpedo_feed / beam_feed), never pushed from here.
-
-def set_shockwaves(shockwaves: list) -> None:
-    if _h is None:
-        return
-    _h.set_shockwaves(shockwaves)
-
-
-def set_warp_in_flashes(items: list) -> None:
-    """Warp-in flashes (warp-in spec 6.3), full replace. Not the screen-space
-    set_warp_flash_intensity."""
-    if _h is None:
-        return
-    _h.set_warp_in_flashes(items)
-
-
-def set_warp_in_flash_params(params: dict) -> None:
-    """The "warp in" dial look: core_radii, streak_radii, ring_radii,
-    intensity, streak_end, ring_rise, tint (r, g, b)."""
-    if _h is None:
-        return
-    _h.set_warp_in_flash_params(params)
-
-
-def set_hit_vfx(vfx: list) -> None:
-    if _h is None:
-        return
-    _h.set_hit_vfx(vfx)
-
-
-def set_particle_emitters(emitters: list) -> None:
-    if _h is None:
-        return
-    _h.set_particle_emitters(emitters)
+# (native_combat.torpedo_feed / beam_feed), and so are the shockwaves, the
+# warp-in flashes, the hit VFX (native_combat.vfx_feed; Stage 9+10 D2) and
+# the particle emitters (the same feed; Stage 9+10 D3), never pushed from
+# here.
 
 
 # ── Hit / damage feedback ────────────────────────────────────────────────────
@@ -490,17 +478,6 @@ def model_nodes(instance_id: int) -> List[dict]:
     return _h.model_nodes(instance_id)
 
 
-def model_nearest_part(model, point) -> str:
-    """The part whose rest-pose triangles lie nearest `point` (SHIP units,
-    rest pose) on loaded model `model` (a model handle, see
-    `instance_model`), or "" when headless, unloaded or partless. Use
-    `part_severance.part_for_mount`, which caches and falls back, rather
-    than calling this directly."""
-    if _h is None:
-        return ""
-    return _h.model_nearest_part(model, tuple(float(v) for v in point))
-
-
 def set_instance_decals(instance_id, decals) -> None:
     """The SPV's live decal preview: replace this instance's baked hull
     decals for drawing with `decals` (load_model-shaped entries, body frame,
@@ -647,6 +624,7 @@ def model_identity(instance_id):
         m["textures"] = [_lossy_str(t) for t in m.get("textures", ())]
         if "maps" not in m:
             m["maps"] = dict(_NO_MAPS)
+        m["added"] = bool(m.get("added", False))
     return info
 
 
@@ -668,6 +646,16 @@ def set_bridge_material_overrides(instance_id, overrides) -> None:
         fn(instance_id, [(int(m), float(r), float(mt)) for m, r, mt in overrides])
 
 
+def set_bridge_shadow(instance_id, strength, excluded) -> None:
+    """The bridge's overhead shadow (production data, applied without
+    --developer): `strength` 0..2 (0 = off), `excluded` the mesh indices of
+    the instance's model that cast no shadow (the indices model_identity
+    reports). None or a stale id clears. No-op headless."""
+    fn = getattr(_h, "set_bridge_shadow", None) if _h is not None else None
+    if fn is not None:
+        fn(instance_id, float(strength), [int(m) for m in excluded])
+
+
 def set_bridge_pbr_enabled(on) -> None:
     """Developer-only A/B switch for bridge PBR (default on). No-op headless
     and without --developer."""
@@ -682,6 +670,23 @@ def reload_bridge_panels() -> None:
     fn = getattr(_h, "reload_bridge_panels", None) if _h is not None else None
     if fn is not None:
         fn()
+
+
+def reload_bridge_model(instance_id):
+    """The Bridge Editor's Refresh: build the instance's interior model again
+    from the files on disk (every texture and sibling map, the mesh fix, the
+    Lottie files) and swap it in under the same model handle. Returns
+    {textures, failed, error}: the texture count, the names of files found
+    but not decoded, and why the model itself did not load ("" when it did).
+    None headless, for a stale id, for a model that is not an interior, or
+    when the binding is missing."""
+    fn = getattr(_h, "reload_bridge_model", None) if _h is not None else None
+    result = None if fn is None else fn(instance_id)
+    if result is None:
+        return None
+    return {"textures": int(result.get("textures", 0)),
+            "failed": [_lossy_str(f) for f in result.get("failed", ())],
+            "error": _lossy_str(result.get("error", ""))}
 
 
 def set_bridge_probe_origin(origin) -> None:
@@ -701,6 +706,15 @@ def set_bridge_probe_scales(scales) -> None:
     fn = getattr(_h, "set_bridge_probe_scales", None) if _h is not None else None
     if fn is not None:
         fn([float(v) for v in scales])
+
+
+def set_bridge_probe_tints(tints) -> None:
+    """Ambient colours (r, g, b) the five state reflection probes (green,
+    yellow, red, offline, special) are captured with, beside their scales;
+    white = none. Takes effect at the next capture. No-op headless."""
+    fn = getattr(_h, "set_bridge_probe_tints", None) if _h is not None else None
+    if fn is not None:
+        fn([(float(r), float(g), float(b)) for r, g, b in tints])
 
 
 def set_bridge_probe_layers(states, identities) -> None:
@@ -775,15 +789,23 @@ def _capture_row(caps, layers, rgbs):
     return ([_v3(c) for c in caps], [int(i) for i in layers], [_v3(c) for c in rgbs])
 
 
-def set_bridge_spots(spots) -> int:
+def set_bridge_spots(spots, instance_id=None, projections=()) -> int:
     """Bridge spot lights (production, not developer-gated): `spots` is
     [(pos3, dir3, inner_deg, outer_deg, range, (r, g, b), intensity
     [, caps5, layers5, layer_rgbs5])], the angles HALF-angles from the axis.
     With capture data (spec 2026-10-17 §4.1, every spot or none) the probes
     see those -- five LINEAR state colours, the animation layer per state
     (-1 none) and its at-peak colour -- and the live colour
-    (set_bridge_spot_colours) never recaptures. Returns how many were
-    DROPPED (invalid + over the cap). 0 headless."""
+    (set_bridge_spot_colours) never recaptures.
+
+    `projections` (spec 2026-12-14-bridge-spot-texture-projection) is
+    [(row, mesh, soft 0..1, roll_deg)]: spot `row` of THIS list projects the
+    Base texture of `mesh` of the bridge `instance_id` across its outer
+    cone. They go to the renderer in the same call as the spots, so a spot
+    never draws without its projection, and a spot the renderer drops takes
+    its projection with it. Without both, the call is the plain one.
+
+    Returns how many spots were DROPPED (invalid + over the cap). 0 headless."""
     fn = getattr(_h, "set_bridge_spots", None) if _h is not None else None
     if fn is None:
         return 0
@@ -793,7 +815,11 @@ def set_bridge_spots(spots) -> int:
         rows.append((_v3(p), _v3(d), float(i), float(o), float(r), _v3(c), float(k)))
         if len(s) >= 10:
             caps.append(_capture_row(s[7], s[8], s[9]))
-    if caps and len(caps) == len(rows):
+    has_caps = bool(caps) and len(caps) == len(rows)
+    proj = [(int(row), int(m), float(soft), float(roll)) for row, m, soft, roll in projections]
+    if proj and instance_id is not None:
+        return int(fn(rows, caps if has_caps else None, instance_id, proj))
+    if has_caps:
         return int(fn(rows, caps))
     return int(fn(rows))
 
@@ -941,7 +967,9 @@ def starmap_set_scene(discs, lines, points, brackets, starclouds) -> None:
 
 
 # ── Frame profiler ───────────────────────────────────────────────────────────
-# Per-pass render timings from renderer::FrameTimer. Optional bindings: a stale
+# Per-scope timings from renderer::FrameTimer, two timers (render-thread spec
+# 6.9): thread="main" (publish and its children) and thread="render" (the
+# draw). Optional bindings: a stale
 # .so must leave the profiler reporting "render half unavailable" rather than
 # crashing the dev keybinding that toggles it.
 
@@ -990,8 +1018,8 @@ def profiler_gpu_enabled() -> bool:
     return bool(fn()) if fn is not None else False
 
 
-def profiler_scopes() -> List[dict]:
-    """Per-pass render timings: [{name, cpu_ms, gpu_ms, gpu_measured, calls,
+def profiler_scopes(thread: str = "main") -> List[dict]:
+    """One thread's per-scope timings ("main" or "render"): [{name, cpu_ms, gpu_ms, gpu_measured, calls,
     depth}, ...]. `gpu_measured` False means no GPU query covered the scope
     (nested under GL_TIME_ELAPSED): its gpu_ms is NOT MEASURED, not free.
 
@@ -1002,21 +1030,23 @@ def profiler_scopes() -> List[dict]:
     Empty when the binding is absent or nothing has resolved yet.
     """
     fn = getattr(_h, "profiler_scopes", None)
-    return list(fn()) if fn is not None else []
+    return list(fn(thread)) if fn is not None else []
 
 
-def profiler_last_frame_raw() -> dict:
-    """The last frame's RAW render CPU times, not smoothed and not lagged:
+def profiler_last_frame_raw(thread: str = "main") -> dict:
+    """One thread's last frame, RAW CPU times ("main" or "render"), not smoothed and not lagged:
     {cpu_ms, scopes: [{name, cpu_ms, calls, depth}, ...]}. No GPU -- that
     resolves frames later. For the spike log; empty when the binding is absent."""
     fn = getattr(_h, "profiler_last_frame_raw", None)
     if fn is None:
         return {"cpu_ms": 0.0, "scopes": []}
-    return dict(fn())
+    return dict(fn(thread))
 
 
-def profiler_frame() -> dict:
-    """Whole-frame render totals: {cpu_ms, gpu_ms, frames, enabled, ...}.
+def profiler_frame(thread: str = "main") -> dict:
+    """One thread's whole-frame totals ("main" or "render"): {cpu_ms, gpu_ms,
+    frames, enabled, ...}. Only the render timer times the GPU; main's
+    reports gpu_timer "none".
 
     Also `gpu_timer` ("timestamp" | "elapsed" | "none"), chosen from the
     driver's declared counter bits (`timestamp_bits`, `elapsed_bits`), and
@@ -1035,7 +1065,7 @@ def profiler_frame() -> dict:
     if fn is None:
         return {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False,
                 "swap_interval": -1}
-    return dict(fn())
+    return dict(fn(thread))
 
 
 def set_swap_interval(interval: int) -> None:

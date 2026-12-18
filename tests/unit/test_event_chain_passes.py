@@ -1,3 +1,4 @@
+from tests.helpers import obj_ids  # noqa: E402
 import sys
 import types
 
@@ -92,14 +93,14 @@ def test_nested_repost_outer_stops_reports_false():
 
 def test_dispatched_events_do_not_accumulate_in_the_id_registry():
     # Final review #4: radiation fires ~270 events/s near Vesuvi; each one
-    # stayed strongly held in ids._registry forever.
+    # stayed strongly held in the id registry forever.
     from engine.core import ids
     dest = TGEventHandlerObject()
     dispatch_passes(_event(dest))                 # warm any lazy registrations
-    before = len(ids._registry)
+    before = obj_ids.strong_count()
     for _ in range(200):
         dispatch_passes(_event(dest))
-    assert len(ids._registry) == before
+    assert obj_ids.strong_count() == before
 
 
 def test_dispatched_event_is_released_even_when_a_handler_raises():

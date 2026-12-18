@@ -1,4 +1,5 @@
 """GREEN alert + LBUTTON-down → no phaser bank goes _firing."""
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import App
@@ -14,7 +15,7 @@ def test_lbutton_at_green_alert_silent(galaxy_red):
     # Ensure banks have charge so the only gating factor is alert.
     for i in range(sys_.GetNumWeapons()):
         bank = sys_.GetWeapon(i)
-        bank._charge_level = bank._max_charge
+        _sm.put(bank, _charge_level=_sm.get(bank, '_max_charge'))
 
     from engine.appc.math import TGPoint3
     class _Tgt:

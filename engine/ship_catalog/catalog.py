@@ -390,7 +390,8 @@ def ships(source: Optional[str] = None) -> list:
 # ── gate support (sub-project 3 §2.3-2.4, §3.3) ────────────────────────────
 
 RACE_TO_SPECIES = {"fed": "Federation", "klingon": "Klingon", "romulan": "Romulan",
-                   "cardassian": "Cardassian", "ferengi": "Ferengi", "kessok": "Kessok"}
+                   "cardassian": "Cardassian", "ferengi": "Ferengi", "kessok": "Kessok",
+                   "dom": "Dominion", "breen": "Breen", "borg": "Borg"}
 
 # Folded ship ids hidden for this PROCESS by "Skip for now". Not part of the
 # memo: invalidate() must not un-skip. reset_session() is for tests.

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -12,9 +13,13 @@
 // engine/appc/projectiles.py's `_active`, holding every Torpedo field the K3
 // kernel reads. Torpedoes have no Object row (they hide mirrored fields
 // behind properties, native_combat._hidden_fields), so they are a separate
-// table, synced exactly like TorpedoScan: a row is added at `_active.append`,
-// dropped at remove, and any other list mutation empties the table and marks
-// it dirty, to be rebuilt from Python in list order before K3 reads it.
+// table, synced like TorpedoScan: a row is added at `_active.append`,
+// dropped at remove, and any other list mutation marks the table dirty, to
+// be REORDERED into list order (reorder: rows kept with their data, absent
+// ones dropped) before K3 reads it. The row owns `_age`, `_velocity`,
+// `_last_seen_target_pos`, `_last_target_vel` and `_mount_key` (native App
+// layer Stage 3c, our design): Python reads them through get_f / get_v /
+// get_mount.
 //
 // Handles are int64 counted up from 1 and never reused, so a handle a Python
 // torpedo still holds after a clear or drop fails at once. Removal tombstones
@@ -36,8 +41,8 @@ enum class TorpField : int32_t {
     _velocity, _target_offset, _last_seen_target_pos, _last_target_vel,
     // refs: Object, Object, Set
     _target_ship, _source_ship, _containing_set,
-    // (target, x, y, z, subsystem) or None: mount_sub, mount_attributed,
-    // mount_offset
+    // (target, x, y, z, subsystem) or None: mount_set, mount_target,
+    // mount_sub, mount_offset (mount_attributed derived)
     _mount_key,
     // double: the hit K3 applies (native damage Task 4): the torpedo's
     // damage and its DamageRadiusFactor (weapon_splash_radius's R_hit)
@@ -48,12 +53,12 @@ enum class TorpField : int32_t {
 const char* torp_field_name(TorpField f);
 
 // A torpedo's static visuals, read once at CreateTorpedoModel /
-// CreateDisruptorModel (engine/appc/native_combat.py torpedo_visual_changed)
+// CreateDisruptorModel (native/src/host/torpedoes_native.cc THE VISUAL RECORD)
 // and held for the native per-frame descriptor feed. Types are exactly what
 // set_torpedoes takes: sizes are Python
 // floats (double here; the feed casts to float32), colours are UNDIMMED
-// `_color_tuple` results (the feed dims core/glow/flares by TORPEDO_BRIGHTNESS
-// per frame), textures are `_resolve_game_texture` strings resolved at
+// `color_tuple` results (the feed dims core/glow/flares by TORPEDO_BRIGHTNESS
+// per frame), textures are `resolve_texture` strings resolved at
 // creation. `num_flares` and `id` are Python ints. `light_base` is Python's
 // `max(glow_size_a, glow_size_b)` (argument order, so a NaN or tie reads as
 // Python reads it); the raw glow sizes stay in the record.
@@ -91,18 +96,28 @@ struct TorpedoRow {
     bool last_seen_set = false;
     Vec3 last_tvel{0, 0, 0};
     bool last_tvel_set = false;
-    // `_mount_key`: attributed = the key is not None AND its target IS the
-    // torpedo's `_target_ship` (Python's `key[0] is target`, computed by
-    // Python on a write of either); mount_offset = key[1:4]; mount_sub =
-    // key[4] (-1 None).
+    // `_mount_key` (owned since Stage 3c, our design): mount_set = the key
+    // is not None; mount_target = key[0] (an Object handle, -1 None, -2 one
+    // the mirror cannot name); mount_offset = key[1:4]; mount_sub = key[4]
+    // (-1 None). mount_attributed = mount_set AND mount_target IS the row's
+    // `target` (Python's `key[0] is _target_ship`, by handle: one object,
+    // one handle), recomputed by the row whenever either is written
+    // (set_mount, set_ref of _target_ship). An unnamed (-2) target is never
+    // attributed: the row cannot tell two unnamed objects apart.
+    bool mount_set = false;
+    int64_t mount_target = -1;
     int64_t mount_sub = -1;
     bool mount_attributed = false;
     Vec3 mount_offset{0, 0, 0};
-    // Bit (1 << TorpField) per field whose last Python value the row cannot
-    // hold (a non-number lifetime, a last-seen point that is neither None
-    // nor a TGPoint3, ...). The kernel must hand such a torpedo to Python.
-    // A later good push of the field clears its bit.
-    uint32_t unrepresentable = 0;
+    // The torpedo's row in the incoming-torpedo scan (torpedo_scan.h): its
+    // GetObjID, fixed at add (Stage 3c §3.3, our design). K3's DONE writes
+    // the new velocity there too; an id the scan does not hold (the torpedo
+    // is not in the scan table) is nothing to write. None: no scan row.
+    std::optional<int64_t> scan_id;
+    // (Its per-field `unrepresentable` bits went in Task 5 slice 5G: their
+    // only writer, set_unrepresentable, had no caller since T20 slice 20-G5b
+    // deleted combat_torp_set_unrepresentable; the torpedo's C setters raise
+    // TypeError for a value the row cannot hold.)
     // False until the visual record is pushed (a torpedo whose model was
     // never created): the native feed treats that as unrepresentable.
     bool visual_set = false;
@@ -113,7 +128,8 @@ class TorpedoTable {
 public:
     using Vec3 = TorpedoRow::Vec3;
 
-    int64_t add(int64_t xform_index, int64_t xform_gen);
+    int64_t add(int64_t xform_index, int64_t xform_gen,
+                std::optional<int64_t> scan_id = std::nullopt);
     // False when `h` is not a live row.
     bool drop(int64_t h);
     void clear();
@@ -130,12 +146,34 @@ public:
     std::vector<int64_t> handles() const;
 
     // Each throws std::invalid_argument for a stale handle or a field of
-    // another type. A successful set clears the field's unrepresentable bit.
+    // another type.
     void set_f(int64_t h, TorpField f, double v);
     void set_v(int64_t h, TorpField f, bool is_set, const Vec3& v);
     void set_ref(int64_t h, TorpField f, int64_t ref);
-    void set_mount(int64_t h, bool attributed, int64_t sub, const Vec3& off);
-    void set_unrepresentable(int64_t h, TorpField f);
+    // `_mount_key`: `set` false is None (the rest ignored). The attributed
+    // flag is recomputed against the row's target.
+    void set_mount(int64_t h, bool set, int64_t target, int64_t sub,
+                   const Vec3& off);
+    // The owned fields' reads (Stage 3c): get_f a double field, get_v a
+    // 3-vector one (nullopt: unset; the velocity is always set). Each
+    // throws std::invalid_argument for a stale handle or a field of another
+    // type.
+    double get_f(int64_t h, TorpField f) const;
+    std::optional<Vec3> get_v(int64_t h, TorpField f) const;
+    // `_mount_key` as stored (raw handles; Mirror re-checks liveness):
+    // nullopt for None. Throws std::invalid_argument for a stale handle.
+    struct MountKey {
+        int64_t target;
+        Vec3 offset;
+        int64_t sub;
+    };
+    std::optional<MountKey> get_mount(int64_t h) const;
+    // The table becomes exactly `hs`, in that order: the rows of those
+    // handles are kept with all their data, every other row is dropped (and
+    // the tombstones compacted). A new torpedo is added (add) first. Throws
+    // std::invalid_argument, changing nothing, for a stale or repeated
+    // handle.
+    void reorder(const std::vector<int64_t>& hs);
     // Throws std::invalid_argument for a stale handle.
     void set_visual(int64_t h, const TorpedoVisual& v);
     // The row holds no visual record (a record the binding could not take

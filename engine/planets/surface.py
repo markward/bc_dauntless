@@ -140,7 +140,7 @@ def record_live(iid, set_name: str, obj_name: str, nif_path: str, source: str = 
 
 
 def forget_live(iid) -> None:
-    _live[:] = [lp for lp in _live if not _atmo.iid_eq(lp.iid, iid)]
+    _live[:] = [lp for lp in _live if lp.iid != iid]
 
 
 def clear_live() -> None:

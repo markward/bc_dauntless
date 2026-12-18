@@ -39,7 +39,6 @@ namespace dauntless::combat {
 struct TorpedoFeedCtx {
     int64_t view = -1;           // frames.viewing_set() Set handle; -1 none
     Vec3 origin{0, 0, 0};        // frames.render_origin()
-    FrameTable frames;           // every registered Set
     // host_loop's knobs, read per frame: TORPEDO_BRIGHTNESS,
     // _TORPEDO_LIGHT_RADIUS_SCALE, _TORPEDO_LIGHT_INTENSITY,
     // DYN_LIGHT_FADE_START_GU and DYN_LIGHT_CULL_GU.
@@ -72,13 +71,15 @@ struct TorpedoLightOut {
 // An item is one torpedo: its descriptor AND its light. The reasons:
 //   Rows             entries of projectiles._active with no live row (the
 //                    count is the difference from ctx.expected_rows)
-//   Unrepresentable  a row whose _age / _velocity / _containing_set the row
-//                    could not hold
+//   Unrepresentable  never counted since Task 5 slice 5G (the row's
+//                    unrepresentable bits went: no writer set them); the
+//                    key stays (CC-6)
 //   NoVisual         a row with no visual record (every Torpedo has one
 //                    from Torpedo.__init__; Create*Model replaces it)
 //   Transform        a dead or missing transform slot
 //   ContainingSet    a _containing_set ref whose row is gone
-//   Frames           a set missing from ctx.frames, or a set handle unnamed
+//   Frames           a set whose row frame is unresolved, or a set handle
+//                    unnamed (frames_table.h)
 //   CInt             num_flares or id outside a C int (set_torpedoes' cast)
 //   Error            any other exception (none is known to be reachable)
 enum class TorpedoSkip : int {
@@ -108,6 +109,15 @@ void build_torpedo_feed(const Mirror& m, const TorpedoFeedCtx& ctx,
                         std::vector<TorpedoOut>& torps,
                         std::vector<TorpedoLightOut>& lights,
                         TorpedoSkips& skips);
+
+// host_loop._camera_distance_fade(position), the dynamic-light distance
+// gate the torpedo lights and the emitter lights (render_feed.h, item E)
+// share: 1.0 with no eye (`eye` None), 1.0 inside `fade_start`, a
+// 1 - smoothstep across the band, nullopt (Python's None: not built) at or
+// beyond `cull`. Change both.
+std::optional<double> dyn_light_camera_fade(const std::optional<Vec3>& eye,
+                                            double fade_start, double cull,
+                                            const Vec3& p);
 
 // The light blend's caps: host_loop's _LIGHT_CAP and the three budgets.
 struct LightBudget {

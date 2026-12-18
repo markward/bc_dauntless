@@ -1,6 +1,7 @@
 import ast
 
 from engine.appc import hardpoint_override_writer as w
+from tests.helpers import override_source
 from engine.appc import mod_hardpoint_writer as mw
 
 AUTHOR = ('import App\n'
@@ -79,7 +80,7 @@ def test_unset_leaves_other_setters_alone():
 def test_physical_parent_name_with_quote_round_trips():
     name = "Bob's left wing"
     text = w.emit(_stock([("Port Cannon", "SetPhysicalParent", (name,))]))
-    back = w.read_models_from_source(text)
+    back = override_source.read_models_from_source(text)
     assert back["bop"]["Port Cannon"] == [("SetPhysicalParent", (name,))]
     out = mw.rewrite(PLAIN, "bop", [("Port Cannon", "SetPhysicalParent", (name,))])
     _a, block = mw.split_block(out)

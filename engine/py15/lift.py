@@ -60,9 +60,6 @@ _UNARY = {
 _COMPARE = (ast.Lt, ast.LtE, ast.Eq, ast.NotEq, ast.Gt, ast.GtE, ast.In,
             ast.NotIn, ast.Is, ast.IsNot)
 _EXC_MATCH = 10
-_RELATIVE = frozenset({"JUMP_FORWARD", "JUMP_IF_FALSE", "JUMP_IF_TRUE",
-                       "FOR_LOOP", "SETUP_LOOP", "SETUP_EXCEPT",
-                       "SETUP_FINALLY"})
 _STORES = frozenset({"STORE_NAME", "STORE_FAST", "STORE_GLOBAL"})
 # type_params is a 3.12 field (PEP 695). Nothing in 1.5 bytecode carries
 # type parameters; passing an empty list keeps a lifted tree's ast.dump()

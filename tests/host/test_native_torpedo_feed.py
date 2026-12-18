@@ -11,6 +11,9 @@ more.
 
 Packing and each feed's field order: tests/helpers/native_render_feeds.py.
 """
+from tests.helpers import answer_stream as ans
+from tests.helpers import driver_hooks
+from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.helpers.native_render_feeds import (
@@ -25,6 +28,12 @@ except ImportError:
 pytestmark = pytest.mark.skipif(
     _h is None or not hasattr(_h, "set_torpedoes"),
     reason="native host not built")
+
+
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen visual record's recorded answers, one stream per test."""
+    yield from ans.stream(request, "torpedo_visual", "visual")
 
 
 def _torps():
@@ -218,7 +227,8 @@ class TorpedoScene(BeamScene):
         explosion_lights.register_at(
             (base[0], base[1], base[2] - 30.0), self.scene.set,
             size_gu=4.0, life_s=1000.0)
-        explosion_lights._active[-1]["age"] = 50.0
+        import _dauntless_host as _h
+        _h.explosion_lights_test_set_age(-1, 50.0)
         # A homing photon: a `_target_ship`, so K3 steers its velocity (and
         # its drawn `forward`) every tick. Launched 40 GU above the ring at
         # 2 GU/s, sideways to its target, with guidance for the whole run.
@@ -228,7 +238,7 @@ class TorpedoScene(BeamScene):
                            (0.8, 0.9, 1), 6,
                            (0.3, 1.0, 2.0, 0.5, 0.25, 0.5, 0.3),
                            self.scene.set)
-        self.homing._target_ship = foe
+        _sm.put(self.homing, _target_ship=foe)
         self.homing.SetGuidanceLifetime(100.0)
         self.viewed += [self.band, self.culled, self.homing] + self.crowd
 
@@ -247,7 +257,7 @@ class TorpedoScene(BeamScene):
         from engine.appc import projectiles
         from engine.appc.math import TGPoint3
         t.SetTranslateXYZ(*at)
-        t._velocity = TGPoint3(*vel)
+        obj_members.put(t, _velocity=TGPoint3(*vel))
         t.SetLifetime(1e6)
         kset.AddObjectToSet(t, "torp-" + name + str(len(projectiles._active)))
         projectiles.register(t, None)
@@ -275,11 +285,15 @@ class TorpedoScene(BeamScene):
 
 
 def _first_torpedo_id(monkeypatch):
-    """Number this scene's torpedoes from 1: `projectiles._next_id` is a
-    process-wide counter, so a torpedo's drawn `id` would otherwise depend
-    on the tests run before (the render goldens record it)."""
-    from engine.appc import projectiles
-    monkeypatch.setattr(projectiles, "_next_id", 1)
+    """Number this scene's torpedoes from 1: the registration's id is a
+    process-wide counter (the C registration's since C runtime phase 2
+    Task 11c, `torpedo_set_next_id`), so a torpedo's drawn `id` would
+    otherwise depend on the tests run before (the render goldens record
+    it). The counter is put back when the test ends."""
+    import _dauntless_host as _h
+    from tests.helpers import state_probe
+    prev = _h.torpedo_set_next_id(1)
+    state_probe.restore_on_undo(monkeypatch, prev, _h.torpedo_set_next_id)
 
 
 def _scene_fixture(monkeypatch, host, extended):
@@ -335,7 +349,6 @@ def test_scene_feeds_torpedoes_a_disruptor_and_lights(torpedo_scene):
     assert bolt_pos not in light_pos
 
 
-
 # ── The native feed ─────────────────────────────────────────────────────────
 
 from engine.appc import native_combat as nc  # noqa: E402
@@ -356,27 +369,28 @@ def _native_feed(scene, spied=None):
     _h.set_torpedoes([SENTINEL_T])
     _h.set_dynamic_lights([SENTINEL_L, SENTINEL_L])
     returned = {"feed": [], "lights": []}
-    feed, budgeted = _h.combat_torpedo_feed, _h.set_dynamic_lights_budgeted
 
     def feed_spy(*a, **k):
-        r = feed(*a, **k)
+        r = _h.combat_torpedo_feed(*a, **k)
         returned["feed"].append(r)
         return r
 
-    def budgeted_spy(explosions, emitters, caps):
-        r = budgeted(explosions, emitters, caps)
+    def budgeted_spy(emitters, caps):
+        # The explosion group is the native table's (Stage 9+10 D2), built
+        # by combat_torpedo_feed: its size is the explosion feed's, read
+        # back in the same frame (nothing moves between the two calls).
+        r = _h.set_dynamic_lights_budgeted(emitters, caps)
         returned["lights"].append(r)
-        returned["groups"] = (len(explosions), len(emitters))
+        returned["groups"] = (len(_h.vfx_feeds_debug()[4]), len(emitters))
         return r
 
-    _h.combat_torpedo_feed = feed_spy
-    _h.set_dynamic_lights_budgeted = budgeted_spy
-    try:
+    # The feed is native (render_feeds.h): it calls the two bindings' C
+    # bodies, so the spies are interposed at its hook points.
+    with pytest.MonkeyPatch.context() as mp:
+        driver_hooks.hook(mp, "torpedo.feed", feed_spy)
+        driver_hooks.hook(mp, "torpedo.lights", budgeted_spy)
         ok = nc.torpedo_feed(scene.ship_instances, scene.ship_emitters,
                              scene.player)
-    finally:
-        _h.combat_torpedo_feed = feed
-        _h.set_dynamic_lights_budgeted = budgeted
     torps, lights = _torps(), _lights()
     if ok:
         # (n_torpedoes, n_torpedo_lights, {skip reason: count}).
@@ -394,6 +408,32 @@ def _no_skips():
     """No torpedo skipped by either feed since the last count reset."""
     return (not any(nc.torpedo_feed_counts()["skips"].values())
             and not any(nc.beam_feed_counts()["skips"].values()))
+
+
+def _vis_hex(rec):
+    """A visual record with every float by hex (its types kept)."""
+    if isinstance(rec, tuple):
+        return tuple(_vis_hex(x) for x in rec)
+    return ("float", rec.hex()) if type(rec) is float else (
+        type(rec).__name__, rec)
+
+
+def test_the_scene_visual_records_are_the_recorded_ones(torpedo_scene):
+    """THE VISUAL RECORD is C (torpedoes_native.cc; T20 slice 20-I2a,
+    Ruling T20-9 I2-3): for every torpedo of the feed scene the C record,
+    the one cached at its Create*Model and the frozen Python's agree, float
+    for float (the textures resolved against the game root, the colours
+    undimmed, the bolt's)."""
+    from engine.appc import projectiles
+    active = list(projectiles._active)
+    assert len(active) >= 4
+    kinds = set()
+    for t in active:
+        want = ans.want("the record")
+        assert ans.canon(_vis_hex(_h.test_torpedo_visual_record(t))) == want
+        assert ans.canon(_vis_hex(t.__dict__["_vis_native"])) == want
+        kinds.add((t._core_texture, bool(t._is_disruptor)))
+    assert len(kinds) >= 3, kinds          # two torpedo kinds and a bolt
 
 
 def test_a_skipped_torpedo_drops_only_itself_and_its_light(torpedo_scene,
@@ -416,7 +456,7 @@ def test_a_skipped_torpedo_drops_only_itself_and_its_light(torpedo_scene,
     assert ok
     assert (torps, lights) == want
     assert nc.torpedo_feed_counts()["skips"] == dict(
-        dict.fromkeys(nc._TORP_SKIPS, 0), frames=1)
+        dict.fromkeys(_h.combat_torpedo_skip_names(), 0), frames=1)
     # host_loop's frame is the native feed's.
     _h.set_torpedoes([SENTINEL_T])
     _h.set_dynamic_lights([SENTINEL_L])
@@ -441,10 +481,6 @@ def test_skip_counts_reach_the_profiler_line(torpedo_scene, monkeypatch):
     nc.reset_beam_feed_counts()
     args = (ts.ship_instances, ts.ship_emitters, ts.player)
     assert nc.torpedo_feed(*args) is True
-    # The switch off no longer stands the feed down.
-    monkeypatch.setattr(nc, "_switch", False)
-    assert nc.torpedo_feed(*args) is True
-    monkeypatch.setattr(nc, "_switch", True)
     # The far set unframed: its torpedo is one skip, the rest is drawn.
     drop_from_frames(monkeypatch, ts.far_set)
     assert nc.torpedo_feed(*args) is True
@@ -453,15 +489,18 @@ def test_skip_counts_reach_the_profiler_line(torpedo_scene, monkeypatch):
     assert nc.beam_feed(ts.ships + [types.SimpleNamespace()],
                         ts.ship_instances) is True
     assert nc.torpedo_feed_counts() == {
-        "native": 3,
-        "skips": dict(dict.fromkeys(nc._TORP_SKIPS, 0), frames=1)}
+        "native": 2,
+        "skips": dict(dict.fromkeys(_h.combat_torpedo_skip_names(), 0),
+                      frames=1)}
     assert nc.beam_feed_counts() == {
         "native": 1,
-        "skips": dict(dict.fromkeys(nc._BEAM_SKIPS, 0), ship_row=2)}
-    monkeypatch.setattr(host_io, "profiler_scopes", lambda: [])
+        "skips": dict(dict.fromkeys(_h.combat_beam_skip_names(), 0),
+                      ship_row=2)}
+    monkeypatch.setattr(host_io, "profiler_scopes",
+                        lambda thread="main": [] if thread == "main" else [])
     monkeypatch.setattr(
         host_io, "profiler_frame",
-        lambda: {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False})
+        lambda thread="main": {"cpu_ms": 0.0, "gpu_ms": 0.0, "frames": 0, "enabled": False})
     fp.set_enabled(True, native=False)
     try:
         fp.begin_frame(); fp.mark("p"); fp.end_frame()
@@ -469,17 +508,21 @@ def test_skip_counts_reach_the_profiler_line(torpedo_scene, monkeypatch):
     finally:
         fp.set_enabled(False)
     assert lines == ["  beam feed: native 1, skipped 2 (ship_row 2)",
-                     "  torpedo feed: native 3, skipped 1 (frames 1)"]
+                     "  torpedo feed: native 2, skipped 1 (frames 1)"]
     nc.reset()
     assert nc.torpedo_feed_counts()["native"] == 0
     assert nc.beam_feed_counts()["native"] == 0
 
 
-def test_the_skip_reason_lists_are_the_bindings_plus_the_python_ones():
+def test_the_skip_name_lists_are_the_combat_reasons_then_the_feeds_own():
+    """Each feed's skip names: the combat library's skip reasons
+    (combat_feed_skip_reasons, enum order), then the reasons the host feed
+    counts itself (render_feeds.cc beam() / torp())."""
     native = _h.combat_feed_skip_reasons()
-    assert nc._BEAM_SKIPS == tuple(native["beam"]) + ("view_row",)
-    assert nc._TORP_SKIPS == tuple(native["torpedo"]) + (
-        "duplicate", "view_row")
+    assert tuple(_h.combat_beam_skip_names()) == tuple(native["beam"]) + (
+        "view_row",)
+    assert tuple(_h.combat_torpedo_skip_names()) == tuple(
+        native["torpedo"]) + ("duplicate", "view_row")
 
 
 def test_a_torpedo_without_create_model_draws_the_default_record(
@@ -494,7 +537,11 @@ def test_a_torpedo_without_create_model_draws_the_default_record(
     from engine.appc import projectiles
     ts = torpedo_scene
     bare = projectiles.Torpedo()
-    default = nc._torp_visual_record(bare)
+    # The record its defaults make (the frozen Python; the C record is
+    # torpedoes_native.cc THE VISUAL RECORD, T20 slice 20-I2a) is the C
+    # default every torpedo holds from birth.
+    default = _h.torpedo_default_visual()
+    ans.hold("the bare record", default)
     assert bare.__dict__.get("_vis_native") == default
     here = ts.player.GetWorldLocation()
     TorpedoScene._launch(bare, "Bare", (here.x, here.y, here.z + 30.0),
@@ -538,7 +585,7 @@ def test_a_pending_torpedo_light_list_is_blended_once(torpedo_scene):
     try:
         assert nc.torpedo_feed(*args) is True
         with pytest.raises(ValueError):
-            _h.set_dynamic_lights_budgeted([], [], caps)
+            _h.set_dynamic_lights_budgeted([], caps)
         # A feed straight from the binding, so nothing blends it ...
         _h.combat_torpedo_feed({
             "view": -1, "origin": (0.0, 0.0, 0.0), "frames": {},
@@ -548,11 +595,148 @@ def test_a_pending_torpedo_light_list_is_blended_once(torpedo_scene):
         # ... then any Python push of the lights.
         _h.set_dynamic_lights([POINT])
         with pytest.raises(ValueError):
-            _h.set_dynamic_lights_budgeted([], [], caps)
+            _h.set_dynamic_lights_budgeted([], caps)
         assert _lights() == [_pack_light_dict(POINT)]
     finally:
         _h.set_torpedoes([])
         _h.set_dynamic_lights([])
+
+
+# ── The native driver's statement order (CC-5; render_feeds.h THE TORPEDO
+# FEED)
+
+def test_the_callouts_run_in_the_python_order(torpedo_scene, monkeypatch):
+    """Each by-name callout of the torpedo feed, in torpedo_feed's order:
+    the view, the camera eye (read BEFORE the context), the render origin,
+    the host_loop knobs (read after it, at call), the binding, the emitter
+    lights, then the budgeted push."""
+    from engine import host_loop
+    from engine.appc import native_render_feed
+    from engine.systems import frames
+    ts = torpedo_scene
+    log, inside = [], [False]
+    monkeypatch.setattr(host_loop, "_last_camera_eye", (1.0, 2.0, 3.0))
+    monkeypatch.setattr(host_loop, "TORPEDO_BRIGHTNESS", 0.25)
+    real_view, real_origin = frames.viewing_set, frames.render_origin
+
+    def view():
+        if not inside[0]:
+            log.append("viewing_set")
+        return real_view()
+
+    def origin():
+        if not inside[0]:
+            log.append("render_origin")
+            # Read after this: the knobs. Read before it: the eye.
+            host_loop._last_camera_eye = (9.0, 9.0, 9.0)
+            host_loop.TORPEDO_BRIGHTNESS = 0.5
+        return real_origin()
+    monkeypatch.setattr(frames, "viewing_set", view)
+    monkeypatch.setattr(frames, "render_origin", origin)
+    real_emitters = native_render_feed.emitter_lights
+
+    def emitters(*a):
+        log.append("emitter_lights")
+        inside[0] = True
+        try:
+            return real_emitters(*a)
+        finally:
+            inside[0] = False
+    monkeypatch.setattr(native_render_feed, "emitter_lights", emitters)
+    sent = []
+
+    def feed(ctx):
+        log.append("feed")
+        sent.append(dict(ctx))
+        return _h.combat_torpedo_feed(ctx)
+
+    def lights(*a):
+        log.append("lights")
+        return _h.set_dynamic_lights_budgeted(*a)
+    with pytest.MonkeyPatch.context() as mp:
+        driver_hooks.hook(mp, "torpedo.feed", feed)
+        driver_hooks.hook(mp, "torpedo.lights", lights)
+        assert nc.torpedo_feed(ts.ship_instances, ts.ship_emitters,
+                               ts.player) is True
+    assert log == ["viewing_set", "render_origin", "feed", "emitter_lights",
+                   "lights"], log
+    (ctx,) = sent
+    assert ctx["eye"] == (1.0, 2.0, 3.0)
+    assert ctx["brightness"] == 0.5
+
+
+def test_a_raise_in_the_binding_still_leaves_the_table_dirty(
+        torpedo_scene, monkeypatch):
+    """The redirty sits in a `finally`: a plain `_active` list (the feed
+    rebuilds the table for its own read) and combat_torpedo_feed raising --
+    the table is left dirty for K3 all the same, the error propagates, and
+    no frame counts."""
+    from engine.appc import projectiles
+    monkeypatch.setattr(projectiles, "_active", list(projectiles._active))
+    nc.reset_torpedo_feed_counts()
+
+    def boom(ctx):
+        assert not _h.torpedo_table_is_dirty(), "premise: rebuilt for the read"
+        raise RuntimeError("boom")
+    with pytest.MonkeyPatch.context() as mp:
+        driver_hooks.hook(mp, "torpedo.feed", boom)
+        with pytest.raises(RuntimeError, match="boom"):
+            nc.torpedo_feed(torpedo_scene.ship_instances, {}, None)
+    assert _h.torpedo_table_is_dirty()
+    assert nc.torpedo_feed_counts()["native"] == 0
+
+
+def test_a_repeat_is_counted_only_while_a_set_is_viewed(torpedo_scene,
+                                                         monkeypatch):
+    """A torpedo listed twice is one row for the frame; its repeat is
+    counted "duplicate" only when the frame has a viewed Set (with none,
+    nothing is drawn and nothing is counted but the frame)."""
+    from engine.appc import projectiles
+    from engine.systems import frames
+    ts = torpedo_scene
+    t = projectiles._active[0]
+    projectiles._active.append(t)
+    try:
+        nc.reset_torpedo_feed_counts()
+        assert nc.torpedo_feed(ts.ship_instances, {}, None) is True
+        assert nc.torpedo_feed_counts()["skips"]["duplicate"] == 1
+        assert _h.torpedo_table_is_dirty()     # K3 still sees the repeat
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(frames, "viewing_set", lambda: None)
+            assert nc.torpedo_feed(ts.ship_instances, {}, None) is True
+        assert nc.torpedo_feed_counts() == {
+            "native": 2,
+            "skips": dict(dict.fromkeys(_h.combat_torpedo_skip_names(), 0),
+                          duplicate=1)}
+    finally:
+        projectiles._active.remove(t)
+
+
+# ── The VFX feed's order (CC-5; render_feeds.h THE VFX FEED) ────────────────
+
+def test_the_vfx_feed_reads_the_view_then_the_origin(monkeypatch):
+    """vfx_feed's frame context: the view read (and its "view_row" counted)
+    before the render origin, each by name; one frame counted."""
+    from engine.systems import frames
+    log = []
+    real_origin = frames.render_origin
+
+    def view():
+        log.append("viewing_set")
+        return object()                 # a viewed set with no Set row
+
+    def origin():
+        log.append("render_origin")
+        assert _h.combat_vfx_feed_counts()["skips"]["view_row"] == 1
+        return real_origin()
+    monkeypatch.setattr(frames, "viewing_set", view)
+    monkeypatch.setattr(frames, "render_origin", origin)
+    nc.reset_vfx_feed_counts()
+    assert nc.vfx_feed() is True
+    assert log == ["viewing_set", "render_origin"], log
+    counts = _h.combat_vfx_feed_counts()
+    assert counts == {"native": 1, "skips": dict(
+        dict.fromkeys(counts["skips"], 0), view_row=1)}
 
 
 # ── Render goldens (phase 6 follow-up 4) ────────────────────────────────────
@@ -565,6 +749,19 @@ def test_a_pending_torpedo_light_list_is_blended_once(torpedo_scene):
 from tests.helpers import render_golden  # noqa: E402
 from tests.host.test_native_beam_feed import (  # noqa: E402
     _record_or_check, golden_beam_frame)
+from tests.helpers import obj_members  # noqa: E402
+from tests.helpers import art_members
+
+from tests.helpers import contract_vectors as _cv
+
+# Renamed tests replay the cases stored under their old names (no
+# re-record).
+_cv.replays_old_names({
+    "test_native_torpedo_feed.py::"
+    "test_the_scene_visual_records_are_the_recorded_ones":
+        "test_native_torpedo_feed.py::"
+        "test_the_scene_visual_records_are_the_frozen_python",
+})
 
 
 def _golden_lights(scene):
@@ -621,7 +818,7 @@ def test_torpedo_scene_matches_the_golden(busy_torpedo_scene):
         c["eye" if eye is not None else "no_eye"] += 1
         if k in (150, 151, 220):
             projectiles._active.reverse()
-            assert nc._k3_dirty
+            assert nc._h.torpedo_table_is_dirty()
             c["dirty"] += 1
         if eye is not None and ts.band in projectiles._active:
             p = ts.band.GetTranslate()
@@ -709,9 +906,9 @@ KNOBS = {"TORPEDO_BRIGHTNESS": 0.7, "_TORPEDO_LIGHT_RADIUS_SCALE": 20.0,
 #
 # Task 1 recorded these frames from the Python builders, while the native
 # feeds of the day handed exactly those frames back to Python. They now
-# answer every case natively: no frame differs, under the switch on, off
-# (DAUNTLESS_NATIVE_COMBAT=0: K2 and K3 run their Python copies, the feeds
-# stay native) and the audit.
+# answer every case natively: no frame differs. (Until hygiene slice 2.3 a
+# second run drew them with the kernels' frozen oracles in the kernels'
+# place, Stage 3b Task 5; that arm is deleted.)
 
 NON_SHIP = range(10, 30)
 LATE_BUMP = 40
@@ -719,21 +916,14 @@ POSE_AT = 30
 BARE_FROM = 50
 EDGE_FRAMES = 60
 BOP, BOP_FIRER = "Enemy-4", "Friend-1"
-OFF_ENV = {"DAUNTLESS_NATIVE_COMBAT": "0"}
-AUDIT_ENV = {"DAUNTLESS_NATIVE_AUDIT": "1"}
 
 
-def _edge_fixture(monkeypatch, host, env=None):
-    """The edge scene, the switch set by `env` (None: on) BEFORE any of the
-    scene's projectiles exist or a shot is fired."""
+def _edge_fixture(monkeypatch, host):
+    """The edge scene."""
     _first_torpedo_id(monkeypatch)
     scene = _Scene(monkeypatch, host, ON)
     ts = None
     try:
-        if env is not None:
-            nc.configure(env)
-            assert nc.enabled() is (env is AUDIT_ENV)
-            assert nc.audit_enabled() is (env is AUDIT_ENV)
         ts = TorpedoScene(scene)
         ts._open_fire()
         for _ in range(30):
@@ -750,19 +940,9 @@ def edge_scene(monkeypatch, host):
     yield from _edge_fixture(monkeypatch, host)
 
 
-@pytest.fixture
-def edge_scene_off(monkeypatch, host):
-    yield from _edge_fixture(monkeypatch, host, OFF_ENV)
-
-
-@pytest.fixture
-def edge_scene_audit(monkeypatch, host):
-    yield from _edge_fixture(monkeypatch, host, AUDIT_ENV)
-
-
 def _lit_at(system, target):
-    return [b for b in system._children
-            if b.__dict__.get("_firing") and b._target is target]
+    return [b for b in _sm.get(system, '_children')
+            if _sm.get(b, '_firing', None) and _sm.get(b, '_target') is target]
 
 
 def _edge_frames(ts):
@@ -774,7 +954,6 @@ def _edge_frames(ts):
     from engine.appc.ships import ShipClass
     from engine.appc.ship_iter import iter_ships
     from engine.appc import part_severance, physical_parents
-    from engine.appc import subsystems as ss
     sc = ts.scene
     shooter = next(s for s in ts.ships if s is not ts.player
                    and s.GetTractorBeamSystem() is not None
@@ -821,7 +1000,7 @@ def _edge_frames(ts):
             articulation.force_part_pose(
                 posed, part,
                 part_pose.hinge_pose((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 15.0))
-            assert articulation._live_part(
+            assert art_members.live_part(
                 posed, None, mount, True,
                 physical_parents.property_of(locked)) == part, \
                 "premise: the locked mount rides the posed part"
@@ -839,8 +1018,7 @@ def _edge_frames(ts):
                                         (0.0, 0.0, 0.0), sc.set)
             # No Create*Model ran: the default record (Torpedo.__init__).
             assert bare._core_texture == "" and bare._core_color is None
-            assert bare.__dict__.get("_vis_native") == \
-                nc._torp_visual_record(bare)
+            ans.hold("the bare record", bare.__dict__.get("_vis_native"))
         ts.advance()
         if k in NON_SHIP:
             seen["non_ship_phaser"] += bool(
@@ -853,13 +1031,14 @@ def _edge_frames(ts):
                 "premise: the firer's phasers are lit at the posed ship"
             assert poser.GetTargetSubsystem() is locked
             assert part in articulation.posed_part_names(posed)
-            # The drawn aim point is the POSED mount, not the rest point.
-            at = ss._subsystem_world_position(locked, None)
+            # The drawn aim point is the POSED mount, not the rest point
+            # (THE MOUNT's production binding).
+            at = _h.subsystem_world_position(locked, None)
             rest = TorpedoScene._rest_mount(posed, mount)
             assert (at.x, at.y, at.z) != rest, \
                 "premise: the pose moves the locked mount"
             seen["posed_lock"] += 1
-            nc.bump_part_gen()
+            _h.part_bump_gen()
         if k >= BARE_FROM:
             seen["bare"] += bare in projectiles._active
         f = golden_beam_frame(list(iter_ships()), ts.ship_instances)
@@ -885,14 +1064,3 @@ def _check_edge_frames(ts):
 
 def test_edge_cases_match_the_golden(edge_scene):
     _check_edge_frames(edge_scene)
-
-
-def test_feeds_draw_natively_with_native_combat_off(edge_scene_off):
-    assert not nc.enabled()
-    _check_edge_frames(edge_scene_off)
-
-
-def test_feeds_draw_natively_under_the_audit(edge_scene_audit):
-    assert nc.audit_enabled()
-    _check_edge_frames(edge_scene_audit)
-

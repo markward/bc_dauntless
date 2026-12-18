@@ -5,10 +5,6 @@ A native preprocessor path runs only for an instance the SDK would have run
 unchanged. These tests pin what "stock" means: the functions come from the
 real SDK file, nobody shadowed them on the class, the instance or an engine
 subclass, and a patch made at any time is seen on the NEXT call."""
-import contextlib
-
-import pytest
-
 import AI.Preprocessors as pp
 
 from engine.appc import ai_native
@@ -161,18 +157,6 @@ def test_a_clone_with_a_closure_or_other_defaults_is_not_stock():
         other, "SelectTarget.GetTargetRating")
 
 
-def test_the_snapshot_exists_right_after_importing_host_loop():
-    """The surface snapshot must precede any patch, so boot imports it."""
-    import subprocess
-    import sys
-    code = ("import sys, engine.host_loop;"
-            "m = sys.modules.get('engine.appc.ai_native');"
-            "assert m is not None and m._READER_BODIES")
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                       text=True)
-    assert r.returncode == 0, r.stderr[-1500:]
-
-
 def test_a_foreign_wrapper_is_not_stock(monkeypatch):
     original = pp.SelectTarget.FindGoodTarget
 
@@ -256,99 +240,6 @@ def test_force_python_sends_the_gate_to_the_sdk(monkeypatch):
     assert ai_native.preprocessor_is_stock(inst, "FireScript", FIRE)
 
 
-def test_reader_contract_detects_a_subclass_override():
-    from engine.appc.ships import ShipClass, ShipClass_Create
-    ship = ShipClass_Create("Galaxy")
-    contract = ai_native.reader_contract("GetRadius", "GetWorldLocation")
-    assert ai_native.object_reads_are_stock(ship, contract)
-
-    class Modded(ShipClass):
-        def GetRadius(self):
-            return 1.0
-    other = Modded()
-    assert not ai_native.object_reads_are_stock(other, contract)
-    assert ai_native.object_reads_are_stock(ship, contract)
-
-
-def test_reader_contract_sees_a_patch_on_the_engine_class(monkeypatch):
-    from engine.appc.objects import ObjectClass
-    from engine.appc.ships import ShipClass, ShipClass_Create
-    ship = ShipClass_Create("Galaxy")
-    contract = ai_native.reader_contract("GetWorldLocation")
-    assert ai_native.object_reads_are_stock(ship, contract)
-    original = ShipClass.GetWorldLocation
-    monkeypatch.setattr(ShipClass, "GetWorldLocation",
-                        lambda self: original(self))
-    assert not ai_native.object_reads_are_stock(ship, contract)
-    monkeypatch.delattr(ShipClass, "GetWorldLocation")
-    assert ai_native.object_reads_are_stock(ship, contract)
-    # Patching the defining class itself is seen too.
-    monkeypatch.setattr(ObjectClass, "GetWorldLocation",
-                        lambda self: original(self))
-    assert not ai_native.object_reads_are_stock(ship, contract)
-
-
-def test_reader_contract_sees_an_instance_override():
-    from engine.appc.ships import ShipClass_Create
-    ship = ShipClass_Create("Galaxy")
-    contract = ai_native.reader_contract("GetRadius")
-    assert ai_native.object_reads_are_stock(ship, contract)
-    ship.__dict__["GetRadius"] = lambda: 1.0
-    assert not ai_native.object_reads_are_stock(ship, contract)
-
-
-def test_reader_contract_requires_the_exact_body_the_reader_mirrors():
-    """Not "any engine function": DebrisChunk's GetWorldLocation / GetRadius
-    and Torpedo's GetVelocityTG are engine code, but not the bodies a native
-    reader reproduces, so they are rejected."""
-    from engine.appc.debris_chunk import DebrisChunk
-    from engine.appc.objects import ObjectClass, PhysicsObjectClass
-    from engine.appc.projectiles import Torpedo
-    from engine.core.ids import TGObject
-    chunk = DebrisChunk.__new__(DebrisChunk)
-    assert not ai_native.object_reads_are_stock(
-        chunk, ai_native.reader_contract("GetWorldLocation", "GetRadius"))
-    torp = Torpedo()
-    assert not ai_native.object_reads_are_stock(
-        torp, ai_native.reader_contract("GetVelocityTG"))
-    # Its inherited ObjectClass readers ARE the mirrored bodies.
-    assert ai_native.object_reads_are_stock(
-        torp, ai_native.reader_contract("GetWorldLocation", "GetRadius"))
-    assert dict(ai_native.reader_contract(
-        "GetObjID", "IsTypeOf", "GetWorldLocation", "GetRadius",
-        "GetVelocityTG")) == {
-        "GetObjID": TGObject.__dict__["GetObjID"],
-        "IsTypeOf": ObjectClass.__dict__["IsTypeOf"],
-        "GetWorldLocation": ObjectClass.__dict__["GetWorldLocation"],
-        "GetRadius": ObjectClass.__dict__["GetRadius"],
-        "GetVelocityTG": PhysicsObjectClass.__dict__["GetVelocityTG"]}
-    with pytest.raises(KeyError):
-        ai_native.reader_contract("GetMass")     # no native reader mirrors it
-
-
-def test_reader_contract_object_without_a_dict_shadows_nothing():
-    obj = _no_dict_ship()
-    contract = ai_native.reader_contract("GetRadius")
-    _NoDictShip.hidden = True
-    try:
-        assert ai_native.object_reads_are_stock(obj, contract)
-    finally:
-        _NoDictShip.hidden = False
-
-
-def test_reader_contract_object_with_a_non_dict___dict___shadows():
-    """A ``__dict__`` that is not a dict is not a lookup anyone reproduces:
-    the conservative answer, "shadows", here and in every native reader
-    (the host's one dict_shadows helper)."""
-    from engine.appc.ships import ShipClass
-    obj = ShipClass()
-    contract = ai_native.reader_contract("GetRadius")
-    with mapping_dict(obj):
-        assert not isinstance(obj.__dict__, dict)
-        assert not ai_native.object_reads_are_stock(obj, contract)
-    assert ai_native.object_reads_are_stock(obj, contract)
-
-
 def _real_dict_descriptor(cls):
     for klass in cls.__mro__[1:]:
         d = klass.__dict__.get("__dict__")
@@ -378,45 +269,7 @@ def _make_no_dict_class():
 _NoDictShip = _make_no_dict_class()
 
 
-def _no_dict_ship():
-    return _NoDictShip()
-
-
-def _make_mapping_dict_class():
-    """A ship whose `__dict__` attribute is a read-only view of its real
-    dict: not a dict (the real one still holds its attributes)."""
-    import types
-    from engine.appc.ships import ShipClass
-
-    class _MappingDict(ShipClass):
-        @property
-        def __dict__(self):
-            return types.MappingProxyType(
-                _real_dict_descriptor(type(self)).__get__(self))
-    return _MappingDict
-
-
-_MappingDictShip = _make_mapping_dict_class()
-
-
-@contextlib.contextmanager
-def mapping_dict(*objs):
-    """Each of `objs` (plain ships) as a _MappingDictShip for the block.
-    Only for the block: the engine writes obj.__dict__ (the constructor,
-    every setter that pushes to the native combat mirror), so the objects
-    are built and moved as plain ships, and put back before teardown."""
-    plain = [type(o) for o in objs]
-    for o in objs:
-        o.__class__ = _MappingDictShip
-    try:
-        yield objs
-    finally:
-        for o, cls in zip(objs, plain):
-            o.__class__ = cls
-
-
-_EMPTY = {"native": 0, "python": 0, "reasons": {}, "object_fallbacks": {},
-          "counts": {}}
+_EMPTY = {"native": 0, "python": 0, "reasons": {}, "counts": {}}
 
 
 def test_stats_count_and_reset():
@@ -425,14 +278,11 @@ def test_stats_count_and_reset():
     ai_native.note("avoid", "python", "not_stock")
     ai_native.note("avoid", "python", "not_stock")
     ai_native.note("fire", "python", "no_mirror")
-    # Per-object fallbacks inside a native call, and results: neither is a
-    # call, so neither moves "native" or "python".
-    ai_native.note_object_fallback("avoid", "surface")
+    # Results are not calls: they move neither "native" nor "python".
     ai_native.count("avoid", "avoided", 3)
     s = ai_native.stats()
     assert s["avoid"] == {"native": 1, "python": 2,
                           "reasons": {"not_stock": 2},
-                          "object_fallbacks": {"surface": 1},
                           "counts": {"avoided": 3}}
     assert s["fire"] == dict(_EMPTY, python=1, reasons={"no_mirror": 1})
     assert s["select"] == _EMPTY
@@ -455,8 +305,21 @@ def test_stats_line_prints_with_the_frame_profiler_report():
     (line,) = frame_profiler._ai_native_lines()
     assert line == ("  ai native: avoid native 1, python 1 (not_stock 1); "
                     "select native 0, python 0; fire native 0, python 0")
-    ai_native.note_object_fallback("avoid", "surface")
-    (line,) = frame_profiler._ai_native_lines()
-    assert line.startswith("  ai native: avoid native 1, python 1 "
-                           "(not_stock 1) [objects to python: surface 1]; ")
     ai_native.reset_stats()
+
+
+def test_the_reader_contracts_are_gone():
+    """Stage 4b Task 7 (spec 2026-11-15 §2.5): no App method is checked for
+    a Python override in the native readers; what stays checks SDK code."""
+    for name in ("reader_contract", "object_reads_are_stock",
+                 "_READER_BODIES", "_take_reader_bodies",
+                 "note_object_fallback", "OBJECT_FALLBACKS"):
+        assert not hasattr(ai_native, name), name
+    assert "surface" not in ai_native.REASONS
+    from engine.appc import ai_optimized, weapon_subsystems
+    for name in ("_native_store_ok", "_select_store_ok", "_fire_store_ok",
+                 "_decide_store", "_store_watched", "_STORE_KEYS",
+                 "_native_scan_applies", "_fire_helpers_stock",
+                 "_GET_CHILD_TARGETS", "_CHILD_GLOBALS"):
+        assert not hasattr(ai_optimized, name), name
+    assert not hasattr(weapon_subsystems, "_START_FIRING_SURFACE")

@@ -93,13 +93,14 @@ def test_scene_switch_reallocates_same_frame(boot, monkeypatch):
 
 
 def test_set_removal_reallocates_next_call(boot, monkeypatch):
-    from engine.appc import set_index
+    import types
+    from engine.appc.sets import SetClass
     monkeypatch.setattr(hum_allocator, "_roster", lambda: [])
+    pSet = SetClass()
+    pSet.AddObjectToSet(types.SimpleNamespace(), "x")
     assert hum_allocator.maybe_update(LISTENER, 10.0)
     assert not hum_allocator.maybe_update(LISTENER, 10.01)
-    monkeypatch.setattr(set_index._h, "set_index_remove", lambda *a: None)
-    monkeypatch.setattr(set_index._h, "set_index_visible", lambda *a: False)
-    set_index.on_removed(object(), "x", object())
+    pSet.RemoveObjectFromSet("x")  # the removal door marks the hums dirty
     assert hum_allocator.maybe_update(LISTENER, 10.02)
 
 

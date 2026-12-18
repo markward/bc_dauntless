@@ -10,6 +10,8 @@
 #include <functional>
 #include <string>
 
+#include <renderer/cef_frame_ref.h>
+
 namespace dauntless::ui_cef {
 
 // Called first thing in main(). Returns >= 0 if argv indicates a CEF
@@ -43,17 +45,25 @@ bool initialize(int view_width, int view_height,
 // WasResized churn).
 void resize(int view_width, int view_height, float device_scale_factor);
 
-// Call once per frame after the 3D scene renders.
-//   pump()      runs CEF's message loop (may invoke OnPaint synchronously);
-//   composite() blits the latest CEF bitmap with premultiplied-alpha blend.
-//               It is composite_upload() then composite_draw(); the host
-//               calls the two halves directly so each gets a profiler scope.
-//               DAUNTLESS_CEF_UPLOAD (cef_upload_policy.h) decides whether a
-//               frame uploads.
+// Once per frame, on main, in publish (render-thread spec 6.7):
+//   pump()        runs CEF's message loop (may invoke OnPaint synchronously,
+//                 which writes the paint buffers' write buffer);
+//   take_frame()  after the pump: the newest painted bitmap and the rects
+//                 painted since the previous take (cef_paint_buffers.h). The
+//                 buffer it names stays unwritten until release_frame. Empty
+//                 (pixels nullptr) with no CEF or no paint yet.
+// On the render side, in the draw of the packet that carries the frame:
+//   composite_upload(f)  uploads f to the overlay texture, or skips (the
+//                 upload policy, DAUNTLESS_CEF_UPLOAD, cef_upload_policy.h);
+//   composite_draw()     blits the texture with premultiplied-alpha blend;
+//   release_frame(b)     done reading buffer b (f.buffer); -1 is ignored.
+// composite(f) is all three, for the cef_composite facade binding.
 void pump();
-void composite();
-void composite_upload();
+renderer::CefFrameRef take_frame();
+void release_frame(int buffer);
+void composite_upload(const renderer::CefFrameRef& frame);
 void composite_draw();
+void composite(const renderer::CefFrameRef& frame);
 
 // F12 / Cmd+R handlers. No-op if no browser is alive.
 void toggle_devtools();

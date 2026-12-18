@@ -5,6 +5,7 @@ pushed, so it is compared bit for bit against the render goldens recorded
 from the Python builders before they were deleted (tests/helpers/
 render_golden.py). There is no Python copy of the feed any more.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 from tests.helpers.native_render_feeds import (
@@ -147,7 +148,7 @@ def _foe_shield_states(scene):
 
 def _firing(system):
     """The banks of `system` that are firing, in bank order."""
-    return [b for b in system._children if b.__dict__.get("_firing")]
+    return [b for b in _sm.get(system, '_children') if _sm.get(b, '_firing', None)]
 
 
 def _phaser_targets_by_shield(bs):
@@ -159,7 +160,7 @@ def _phaser_targets_by_shield(bs):
         if not (ok and phasers):
             continue
         for bank in _firing(ship.GetPhaserSystem()):
-            sh = getattr(bank._target, "GetShieldSubsystem",
+            sh = getattr(_sm.get(bank, '_target'), "GetShieldSubsystem",
                          lambda: None)()
             if sh is not None:
                 seen[bool(sh.IsOn())] += 1
@@ -192,6 +193,7 @@ def test_scene_feeds_phaser_and_tractor_pairs(beam_scene):
 import random  # noqa: E402
 
 from engine.appc import native_combat as nc  # noqa: E402
+from tests.helpers import driver_hooks  # noqa: E402
 
 
 def _native_feed(ships, ship_instances):
@@ -203,18 +205,17 @@ def _native_feed(ships, ship_instances):
     _h.set_phaser_beams([SENTINEL])
     _h.set_tractor_beams([SENTINEL, SENTINEL])
     returned = []
-    feed = _h.combat_beam_feed
 
     def spy(*a, **k):
-        r = feed(*a, **k)
+        r = _h.combat_beam_feed(*a, **k)
         returned.append(r)
         return r
 
-    _h.combat_beam_feed = spy
-    try:
+    # The feed is native (render_feeds.h): it calls combat_beam_feed's C
+    # body, so the spy is interposed at the driver's hook point "beam.feed".
+    with pytest.MonkeyPatch.context() as mp:
+        driver_hooks.hook(mp, "beam.feed", spy)
         ok = nc.beam_feed(ships, ship_instances)
-    finally:
-        _h.combat_beam_feed = feed
     phasers, tractors = _beams("phaser"), _beams("tractor")
     if ok:
         # (n_phasers, n_tractors, {skip reason: count}).
@@ -390,7 +391,7 @@ def test_the_feed_counts_native_frames_and_skips(beam_scene, monkeypatch):
     import types
     from engine.core.tracked_instances import TrackedInstances
     bs = beam_scene
-    zero = dict.fromkeys(nc._BEAM_SKIPS, 0)
+    zero = dict.fromkeys(_h.combat_beam_skip_names(), 0)
     assert nc.beam_feed_counts() == {"native": 0, "skips": zero}
     assert type(bs.ship_instances) is TrackedInstances
     ok, *want = _native_feed(bs.ships, bs.ship_instances)
@@ -413,14 +414,113 @@ def test_the_feed_counts_native_frames_and_skips(beam_scene, monkeypatch):
     # ... and back to the TrackedInstances: its table is sent again.
     ok, phasers, tractors = _native_feed(bs.ships, bs.ship_instances)
     assert ok and (phasers, tractors) == want
-    # The switch off: native too.
-    monkeypatch.setattr(nc, "_switch", False)
-    ok, phasers, tractors = _native_feed(bs.ships, bs.ship_instances)
-    assert ok and (phasers, tractors) == want
+    # (The switch-off arm went with the switch, Stage 3b.)
     assert nc.beam_feed_counts() == {
-        "native": 5, "skips": dict(zero, ship_row=2, blocker=pairs)}
+        "native": 4, "skips": dict(zero, ship_row=2, blocker=pairs)}
     nc.reset()
     assert nc.beam_feed_counts() == {"native": 0, "skips": zero}
+
+
+# ── The native driver's statement order (CC-5; render_feeds.h THE BEAM FEED)
+
+def _own_resolve(monkeypatch, then=None):
+    """Spy the feed's part resolve (the C sweep since T20 slice 20-I3a) at its
+    interpose point "parts.resolve_stale": `then()` runs on
+    the beam feed's OWN call only (its C call-site counter has moved), and
+    the callouts the real resolve makes are not recorded (`inside`)."""
+    start = _h.test_part_resolve_sites()["beam_feed"]
+    real = _h.part_resolve_stale
+    inside = [False]
+
+    def spy(ships):
+        if _h.test_part_resolve_sites()["beam_feed"] > start and then:
+            then()
+        inside[0] = True
+        try:
+            return real(ships)
+        finally:
+            inside[0] = False
+    driver_hooks.hook(monkeypatch, "parts.resolve_stale", spy)
+    return inside
+
+
+def test_the_part_slots_are_resolved_before_the_view_is_read(beam_scene,
+                                                             monkeypatch):
+    """The view is read AFTER the feed's own resolve_stale_part_slots: a
+    viewed set that loses its Set row inside that call is the view the
+    frame reads (one "view_row" skip, nothing drawn)."""
+    from engine.systems import frames
+    bs = beam_scene
+    state = {"view": frames.viewing_set()}
+    monkeypatch.setattr(frames, "viewing_set", lambda: state["view"])
+
+    def lose_the_row():
+        state["view"] = object()        # a viewed set with no Set row
+    _own_resolve(monkeypatch, lose_the_row)
+    nc.reset_beam_feed_counts()
+    ok, phasers, tractors = _native_feed(bs.ships, bs.ship_instances)
+    assert ok
+    assert nc.beam_feed_counts()["skips"]["view_row"] == 1
+    assert (phasers, tractors) == ([], [])
+
+
+def test_the_callouts_run_in_the_python_order(beam_scene, monkeypatch):
+    """Each by-name callout of the beam feed, in beam_feed's order: the
+    resolve, the view, the cheat flag, the view read again (the table is
+    truthy) with no "view_offsets" key (the view was pre-set as sent), the
+    render origin, step_memo.active(), then the binding."""
+    from engine import dev_combat_cheats
+    from engine.core import step_memo
+    from engine.systems import frames
+    bs = beam_scene
+    log = []
+    inside = _own_resolve(monkeypatch, lambda: log.append("resolve"))
+
+    def spy(mod, name):
+        real = getattr(mod, name)
+
+        def wrapper(*a):
+            if not inside[0]:
+                log.append(name)
+            return real(*a)
+        monkeypatch.setattr(mod, name, wrapper)
+    spy(frames, "viewing_set")
+    spy(frames, "render_origin")
+    spy(frames, "view_offset")
+    spy(dev_combat_cheats, "disable_npc_shields_active")
+    spy(step_memo, "active")
+    sent = []
+
+    def feed(ships, ctx):
+        log.append("feed")
+        sent.append(dict(ctx))
+        return _h.combat_beam_feed(ships, ctx)
+    _h.combat_iids_forget()         # the table is sent: "iids" truthy
+    with pytest.MonkeyPatch.context() as mp:
+        driver_hooks.hook(mp, "beam.feed", feed)
+        assert nc.beam_feed(bs.ships, bs.ship_instances) is True
+    assert log == ["resolve", "viewing_set", "disable_npc_shields_active",
+                   "viewing_set", "render_origin", "active", "feed"], log
+    (ctx,) = sent
+    assert ctx["iids"] and "view_offsets" not in ctx, sorted(ctx)
+
+
+def test_a_raise_in_the_binding_leaves_the_beam_key_unsent(beam_scene):
+    """combat_beam_feed raising: the beam's sent key goes UNSENT (its table
+    is sent again next frame), the error propagates, and no frame counts."""
+    bs = beam_scene
+    nc.reset_beam_feed_counts()
+    assert nc.beam_feed(bs.ships, bs.ship_instances) is True
+    assert _h.test_iids_state()["beam_sent"] is not None, "premise: committed"
+
+    def boom(ships, ctx):
+        raise RuntimeError("boom")
+    with pytest.MonkeyPatch.context() as mp:
+        driver_hooks.hook(mp, "beam.feed", boom)
+        with pytest.raises(RuntimeError, match="boom"):
+            nc.beam_feed(bs.ships, bs.ship_instances)
+    assert _h.test_iids_state()["beam_sent"] is None
+    assert nc.beam_feed_counts()["native"] == 1
 
 
 # ── Render goldens (phase 6 follow-up 4) ────────────────────────────────────
@@ -432,6 +532,7 @@ def test_the_feed_counts_native_frames_and_skips(beam_scene, monkeypatch):
 # only on Mark's recorded ruling (tests/helpers/render_golden.py).
 
 from tests.helpers import render_golden  # noqa: E402
+from tests.helpers import ship_members
 
 
 def golden_beam_frame(ships, ship_instances):
@@ -485,11 +586,11 @@ def test_beam_scene_matches_the_golden(beam_scene):
             if ship.is_using_target_offset():
                 seen["manual_aim"] += 1
             for bank in _firing(sys_):
-                if bank._target is not None and \
-                        bank._target in bs.ship_instances:
-                    seen["shields_up_hit" if combat.shields_block(bank._target)
+                if _sm.get(bank, '_target') is not None and \
+                        _sm.get(bank, '_target') in bs.ship_instances:
+                    seen["shields_up_hit" if combat.shields_block(_sm.get(bank, '_target'))
                          else "shields_down_hit"] += 1
-            lock = ship.__dict__.get("_target_subsystem")
+            lock = ship_members.get(ship, "_target_subsystem", None)
             if (POSE_FROM <= scene.tick < POSE_TO and lock is not None
                     and lock.GetParentShip() is scene.ship(POSED)):
                 seen["posed_lock"] += 1
@@ -505,64 +606,13 @@ def test_beam_scene_matches_the_golden(beam_scene):
     _record_or_check("beam_scene", frames)
 
 
-def _python_drawn_ends(ships, ship_instances):
-    """Each firing phaser bank's end as the damage step's Python reference
-    picks its contact (host_loop._phaser_step_bank, beam_blockers): the
-    target's bubble entry or hull point, unless beam_blockers.first_blocker
-    finds something nearer -- then its bubble entry, else its point. In the
-    feed's order (ship, firing bank), RENDER space; and how many were
-    blocked, by tier. Every ship in one set (the scene's premise)."""
-    from engine import host_loop
-    from engine.appc import beam_blockers, combat
-    from engine.appc.math import TGPoint3
-    from engine.systems import frames
-    view = frames.viewing_set()
-    ends, tiers = [], {}
-    for ship in ships:
-        sys_ = ship.GetPhaserSystem()
-        if sys_ is None:
-            continue
-        for bank in _firing(sys_):
-            target = bank._target
-            if target is None:
-                continue
-            assert frames.containing_set(target) is \
-                frames.containing_set(ship), "premise: one set"
-            target_pos, _sub = host_loop._phaser_aim_point(ship, target)
-            emitter = bank._strip_emit_position(target_pos)
-            dx = target_pos.x - emitter.x
-            dy = target_pos.y - emitter.y
-            dz = target_pos.z - emitter.z
-            dist = (dx * dx + dy * dy + dz * dz) ** 0.5
-            assert dist > 1e-6
-            aim = TGPoint3(dx / dist, dy / dist, dz / dist)
-            impact, _n = combat._resolve_hit_point(
-                ship_instances=ship_instances, ship=target,
-                ray_origin=emitter, ray_direction=aim, max_dist=dist * 1.5,
-                fallback_point=target_pos)
-            bubble = (combat.shield_bubble_entry(target, emitter, aim,
-                                                 dist * 1.5)
-                      if combat.shields_block(target) else None)
-            b = beam_blockers.first_blocker(
-                ship, target, emitter, aim,
-                beam_blockers.contact_distance(emitter, impact, bubble),
-                ships, {}, ship_instances)
-            if b is None:
-                end = bubble if bubble is not None else impact
-            else:
-                end = b.bubble if b.bubble is not None else b.point
-                tiers[b.tier] = tiers.get(b.tier, 0) + 1
-            ends.append(frames.to_render(view, frames.containing_set(target),
-                                         end.x, end.y, end.z))
-    return ends, tiers
-
-
 def test_drawn_phaser_ends_where_the_damage_step_lands(beam_scene):
     """Spec 2026-11-11-beam-blocking §7 case 11, on REAL hull meshes: every
     frame of the golden scene, each drawn phaser pair (outer and inner) ends
     where the Python reference puts the damage contact, the blocker's when
     a ship is in the way."""
     from engine.appc.ship_iter import iter_ships
+    from tests.helpers import beam_vectors as bv
     from tests.host.test_native_k2_differential import OPS
     bs = beam_scene
     sc = bs.scene
@@ -570,11 +620,22 @@ def test_drawn_phaser_ends_where_the_damage_step_lands(beam_scene):
     manual = random.Random(MANUAL_SEED)
     blocked = {}
     checked = [0]
+    # Each frame's ends (render space) and blocks by tier are the Python
+    # reference's (the former host_loop._phaser_step_bank's contact: the
+    # target's bubble entry or hull point, unless beam_blockers.first_blocker
+    # found something nearer -- then its bubble entry, else its point),
+    # recorded from K2's frozen oracle and the frozen blockers in 92038ae6f
+    # at 31ce25623 as this test's case of
+    # tests/fixtures/k2_kernel_vectors.json.gz (tests/helpers/
+    # beam_vectors.py; the oracles are deleted: replay only).
+    stored = list(bv.unhex(bv.reference("k2_kernel", bv.case_name())))
+    log = []
 
     def frame(scene):
         _manual_aim_beat(scene, scene.tick - start, manual)
         ships = list(iter_ships())
-        ends, tiers = _python_drawn_ends(ships, bs.ship_instances)
+        ends, tiers = stored[len(log)]
+        log.append(None)
         assert nc.beam_feed(ships, bs.ship_instances) is True
         drawn = [beam_dict(r) for r in _h.phaser_beams_debug()]
         assert len(drawn) == 2 * len(ends)
@@ -589,6 +650,7 @@ def test_drawn_phaser_ends_where_the_damage_step_lands(beam_scene):
 
     nc.reset_beam_feed_counts()
     sc.run(OPS, 1, ticks=start + 300, before_tick=frame)
+    assert len(log) == len(stored)
     assert checked[0] > 0
     # Seeded: blockers met at a shield bubble AND on a real hull mesh.
     assert blocked.get("mesh", 0) > 0 and blocked.get("bubble", 0) > 0, \

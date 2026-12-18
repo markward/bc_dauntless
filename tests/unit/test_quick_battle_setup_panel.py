@@ -1002,3 +1002,20 @@ def test_wings_switch_rejects_unknown_arg(panel):
     assert not panel.dispatch_event("wings:maybe")
     assert not panel.dispatch_event("wings")
     assert panel.scenario.wings is True
+
+
+def test_instincts_switch_flips_scenario_and_payload(panel):
+    assert _setup(panel)["instincts"] is True
+    assert panel.dispatch_event("instincts:off")
+    assert panel.scenario.instincts is False
+    s = _setup(panel)
+    assert s["instincts"] is False and s["dirty"]
+    assert panel.current_plan().instincts is False
+    assert panel.dispatch_event("instincts:on")
+    assert panel.scenario.instincts is True and _setup(panel)["instincts"] is True
+
+
+def test_instincts_switch_rejects_unknown_arg(panel):
+    assert not panel.dispatch_event("instincts:maybe")
+    assert not panel.dispatch_event("instincts")
+    assert panel.scenario.instincts is True

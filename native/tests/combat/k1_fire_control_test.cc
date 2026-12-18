@@ -37,7 +37,7 @@ constexpr double kDt = 1.0 / 60.0;
 struct World {
     TransformStore store;
     Mirror m{store};
-    K1Kernel k{m};
+    K1Kernel k{m, true};  // traced: the tests read the walk's writes
     int64_t set = -1;
     int64_t next_id = 1;
     std::map<int64_t, std::string> names;
@@ -72,7 +72,7 @@ struct World {
         auto [i, g] = store.alloc();
         store.set_position(i, g, x, y, z);
         const int64_t h = m.register_row(Kind::Object, i, g, next_id++);
-        m.set_i(h, Field::has_real_is_dead, 1);
+        m.set_i(h, Field::is_damageable, 1);
         m.set_f(h, Field::_life_time, 1.0e9);
         m.set_ref(h, Field::_containing_set, set);
         names[h] = name;
@@ -82,14 +82,14 @@ struct World {
     int64_t ship(const std::string& name, double x = 0.0, double y = 0.0,
                  double z = 0.0) {
         const int64_t h = object(name, x, y, z);
-        m.set_i(h, Field::has_sensor_getter, 1);
-        m.set_i(h, Field::has_cloak_getter, 1);
+        m.set_i(h, Field::is_ship_class, 1);
         return h;
     }
+    // A cloak: only a ShipClass has one (is_ship_class).
     void cloak(int64_t obj) {
+        m.set_i(obj, Field::is_ship_class, 1);
         const int64_t c = m.register_row(Kind::Subsystem);
         m.set_i(c, Field::_cloak_state, 2);  // cloaked
-        m.set_i(obj, Field::has_cloak_getter, 1);
         m.set_ref(obj, Field::_cloaking_subsystem, c);
     }
     // A weapon system of `kind` (1 phaser, 2 pulse, 3 tractor, 4 torpedo) on
@@ -100,14 +100,13 @@ struct World {
         names[s] = name;
         m.set_i(s, Field::weapon_kind, kind);
         m.set_i(s, Field::_is_on, 1);
-        m.set_i(s, Field::has_parent_ship_getter, 1);
         m.set_ref(s, Field::_parent_ship, ship_h);
         m.set_f(s, Field::_max_condition, 100.0);
         m.set_f(s, Field::_condition, 100.0);
         m.set_f(s, Field::_disabled_percentage, 0.25);
         m.set_i(s, Field::_last_weapon_idx, -1);
         m.set_i(s, Field::_last_group_fired, -1);
-        m.set_f(s, Field::_last_system_fire_time, -1000.0);
+        if (kind == 4) m.set_f(s, Field::_last_system_fire_time, -1000.0);
         m.set_i(s, Field::_fire_held, 1);
         m.set_ids(s, Field::_target_list, targets);
         m.set_ref(s, Field::_held_target, targets.empty() ? -1 : targets.back());
@@ -133,7 +132,6 @@ struct World {
         const int64_t sk = m.get_i(sys, Field::weapon_kind);
         const int64_t kind = sk == 1 ? 5 : sk == 2 ? 6 : sk == 3 ? 7 : 8;
         m.set_i(b, Field::weapon_kind, kind);
-        m.set_i(b, Field::has_parent_ship_getter, 1);
         m.set_ref(b, Field::_parent_subsystem, sys);
         m.set_f(b, Field::_max_condition, 100.0);
         m.set_f(b, Field::_condition, 100.0);
@@ -142,17 +140,25 @@ struct World {
         m.set_fv(b, Field::_direction, {0.0, 1.0, 0.0});
         m.set_fv(b, Field::_up, {0.0, 0.0, 1.0});
         m.set_fv(b, Field::_right, {1.0, 0.0, 0.0});
-        m.set_f(b, Field::_charge_level, 5.0);
-        m.set_f(b, Field::_max_charge, 5.0);
-        m.set_f(b, Field::_min_firing_charge, 1.0);
-        m.set_f(b, Field::_normal_discharge_rate, 1.0);
-        m.set_i(b, Field::_power_setting, 1);
-        m.set_i(b, Field::module_ok, kind == 6 ? 1 : 0);
-        m.set_f(b, Field::launch_speed, 50.0);
-        m.set_f(b, Field::lifetime, 8.0);
-        m.set_i(b, Field::_num_ready, 1);
-        m.set_i(b, Field::_max_ready, 1);
-        m.set_f(b, Field::_last_fire_time, -1000.0);
+        // Its kind's fields only (a row is one kind: C runtime phase 2
+        // Task 11's weapon kind records).
+        if (kind != 8) {
+            m.set_f(b, Field::_charge_level, 5.0);
+            m.set_f(b, Field::_max_charge, 5.0);
+            m.set_f(b, Field::_min_firing_charge, 1.0);
+            m.set_f(b, Field::_normal_discharge_rate, 1.0);
+            m.set_i(b, Field::_power_setting, 1);
+        }
+        if (kind == 6) {
+            m.set_i(b, Field::module_ok, 1);
+            m.set_f(b, Field::launch_speed, 50.0);
+            m.set_f(b, Field::lifetime, 8.0);
+        }
+        if (kind == 8) {
+            m.set_i(b, Field::_num_ready, 1);
+            m.set_i(b, Field::_max_ready, 1);
+            m.set_f(b, Field::_last_fire_time, -1000.0);
+        }
         if (kind == 8) {  // its one slot loaded
             m.set_floats(b, Field::_reload_timers, {-1.0});
             m.set_floats(b, Field::_reload_advanced_at, {0.0});
@@ -166,6 +172,8 @@ struct World {
     int64_t prop(int64_t groups) {
         const int64_t p = m.register_row(Kind::Property);
         m.set_i(p, Field::_groups, groups);
+        m.set_i(p, Field::groups_ok, 1);
+        m.set_i(p, Field::chains_ok, 1);
         return p;
     }
 
@@ -404,7 +412,7 @@ TEST(K1, TargetWithNoRealIsDeadReadsAsDead) {
         World w;
         const int64_t ship = w.ship("ship");
         const int64_t planet = w.object("planet", 0.0, 50.0, 0.0);
-        w.m.set_i(planet, Field::has_real_is_dead, 0);
+        w.m.set_i(planet, Field::is_damageable, 0);
         const int64_t sys = w.system("sys", ship, kind, {planet});
         w.bank("b0", sys);
         w.k.begin_pump({ship}, kDt, 10.0, false, 0.0);
@@ -420,7 +428,7 @@ TEST(K1, TargetWithNoRealIsDeadReadsAsDead) {
     const int64_t ship = w.ship("ship");
     const int64_t t = w.object("t", 0.0, 50.0, 0.0);
     const int64_t planet = w.object("planet", 0.0, 60.0, 0.0);
-    w.m.set_i(planet, Field::has_real_is_dead, 0);
+    w.m.set_i(planet, Field::is_damageable, 0);
     const int64_t sys = w.system("sys", ship, 1, {planet, t});
     w.m.set_ref(sys, Field::_held_target, t);
     w.bank("b0", sys);
@@ -447,7 +455,7 @@ TEST(K1, TractorOnATargetWithNoRealIsDeadStops) {
     w.step();                                   // gripped
     w.k.end();
     ASSERT_EQ(w.m.get_i(beam, Field::_firing), 1);
-    w.m.set_i(planet, Field::has_real_is_dead, 0);
+    w.m.set_i(planet, Field::is_damageable, 0);
     w.k.begin_pump({ship}, kDt, 10.0, false, 0.0);
     w.step();
     EXPECT_EQ(w.m.get_i(sys, Field::_fire_held), 0);
@@ -657,6 +665,7 @@ TEST(K1, GroupWalkAdvancesOnDryGroup) {
     const int64_t b1 = w.bank("b1", sys);
     const int64_t sp = w.m.register_row(Kind::Property);
     w.m.set_id_lists(sp, Field::_firing_chains, {{1, 2}});
+    w.m.set_i(sp, Field::chains_ok, 1);
     w.m.set_ref(sys, Field::_property, sp);
     w.m.set_ref(b0, Field::_property, w.prop(1));  // group 1
     w.m.set_ref(b1, Field::_property, w.prop(2));  // group 2
@@ -868,13 +877,21 @@ TEST(K1, NoFireBeforeAnyWrite) {
     no_fire([](World& w, I ship, I, I, I) {
         w.m.set_i(ship, Field::has_posed_parts, 1);
     }, K1NoFire::PartStale);
+    // Stage 3e Task 3: a Property value the row could not hold (its ok
+    // flag 0, the row kept): a weapon's groups. (The system's chains_ok 0
+    // case went with its dead refusal, Task 5 slice 5G: no writer makes it.)
+    no_fire([](World& w, I, I, I, I b0) {
+        const int64_t bp = w.prop(1);
+        w.m.set_i(bp, Field::groups_ok, 0);
+        w.m.set_ref(b0, Field::_property, bp);
+    }, K1NoFire::PropertyValue);
     no_fire([](World& w, I, I t, I sys, I) {
         w.m.set_ids(sys, Field::_target_list, {t, kRefUnrepresentable});
     }, K1NoFire::StaleRow);
     // The FIRING ship with no real IsDead (a target with none reads as
     // dead: TargetWithNoRealIsDeadReadsAsDead).
     no_fire([](World& w, I ship, I, I, I) {
-        w.m.set_i(ship, Field::has_real_is_dead, 0);
+        w.m.set_i(ship, Field::is_damageable, 0);
     }, K1NoFire::StubOrUnplaced);
     {   // A ship with no row: none of its systems fires (counted once).
         World w;
@@ -934,6 +951,7 @@ TEST(K1, CountsAndKinds) {
     EXPECT_EQ(static_cast<int>(K1Kind::kCount), 1);
     EXPECT_STREQ(k1_no_fire_name(K1NoFire::Launch), "launch");
     EXPECT_STREQ(k1_no_fire_name(K1NoFire::IsDead), "is_dead");
+    EXPECT_STREQ(k1_no_fire_name(K1NoFire::PropertyValue), "property_value");
     World w;
     const int64_t ship = w.ship("ship");
     const int64_t t = w.object("t", 0.0, 50.0, 0.0);
@@ -1086,7 +1104,7 @@ TEST(K1, NoFireReasonsAreCounted) {
         w.m.set_i(ship, Field::has_posed_parts, 1);
     }, K1NoFire::PartStale);
     pump(1, [](World& w, I ship, I, I, I) {
-        w.m.set_i(ship, Field::has_real_is_dead, 0);   // the firing ship's
+        w.m.set_i(ship, Field::is_damageable, 0);   // the firing ship's
     }, K1NoFire::StubOrUnplaced);
     pump(1, [](World& w, I, I t, I sys, I) {
         w.m.set_ids(sys, Field::_target_list, {t, kRefUnrepresentable});

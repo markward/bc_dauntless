@@ -1,4 +1,4 @@
-"""_dispatch_ai resolves its handler through a per-type cache.
+"""The native walk resolves its handler kind through a per-type cache.
 
 The cache replaced an ordered isinstance chain, so two properties have to
 hold or AI nodes get dispatched to the wrong handler:

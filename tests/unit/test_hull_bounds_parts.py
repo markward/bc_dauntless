@@ -7,18 +7,22 @@ colliding and kept absorbing narrow-phase hits from empty space.
 import pytest
 
 from engine.appc import hull_bounds as hb
+from tests.helpers import hull_bounds_twins as twin
 from engine.appc import part_severance as ps
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
-class _Ship:
+class _Ship(ArtShip):
     """Minimal stand-in: hull_bounds only reads __dict__, the leaf and the
     world transform. A real ShipClass satisfies all three. Identity world
     transform, so body frame == world frame and a test can assert on
     hull_spheres_world without unwinding a rotation."""
 
     def __init__(self):
-        self._articulation_leaf = "birdofprey"
-        self._articulation_poses = {}
+        super().__init__()
+        art_members.set_leaf(self, "birdofprey")
+        art_members.put(self, poses={})
 
     def GetWorldLocation(self):
         from engine.appc.math import TGPoint3
@@ -46,11 +50,11 @@ def _pose(ship, deflection):
     fully-deflected (up/cold) pose at 1.0 -- what
     `articulation.part_transform_point` (via `pose_for_part`) reads."""
     from engine.appc import articulation, part_pose
-    ship._articulation_poses = {
+    art_members.put(ship, poses={
         p.GetName(): part_pose.interpolate(
             part_pose.IDENTITY, p.pose_for("cruise"), p.anchor, deflection)
         for p in articulation.rig_for("birdofprey")
-    }
+    })
 
 
 # A point deep inside the derived box for "birdofprey"'s "left wing" and
@@ -147,44 +151,30 @@ def test_a_boxed_but_INERT_part_is_not_tagged():
 def test_a_severed_parts_pieces_leave_hull_spheres_world(monkeypatch):
     ship = _Ship()
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05), (*BODY_PT, 0.05)]))
-    assert len(hb.hull_spheres_world(ship)) == 2
+    assert len(twin.hull_spheres_world(ship)) == 2
     monkeypatch.setattr(ps, "is_detached", lambda s, name: name == "left wing")
-    assert len(hb.hull_spheres_world(ship)) == 1, (
+    assert len(twin.hull_spheres_world(ship)) == 1, (
         "the severed wing's piece must stop colliding")
 
 
 def test_a_severed_parts_pieces_leave_hull_spheres_near(monkeypatch):
-    """hull_spheres_near is the one collisions.py and collision_avoidance.py
-    actually call, and it has its own body-frame fast path — so it needs its
+    """hull_spheres_near is the one the collisions.py fallback
+    actually calls, and it has its own body-frame fast path — so it needs its
     own assertion, not the world variant's."""
     from engine.appc.math import TGPoint3
     ship = _Ship()
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05), (*BODY_PT, 0.05)]))
     here = TGPoint3(0.0, 0.0, 0.0)
-    assert len(hb.hull_spheres_near(ship, here, 10.0)) == 2
+    assert len(twin.hull_spheres_near(ship, here, 10.0)) == 2
     monkeypatch.setattr(ps, "is_detached", lambda s, name: name == "left wing")
-    assert len(hb.hull_spheres_near(ship, here, 10.0)) == 1
-
-
-def test_bound_radius_still_counts_a_severed_part(monkeypatch):
-    """DELIBERATE. bound_radius is a gate that must ENCLOSE the pieces before
-    a caller expands into them; over-stating it is safe, under-stating it
-    lets a ship fly through geometry. Shrinking it on severance would also
-    mean invalidating its memo on every detach. Left conservative on purpose
-    — do not "fix" this."""
-    ship = _Ship()
-    hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05)]))
-    before = hb.bound_radius(ship)
-    assert before > 0.0
-    monkeypatch.setattr(ps, "is_detached", lambda s, name: True)
-    assert hb.bound_radius(ship) == pytest.approx(before)
+    assert len(twin.hull_spheres_near(ship, here, 10.0)) == 1
 
 
 def test_an_unrigged_ship_tags_nothing():
     """The overwhelming majority of hulls. A ship with no rig must take
     exactly the path it took before parts existed."""
     ship = _Ship()
-    ship._articulation_leaf = ""
+    art_members.set_leaf(ship, "")
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05)]))
     (_c, _r, part), = ship.__dict__["_hull_bound_spheres"]
     assert part is None
@@ -201,10 +191,10 @@ def test_a_wing_piece_moves_with_its_part_at_full_deflection():
     hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, 0.05)]))
 
     _pose(ship, 0.0)
-    (rest, _r) = hb.hull_spheres_world(ship)[0]
+    (rest, _r) = twin.hull_spheres_world(ship)[0]
 
     _pose(ship, 1.0)
-    (moved, _r2) = hb.hull_spheres_world(ship)[0]
+    (moved, _r2) = twin.hull_spheres_world(ship)[0]
 
     expected = articulation.part_transform_point(ship, WING_PT)
     assert (moved.x, moved.y, moved.z) != (rest.x, rest.y, rest.z)
@@ -219,9 +209,9 @@ def test_an_untagged_piece_never_moves():
     ship = _Ship()
     hb.cache_hull_bound_spheres(ship, _nif([(*BODY_PT, 0.05)]))
     _pose(ship, 0.0)
-    (rest, _r) = hb.hull_spheres_world(ship)[0]
+    (rest, _r) = twin.hull_spheres_world(ship)[0]
     _pose(ship, 1.0)
-    (same, _r2) = hb.hull_spheres_world(ship)[0]
+    (same, _r2) = twin.hull_spheres_world(ship)[0]
     assert (same.x, same.y, same.z) == (rest.x, rest.y, rest.z)
 
 
@@ -239,113 +229,12 @@ def test_hull_spheres_near_ACCEPTS_a_piece_at_its_MOVED_position():
 
     # A tight query centred on where the wing IS, too small to reach its rest
     # position. At identity world transform, body frame == world frame.
-    got = hb.hull_spheres_near(ship, TGPoint3(mx, my, mz), 0.01)
+    got = twin.hull_spheres_near(ship, TGPoint3(mx, my, mz), 0.01)
     assert len(got) == 1, "a moved piece must be found where it is drawn"
 
-    rest_only = hb.hull_spheres_near(ship, TGPoint3(*WING_PT), 0.01)
+    rest_only = twin.hull_spheres_near(ship, TGPoint3(*WING_PT), 0.01)
     assert rest_only == [], (
         "the piece's REST position must be empty once the wing has moved")
-
-
-# ── bound_radius must enclose a piece across its whole TRAVEL ───────────────
-#
-# A point deep inside the "left wing" box (and no other) chosen so that the
-# largest |centre| over the wing's 0->1 travel occurs in the MIDDLE of the
-# arc, not at either end: reach 0.6878 at rest, 0.6876 fully deflected, but
-# 0.6969 at deflection ~0.497. Derived, not guessed -- the hinge is
-# (-0.16, 0, 0.05) about +Y, so the piece sweeps a circle whose far point is
-# where its offset from the hinge lines up with the hinge's own offset from
-# the ship origin; this point is placed ~22 degrees of the 45-degree travel
-# short of that alignment. It exists to falsify a "max of the two endpoints"
-# bound, which understates it by 1.3%.
-WING_MID_TRAVEL_PT = (-0.65810, -0.20, 0.00642)
-
-# Radius used by the travel tests. Stated once: the assertions compare a
-# derived reach against bound_radius, and both carry this term.
-_PIECE_R = 0.05
-
-
-def _reach(centre, r=_PIECE_R):
-    """|centre| + r -- the same quantity bound_radius maximises."""
-    return (centre[0] ** 2 + centre[1] ** 2 + centre[2] ** 2) ** 0.5 + r
-
-
-def test_the_mid_travel_fixture_point_attributes_as_this_file_assumes():
-    """Same role as the guard at the top of this file. If the derived boxes
-    move, WING_MID_TRAVEL_PT stops being on the wing and the two tests below
-    would pass vacuously against an untagged piece."""
-    assert ps.part_for_point("birdofprey", WING_MID_TRAVEL_PT) == "left wing"
-
-
-def test_bound_radius_encloses_a_wing_piece_at_FULL_deflection():
-    """THE REGRESSION. bound_radius memoises max(|centre| + r) over REST
-    centres, but a tagged piece MOVES -- so once the wings deflect, a piece
-    can reach outside the very radius that gates it, and a pair whose wings
-    really do touch is gated out of collision entirely."""
-    ship = _Ship()
-    hb.cache_hull_bound_spheres(ship, _nif([(*WING_PT, _PIECE_R)]))
-    _pose(ship, 1.0)
-    (moved, r) = hb.hull_spheres_world(ship)[0]
-    moved_reach = _reach((moved.x, moved.y, moved.z), r)
-    assert hb.bound_radius(ship) >= moved_reach - 1e-9, (
-        "the gate must still enclose the wing once it has deflected")
-
-
-def test_bound_radius_encloses_a_wing_piece_at_EVERY_point_of_its_travel():
-    """Endpoints are not enough. A piece sweeps an arc, and the far point of
-    that arc can fall in the MIDDLE of the travel -- see
-    WING_MID_TRAVEL_PT's derivation. The oracle here is a fine sweep of the
-    real transform, deliberately not a second copy of the formula under
-    test."""
-    ship = _Ship()
-    hb.cache_hull_bound_spheres(ship, _nif([(*WING_MID_TRAVEL_PT, _PIECE_R)]))
-    gate = hb.bound_radius(ship)
-    worst = 0.0
-    for step in range(201):
-        _pose(ship, step / 200.0)
-        (c, r) = hb.hull_spheres_world(ship)[0]
-        worst = max(worst, _reach((c.x, c.y, c.z), r))
-    assert worst > _reach(WING_MID_TRAVEL_PT) + 1e-4, (
-        "fixture check: this point's arc must peak mid-travel, above rest")
-    assert gate >= worst - 1e-9, (
-        "the gate must enclose the piece everywhere in its travel, not just "
-        "at the two ends")
-
-
-def test_bound_radius_encloses_a_piece_through_INTERRUPTED_transitions(
-        monkeypatch):
-    """A transition can be interrupted at any point and restarted from where
-    the part is (spec 2026-09-25 §4.1), so the reachable set is not one arc
-    between two authored poses. Drive the real `tick_ship` through a run of
-    mid-swing state flips and check the gate encloses every position the
-    piece is actually drawn at."""
-    from engine.appc import articulation
-    ship = _Ship()
-    hb.cache_hull_bound_spheres(ship, _nif([(*WING_MID_TRAVEL_PT, _PIECE_R),
-                                            (*WING_PT, _PIECE_R)]))
-    gate = hb.bound_radius(ship)
-    state = {"s": "cruise"}
-    monkeypatch.setattr(articulation, "state_for", lambda _ship: state["s"])
-    ship._articulation_poses = {}
-    worst = 0.0
-    plan = ["cruise"] * 13 + ["red"] * 7 + ["warp"] * 5 + ["red"] * 11 + \
-        ["cruise"] * 30 + ["red"] * 3 + ["yellow"] * 40
-    for s in plan:
-        state["s"] = s
-        articulation.tick_ship(ship, 1.0 / 15.0)
-        for c, r in hb.hull_spheres_world(ship):
-            worst = max(worst, _reach((c.x, c.y, c.z), r))
-    assert worst > _reach(WING_PT) + 1e-4 or worst > _reach(
-        WING_MID_TRAVEL_PT) + 1e-4, "fixture check: the pieces must move"
-    assert gate >= worst - 1e-9
-
-
-def test_bound_radius_for_an_UNTAGGED_piece_is_the_old_arithmetic():
-    """The overwhelming majority of pieces, and every piece on an unrigged
-    hull. Travel awareness must not perturb them by so much as a float."""
-    ship = _Ship()
-    hb.cache_hull_bound_spheres(ship, _nif([(*BODY_PT, _PIECE_R)]))
-    assert hb.bound_radius(ship) == _reach(BODY_PT)
 
 
 # ── The tag the caller already holds ─────────────────────────────────────────
@@ -391,9 +280,9 @@ def test_the_sweeps_do_not_RE_DERIVE_the_tag_they_already_hold(monkeypatch):
     _pose(ship, 1.0)
     monkeypatch.setattr(_ps, "part_for_point", _boom)
 
-    (moved, _r) = hb.hull_spheres_world(ship)[0]
+    (moved, _r) = twin.hull_spheres_world(ship)[0]
     assert (moved.x, moved.y, moved.z) != WING_PT
 
     from engine.appc.math import TGPoint3
-    near = hb.hull_spheres_near(ship, TGPoint3(moved.x, moved.y, moved.z), 0.1)
+    near = twin.hull_spheres_near(ship, TGPoint3(moved.x, moved.y, moved.z), 0.1)
     assert len(near) == 1

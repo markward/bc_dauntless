@@ -34,8 +34,8 @@ from engine.ui.png_encoder import encode_png_rgba
 # Anchor source + output directories at the project root rather than CWD.
 # The native host (init_frame / dust_set_enabled / etc.) can chdir away from
 # the project root during startup, after which a CWD-relative path resolves
-# to nowhere and the silhouette silently disappears. weapon_icons.py and
-# damage_icons.py anchor the same way.
+# to nowhere and the silhouette silently disappears. weapon_icons.py
+# anchors the same way.
 _PROJECT_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..")
 )

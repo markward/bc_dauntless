@@ -6,6 +6,7 @@ native/tests/combat/k1_fire_control_test.cc's K1Launch.DumbFireIsDecidedNatively
 
 SDK Preprocessors.py:454-458 — dumb-fire path picks torp tubes facing
 the target by dot-product with CalculateRoughDirection() > 0."""
+from tests.helpers import sub_members as _sm
 import pytest
 
 from engine.appc.math import TGPoint3
@@ -46,6 +47,6 @@ def test_stop_firing_at_target_aliases_stop_firing():
     PhaserSystem.StopFiring resets _fire_held (the trigger-held flag) — we
     assert that path runs, confirming the alias is wired through."""
     p = PhaserSystem("P")
-    p._fire_held = True  # simulate firing
+    _sm.put(p, _fire_held=True)  # simulate firing
     p.StopFiringAtTarget(None)
-    assert p._fire_held is False
+    assert _sm.get(p, '_fire_held') is False

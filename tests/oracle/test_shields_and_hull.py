@@ -27,11 +27,10 @@ def test_s1_s7_facing_index_map(oracle, bearing, offset, face):
     aim point and cannot exercise the geometry; the rule itself is asserted
     on the chooser with the shot's entry point on each axis of the target,
     which faces +Y with +Z up."""
-    from engine.appc.combat import _shield_face_from_hit_point
-    from engine.appc.math import TGPoint3
+    from _dauntless_host import combat_test_shield_face, handle_of
     s = oracle(attacker="KessokHeavy", range_gu=57)
-    entry = TGPoint3(*offset)
-    assert _shield_face_from_hit_point(s.tgt, entry) == face, bearing
+    # THE FACE RULE, the C (damage.h shield_face) on the target's row.
+    assert combat_test_shield_face(handle_of(s.tgt), offset) == face, bearing
 
 
 # ── §5.2 absorption ramp ────────────────────────────────────────────────────────

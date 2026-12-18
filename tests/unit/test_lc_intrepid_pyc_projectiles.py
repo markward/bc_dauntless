@@ -8,6 +8,7 @@ Every assertion compares against the MOD MODULE'S OWN getters, never a
 literal: no value derived from mod content may be committed to this repo.
 Spec: docs/superpowers/specs/2026-10-15-pyc-only-mod-modules-design.md §7 T5.
 """
+from tests.helpers import sub_members as _sm
 import importlib
 import sys
 
@@ -20,6 +21,7 @@ from engine.appc.math import TGPoint3
 from engine.appc.properties import WeaponSystemProperty
 from engine.appc.subsystems import TorpedoSystem, TorpedoTube
 from tests.helpers.bc_assets import PROJECT_ROOT
+from tests.helpers import ship_members
 
 PACK = PROJECT_ROOT / "mods" / "LC Intrepid Pack"
 SCRIPTS = ["Tactical.Projectiles.ZZ_VoyPhoton",
@@ -47,22 +49,22 @@ def _armed_tube(script) -> TorpedoTube:
 
     ship = ShipClass_Create("Test")
     ship.SetWorldLocation(TGPoint3(0, 0, 0))
-    ship._target = None
-    ship._target_subsystem = None
+    _sm.put(ship, _target=None)
+    ship_members.put(ship, _target_subsystem=None)
 
     system = TorpedoSystem("Torpedoes")
     system.TurnOn()
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, script)
     system.SetProperty(prop)
-    system._parent_ship = ship
-    ship._torpedo_system = system
+    _sm.put(system, _parent_ship=ship)
+    ship_members.put(ship, _torpedo_system=system)
 
     tube = TorpedoTube("Forward Torpedo 1")
-    tube._reload_delay = 40.0
-    tube._immediate_delay = 0.25
-    tube._max_ready = 1
-    tube._num_ready = 1
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _immediate_delay=0.25)
+    _sm.put(tube, _max_ready=1)
+    _sm.put(tube, _num_ready=1)
     tube._resize_slots()
     system.AddChildSubsystem(tube)
     return tube
@@ -81,7 +83,7 @@ def test_the_mod_projectile_loads_from_its_pyc(name, capsys):
 
 @pytest.mark.parametrize("name", SCRIPTS)
 def test_its_ammo_type_comes_from_the_mod_module(name):
-    from engine.appc.ships import _resolve_torpedo_ammo
+    from _dauntless_host import ship_resolve_torpedo_ammo as _resolve_torpedo_ammo
 
     prop = WeaponSystemProperty("Torpedoes")
     prop.SetTorpedoScript(0, name)
@@ -99,7 +101,7 @@ def test_a_fired_torpedo_carries_the_mod_modules_values(name):
     assert len(projectiles._active) == 1
     torp = projectiles._active[0]
     mod = importlib.import_module(name)
-    assert torp._damage == float(mod.GetDamage())
-    assert torp._guidance_lifetime == float(mod.GetGuidanceLifetime())
-    assert torp._max_angular_accel == float(mod.GetMaxAngularAccel())
-    assert torp._ttl == float(mod.GetLifetime())
+    assert _sm.get(torp, '_damage') == float(mod.GetDamage())
+    assert _sm.get(torp, '_guidance_lifetime') == float(mod.GetGuidanceLifetime())
+    assert _sm.get(torp, '_max_angular_accel') == float(mod.GetMaxAngularAccel())
+    assert _sm.get(torp, '_ttl') == float(mod.GetLifetime())

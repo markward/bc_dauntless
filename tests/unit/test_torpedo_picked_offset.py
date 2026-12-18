@@ -13,7 +13,12 @@ the subsystem's part every tick.
 
 An unposed target's steer point is the old per-tick transform, byte for
 byte.
+
+The steer point is the kernel's (projectile_geometry.cc steer_point_native,
+through `combat_test_steer_point`; K3's frozen Python `_steer_point` until
+hygiene slice 2.6).
 """
+from tests.helpers import sub_members as _sm
 import importlib
 import math
 import random
@@ -23,12 +28,21 @@ import pytest
 
 import App
 
+from _dauntless_host import handle_of
+import _dauntless_host as _h
+
 from engine.appc import articulation
-from engine.appc import part_severance
-from engine.appc import projectiles
-from engine.appc import subsystems
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.projectiles import Torpedo
+from engine.systems import frames
+from tests.helpers import art_members
+from tests.helpers import mount_answers as ma
+
+# The deleted Python target-offset transform's answers, recorded (hygiene
+# slice 2.9): each `ma.*` question is the next answer of this test's case
+# of tests/fixtures/subsystem_mount_vectors.json.gz
+# (tests/helpers/mount_answers.py).
+_mount_answers = pytest.fixture(autouse=True)(ma.answers)
 
 
 def _load_hardpoint(ship, name):
@@ -67,8 +81,8 @@ def _wing_pick(bop, part="left wing", frac=(0.5, 0.5, 0.5)):
     no subsystem's mount."""
     lo, hi = articulation.part_boxes_for("birdofprey")[part]
     p = tuple(a + f * (b - a) for a, b, f in zip(lo, hi, frac))
-    assert articulation._live_part(bop, None, p, False, None) == part, p
-    assert part_severance.authored_mount_subsystem(bop, p) is None, p
+    assert art_members.live_part(bop, None, p, False, None) == part, p
+    assert _h.severance_authored_mount_subsystem(bop, p) is None, p
     return p
 
 
@@ -98,13 +112,28 @@ def _body_world(target, point):
 def _launch(target, offset):
     """What the tube's spawn does: target first, then the offset."""
     t = Torpedo()
-    t._target_ship = target
+    _sm.put(t, _target_ship=target)
     t.SetTargetOffset(offset)
     return t
 
 
-def _steer(t, target):
-    return projectiles._steer_point(t, target)
+def _steer(t, target, shift=None):
+    """The kernel's steer point for `t` at `target`, the shot's aim offset
+    attributed to the mount _h.severance_authored_mount_subsystem finds
+    there (as its first guided tick does), moved by `shift` (None: same
+    set)."""
+    # The step boundary's sweep: a posed target's part slots resolved, as
+    # every guided tick finds them.
+    _h.part_resolve_stale([target])
+    o = _sm.get(t, '_target_offset', None)
+    offset = mount = None
+    if isinstance(o, TGPoint3):
+        offset = (o.x, o.y, o.z)
+        mount = _h.severance_authored_mount_subsystem(target, offset)
+    got = _h.combat_test_steer_point(
+        handle_of(target), offset, -1 if mount is None else handle_of(mount),
+        shift or (0.0, 0.0, 0.0))
+    return TGPoint3(*got)
 
 
 def test_torpedo_at_pick_steers_to_body_point_all_flight(ships):
@@ -128,8 +157,7 @@ def test_torpedo_at_pick_steers_to_body_point_all_flight(ships):
     bop.SetScale(2.5)
     assert _hx(_steer(t, bop)) == _hx(_body_world(bop, p))
     # The one transform: target_offset_world gives the same point.
-    assert _hx(_steer(t, bop)) == _hx(subsystems.target_offset_world(
-        bop, TGPoint3(*p)))
+    assert _hx(_steer(t, bop)) == _hx(ma.offset(bop))
     assert "_baked_offset" not in vars(Torpedo)      # no bake to keep
 
 
@@ -142,9 +170,9 @@ def test_a_subsystem_lock_still_follows_the_wing(ships):
     at_launch = _steer(t, bop)
     articulation.force_pose(bop, None)
     got = _steer(t, bop)
-    assert t._mount_key[4] is cannon
-    assert _hx(got) == _hx(subsystems.target_offset_world(
-        bop, TGPoint3(off.x, off.y, off.z), cannon))
+    assert _h.severance_authored_mount_subsystem(
+        bop, (off.x, off.y, off.z)) is cannon
+    assert _hx(got) == _hx(ma.offset(bop, cannon))
     assert _hx(got) != _hx(at_launch)       # it followed the wing
 
 
@@ -175,7 +203,6 @@ def test_an_unposed_target_is_byte_identical(ships):
         off = TGPoint3(*o)
         t = _launch(g, off)
         shift = rng.choice((None, (0.0, 0.0, 0.0), (100.0, -5.0, 0.25)))
-        got = projectiles._steer_point(t, g, shift)
-        want = projectiles._shifted(
-            subsystems.target_offset_world(g, off, None), shift)
+        got = _steer(t, g, shift)
+        want = frames.shifted(ma.offset(g, None), shift)
         assert _hx(got) == _hx(want), (i, o)

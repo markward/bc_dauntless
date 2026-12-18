@@ -5,11 +5,14 @@ engine/appc/native_combat.py).
 Two things: every Object row carries its Python object's ``id()``
 (``py_id``), and in-flight torpedoes get rows in a TORPEDO TABLE kept in
 ``projectiles._active`` order -- added at append, dropped at remove, and
-rebuilt from Python after any other list mutation (the TorpedoScan sync).
+REORDERED after any other list mutation, keeping the rows of torpedoes
+still listed with every value they own (native App layer Stage 3c §3.2).
 
 Each test drives a field through its public API and reads the row back with
 ``combat_torp_dump``; floats compare by ``float.hex()``, never a tolerance.
 """
+from tests.helpers import sub_members as _sm
+from _dauntless_host import handle_of  # noqa: E402 (the native base's handle)
 import pytest
 
 import App
@@ -27,8 +30,10 @@ from engine.appc import native_combat as nc  # noqa: E402
 from engine.appc import projectiles  # noqa: E402
 from engine.appc.math import TGPoint3  # noqa: E402
 from engine.appc.projectiles import Torpedo  # noqa: E402
+from tests.helpers.rowless import forget_row  # noqa: E402
+from tests.helpers import answer_stream as ans  # noqa: E402
+from tests.helpers import obj_members  # noqa: E402
 
-ON = {"DAUNTLESS_NATIVE_COMBAT": "1"}
 
 
 @pytest.fixture(autouse=True)
@@ -43,10 +48,10 @@ def _switch():
 @pytest.fixture
 def on():
     """Native on, with a clean (rebuilt) torpedo table."""
-    nc.configure(ON)
-    assert nc.enabled()
-    nc.torpedo_table_rebuild(projectiles._active)
-    assert not nc._k3_dirty
+    nc.configure({})
+    assert nc._h.combat_live()
+    _h.torpedo_table_rebuild(projectiles._active)
+    assert not nc._h.torpedo_table_is_dirty()
 
 
 @pytest.fixture
@@ -63,6 +68,12 @@ def scene():
     App.g_kSetManager._sets.pop("K3MirrorSystem", None)
 
 
+@pytest.fixture(autouse=True)
+def _answers(request):
+    """The frozen visual record's recorded answers, one stream per test."""
+    yield from ans.stream(request, "torpedo_visual", "visual")
+
+
 def _hex(*xs):
     return tuple(float(x).hex() for x in xs)
 
@@ -74,7 +85,7 @@ def _vec(v):
 def _fire(source=None) -> Torpedo:
     t = Torpedo()
     if source is not None:
-        t._source_ship = source
+        _sm.put(t, _source_ship=source)
     projectiles.register(t)
     return t
 
@@ -96,12 +107,10 @@ def _active_rows():
 def test_py_id_matches_id():
     from engine.appc.ships import ShipClass
     before = ShipClass()           # registered with the switch off
-    nc.configure(ON)
+    nc.configure({})
     after = ShipClass()            # registered with it on
     for ship in (before, after):
-        assert _h.combat_dump(ship.__dict__["_nslot"])["py_id"] == id(ship)
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
+        assert _h.combat_dump(handle_of(ship))["py_id"] == id(ship)
 
 
 # ── Rows follow _active ──────────────────────────────────────────────────────
@@ -136,61 +145,91 @@ def test_remove_drops_row(on):
     lambda lst, ts: lst.reverse(),
     lambda lst, ts: lst.__delitem__(1),
 ], ids=["clear", "insert", "slice", "sort", "reverse", "del"])
-def test_dirty_table_rebuilds_from_python(on, mutate):
+def test_dirty_table_reorders_and_keeps_rows(on, mutate):
     torps = [_fire() for _ in range(3)]
+    handles = {id(t): t.__dict__["_k3_row"] for t in torps}
     mutate(projectiles._active, torps)
-    assert nc._k3_dirty
-    # A dirty table holds nothing a kernel could read in the wrong order.
-    assert _h.combat_torp_size() == 0
-    # Writes while dirty do not raise; the rebuild reads them from Python.
-    torps[1]._age = 2.5
-    nc.torpedo_table_rebuild(projectiles._active)
-    assert not nc._k3_dirty
+    assert nc._h.torpedo_table_is_dirty()
+    # A dirty table KEEPS its rows, with the values they own; nothing reads
+    # it before the reorder (torpedo_table_current, the feed).
+    assert _h.combat_torp_size() == 3
+    # A write while dirty reaches the torpedo's row.
+    _sm.put(torps[1], _age=2.5)
+    _h.torpedo_table_rebuild(projectiles._active)
+    assert not nc._h.torpedo_table_is_dirty()
     assert _order() == _active_rows()
     for t in projectiles._active:
-        assert _row(t)["age"].hex() == float(t._age).hex()
-    # A torpedo no longer in the list keeps no row.
+        if id(t) in handles:
+            assert t.__dict__["_k3_row"] == handles[id(t)]   # the row kept
+    # The dirty-time write is in its row (or, if it left the list, was
+    # handed back with it).
+    t1 = torps[1]
+    got = (_row(t1)["age"] if "_k3_row" in t1.__dict__
+           else _sm.get(t1, "_age"))    # the parked record
+    assert float(got).hex() == (2.5).hex()
+    # A torpedo no longer in the list keeps no row, and keeps its values.
     for t in torps:
         if t not in projectiles._active:
-            assert "_k3_row" not in t.__dict__ or \
-                t.__dict__["_k3_row"] not in _order()
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
+            assert "_k3_row" not in t.__dict__
+            # Its parked record (C runtime phase 2 Task 11c), no dict copy.
+            assert "_age" not in t.__dict__ and "_velocity" not in t.__dict__  # owned-guard: the record holds them
+            assert _sm.get(t, "_velocity") is not None
+
+
+def test_a_rowless_torpedo_moves_its_values_into_its_new_row(on):
+    """A torpedo launched while the table is dirty gets no row: its values
+    wait in its parked record (C runtime phase 2 Task 11c), and the rebuild
+    moves exactly those values into its new row."""
+    _fire()
+    _h.torpedo_table_mark_dirty()
+    t = Torpedo()
+    obj_members.put(t, _velocity=TGPoint3(0.0, 7.0, 0.0))
+    _sm.put(t, _age=1.5)
+    _sm.put(t, _last_target_vel=TGPoint3(0.25, -0.5, 0.125))
+    projectiles.register(t)
+    assert "_k3_row" not in t.__dict__
+    assert _sm.get(t, "_age") == 1.5     # the parked record
+    _h.torpedo_table_rebuild(projectiles._active)
+    d = _row(t)
+    assert d["age"].hex() == (1.5).hex()
+    assert _vec(d["vel"]) == _hex(0.0, 7.0, 0.0)
+    assert _vec(d["last_tvel"]) == _hex(0.25, -0.5, 0.125)
+    assert d["last_seen"] is None
+    for name in _h.torpedo_member_names():
+        assert name not in t.__dict__, name
 
 
 def test_append_twice_marks_dirty(on):
     t = _fire()
     projectiles._active.append(t)
-    assert nc._k3_dirty
-    nc.torpedo_table_rebuild(projectiles._active)
-    assert nc._k3_dirty                     # see the duplicate test below
-    assert _h.combat_torp_size() == 0
+    assert nc._h.torpedo_table_is_dirty()
+    _h.torpedo_table_rebuild(projectiles._active)
+    assert nc._h.torpedo_table_is_dirty()                     # see the duplicate test below
+    assert _h.combat_torp_size() == 1       # its row kept, unordered
 
 
 def test_duplicate_in_active_leaves_the_table_dirty(on):
-    """While a torpedo is in `_active` twice (Python's update_all advances
-    it twice a tick), the table cannot stand for the list: the rebuild
-    leaves it dirty and empty, so K3 hands the step to Python. Once one copy
-    is removed, the next rebuild succeeds."""
+    """While a torpedo is in `_active` twice, the table cannot stand for the
+    list: a rebuild without `dedupe` leaves it dirty, its rows (and their
+    values) untouched (K3's and the feed's rebuild dedupe instead). Once one
+    copy is removed, the next rebuild succeeds."""
     a, t = _fire(), _fire()
     projectiles._active.insert(0, t)        # [t, a, t]
-    nc.torpedo_table_rebuild(projectiles._active)
-    assert nc._k3_dirty
-    assert _h.combat_torp_size() == 0
-    assert "_k3_row" not in t.__dict__ and "_k3_row" not in a.__dict__
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
+    _h.torpedo_table_rebuild(projectiles._active)
+    assert nc._h.torpedo_table_is_dirty()
+    assert _h.combat_torp_size() == 2
+    assert "_k3_row" in t.__dict__ and "_k3_row" in a.__dict__
     projectiles._active.remove(t)           # [a, t]: one copy left
-    nc.torpedo_table_rebuild(projectiles._active)
-    assert not nc._k3_dirty
+    _h.torpedo_table_rebuild(projectiles._active)
+    assert not nc._h.torpedo_table_is_dirty()
     assert _order() == [a.__dict__["_k3_row"], t.__dict__["_k3_row"]]
 
 
 def test_mark_dirty_and_rebuild_are_public(on):
     a, b = _fire(), _fire()
-    nc.torpedo_table_mark_dirty()
-    assert nc._k3_dirty
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_mark_dirty()
+    assert nc._h.torpedo_table_is_dirty()
+    _h.torpedo_table_rebuild(projectiles._active)
     assert _order() == _active_rows()
 
 
@@ -210,8 +249,8 @@ def test_sdk_setters_push(on, scene):
     assert d["last_seen"] is None and d["last_tvel"] is None
     assert d["mount_sub"] == -1 and d["mount_attributed"] == 0
     # register joined the source's set: _source_ship and _containing_set.
-    assert d["source"] == ship.__dict__["_nslot"]
-    assert d["cset"] == kset.__dict__["_nslot"]
+    assert d["source"] == handle_of(ship)
+    assert d["cset"] == handle_of(kset)
 
     t.SetLifetime(12.5)
     t.SetGuidanceLifetime(3.0)
@@ -225,58 +264,56 @@ def test_sdk_setters_push(on, scene):
     t.SetTargetOffset(None)
     assert _row(t)["target_offset"] is None
 
-    t._target_ship = target
-    assert _row(t)["target"] == target.__dict__["_nslot"]
-    t._target_ship = object()
+    _sm.put(t, _target_ship=target)
+    assert _row(t)["target"] == handle_of(target)
+    _sm.put(t, _target_ship=object())
     assert _row(t)["target"] == nc.REF_UNREPRESENTABLE
-    t._target_ship = None
+    _sm.put(t, _target_ship=None)
     assert _row(t)["target"] == -1
 
-    t._source_ship = None
+    _sm.put(t, _source_ship=None)
     assert _row(t)["source"] == -1
-    t._source_ship = target
-    assert _row(t)["source"] == target.__dict__["_nslot"]
+    _sm.put(t, _source_ship=target)
+    assert _row(t)["source"] == handle_of(target)
 
     kset.RemoveObjectFromSet(t.GetName())
     assert _row(t)["cset"] == -1
 
-    t._velocity = TGPoint3(0.5, 7.25, -3.0)
+    obj_members.put(t, _velocity=TGPoint3(0.5, 7.25, -3.0))
     assert _vec(_row(t)["vel"]) == _hex(0.5, 7.25, -3.0)
 
-    t._last_seen_target_pos = TGPoint3(10.0, 20.0, 30.0)
-    t._last_target_vel = TGPoint3(-1.0, 0.0, 0.0625)
+    _sm.put(t, _last_seen_target_pos=TGPoint3(10.0, 20.0, 30.0))
+    _sm.put(t, _last_target_vel=TGPoint3(-1.0, 0.0, 0.0625))
     d = _row(t)
     assert _vec(d["last_seen"]) == _hex(10.0, 20.0, 30.0)
     assert _vec(d["last_tvel"]) == _hex(-1.0, 0.0, 0.0625)
-    t._last_seen_target_pos = None
-    t._last_target_vel = None
+    _sm.put(t, _last_seen_target_pos=None)
+    _sm.put(t, _last_target_vel=None)
     d = _row(t)
     assert d["last_seen"] is None and d["last_tvel"] is None
 
     # _mount_key: attributed only while its target IS the torpedo's target.
     from engine.appc.subsystems import ShipSubsystem
     sub = ShipSubsystem("K3Mount")
-    t._target_ship = target
-    t._mount_key = (target, 1.0, 2.0, 3.0, sub)
+    _sm.put(t, _target_ship=target)
+    _sm.put(t, _mount_key=(target, 1.0, 2.0, 3.0, sub))
     d = _row(t)
     assert d["mount_attributed"] == 1
-    assert d["mount_sub"] == sub.__dict__["_nslot"]
+    assert d["mount_sub"] == handle_of(sub)
     assert _vec(d["mount_offset"]) == _hex(1.0, 2.0, 3.0)
-    t._target_ship = ship
+    _sm.put(t, _target_ship=ship)
     assert _row(t)["mount_attributed"] == 0
-    t._target_ship = target
+    _sm.put(t, _target_ship=target)
     assert _row(t)["mount_attributed"] == 1
-    t._mount_key = (target, 1.0, 2.0, 3.0, None)
+    _sm.put(t, _mount_key=(target, 1.0, 2.0, 3.0, None))
     assert _row(t)["mount_sub"] == -1
-    t._mount_key = None
+    _sm.put(t, _mount_key=None)
     d = _row(t)
     assert d["mount_attributed"] == 0 and d["mount_sub"] == -1
 
-    t._age = 1.75
+    _sm.put(t, _age=1.75)
     assert _row(t)["age"].hex() == (1.75).hex()
 
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def _guided(scene):
@@ -287,9 +324,9 @@ def _guided(scene):
     kset.AddObjectToSet(target, "K3Guided")
     target.SetTranslateXYZ(0.0, 100.0, 50.0)
     t = Torpedo()
-    t._source_ship = ship
-    t._velocity = TGPoint3(0.0, 10.0, 0.0)
-    t._target_ship = target
+    _sm.put(t, _source_ship=ship)
+    obj_members.put(t, _velocity=TGPoint3(0.0, 10.0, 0.0))
+    _sm.put(t, _target_ship=target)
     t.SetTargetOffset(TGPoint3(0.5, 1.0, -0.25))
     projectiles.register(t)
     return t, target
@@ -300,51 +337,54 @@ def test_update_all_pushes_age_and_velocity(on, scene):
     _steer_point's `_velocity`, `_last_seen_target_pos`, `_last_target_vel`
     and `_mount_key` (a guided shot at a live, visible target)."""
     t, target = _guided(scene)
-    assert t._last_seen_target_pos is None and t._mount_key is None
+    assert _sm.get(t, '_last_seen_target_pos') is None and _sm.get(t, '_mount_key') is None
     projectiles.update_all(1.0 / 60.0, [])
     # _guide really ran: every writer below fired.
-    assert _hex(t._velocity.x, t._velocity.y, t._velocity.z) != \
+    assert _hex(_sm.get(t, '_velocity').x, _sm.get(t, '_velocity').y, _sm.get(t, '_velocity').z) != \
         _hex(0.0, 10.0, 0.0)
-    assert isinstance(t._last_seen_target_pos, TGPoint3)
-    assert isinstance(t._last_target_vel, TGPoint3)
-    assert t._mount_key is not None and t._mount_key[0] is target
+    assert isinstance(_sm.get(t, '_last_seen_target_pos'), TGPoint3)
+    assert isinstance(_sm.get(t, '_last_target_vel'), TGPoint3)
+    assert _sm.get(t, '_mount_key') is not None and _sm.get(t, '_mount_key')[0] is target
     d = _row(t)
-    assert d["age"].hex() == float(t._age).hex() != (0.0).hex()
-    assert _vec(d["vel"]) == _hex(t._velocity.x, t._velocity.y,
-                                  t._velocity.z)
-    p = t._last_seen_target_pos
+    assert d["age"].hex() == float(_sm.get(t, '_age')).hex() != (0.0).hex()
+    assert _vec(d["vel"]) == _hex(_sm.get(t, '_velocity').x, _sm.get(t, '_velocity').y,
+                                  _sm.get(t, '_velocity').z)
+    p = _sm.get(t, '_last_seen_target_pos')
     assert _vec(d["last_seen"]) == _hex(p.x, p.y, p.z)
-    v = t._last_target_vel
+    v = _sm.get(t, '_last_target_vel')
     assert _vec(d["last_tvel"]) == _hex(v.x, v.y, v.z)
     assert d["mount_attributed"] == 1
     assert _vec(d["mount_offset"]) == _hex(0.5, 1.0, -0.25)
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
 def test_dropped_target_row_reads_unrepresentable(on, scene):
-    """A target whose own row is dropped (it took the Python path) is still
+    """A target with no row of its own (row-less via forget_rows) is still
     the torpedo's target: the row reads -2, never None (which would fly the
     torpedo ballistic)."""
     t, target = _guided(scene)
-    assert _row(t)["target"] == target.__dict__["_nslot"]
-    nc._drop(target)
+    assert _row(t)["target"] == handle_of(target)
+    forget_row(target)
     assert _row(t)["target"] == nc.REF_UNREPRESENTABLE
-    nc.audit_mirror()
-    assert nc.audit_failures() == [], nc.audit_failures()
 
 
-def test_unrepresentable_value_flags_the_field(on):
+def test_an_owned_field_refuses_a_value_the_row_cannot_hold(on):
+    """Every torpedo field the kernel reads is the torpedo record's (C
+    runtime phase 2 Task 11c): a value the row cannot hold is refused at
+    the write, and the row keeps its value -- no "unrepresentable" bit is
+    set (a reference can always be named, -2 at worst). (The deleted
+    descriptors' `setter_refusals` count went with them.)"""
     t = _fire()
-    t._ttl = "not a number"
-    assert "_ttl" in _row(t)["unrepresentable"]
+    with pytest.raises(TypeError):
+        _sm.put(t, _ttl="not a number")
+    d = _row(t)
+    assert d["unrepresentable"] == [] and d["ttl"].hex() == (60.0).hex()
     t.SetLifetime(5)
     d = _row(t)
     assert d["unrepresentable"] == [] and d["ttl"].hex() == (5.0).hex()
-    t._last_seen_target_pos = (1.0, 2.0, 3.0)   # not None, not a TGPoint3
-    assert "_last_seen_target_pos" in _row(t)["unrepresentable"]
-    t._last_seen_target_pos = None
-    assert _row(t)["unrepresentable"] == []
+    with pytest.raises(TypeError):
+        _sm.put(t, _last_seen_target_pos=(1.0, 2.0, 3.0))   # not None, no TGPoint3
+    d = _row(t)
+    assert d["unrepresentable"] == [] and d["last_seen"] is None
 
 
 def test_no_baked_offset_field(on):
@@ -352,55 +392,27 @@ def test_no_baked_offset_field(on):
     with no launch-time bake, so neither the torpedo, its encoding nor the
     native table carries `_baked_offset` any more."""
     assert "_baked_offset" not in vars(Torpedo)
-    assert "_baked_offset" not in nc._TORP_FIELDS
-    assert "_baked_offset" not in dict(_h.combat_torp_field_names())
+    assert "_baked_offset" not in _h.torpedo_member_names()
+    # (The table's field-id names went with its field-id accessors, T20
+    # slice 20-G5b: the table dump names every field it holds.)
     assert "baked" not in _row(_fire())
 
 
 # ── Audit ────────────────────────────────────────────────────────────────────
 
-def test_audit_compares_torpedo_rows(on):
+def test_a_stray_dict_value_is_no_second_copy(on):
     a, b = _fire(), _fire()
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-    a.__dict__["_age"] = 9.0             # bypasses the descriptor
-    nc.audit_mirror()
-    assert ("Torpedo", "_age") in nc.audit_failures()
-    nc.audit_failures().clear()
-    a._age = 9.0
-    list.append(projectiles._active, Torpedo())   # bypasses the hook
-    nc.audit_mirror()
-    assert ("Torpedo", "order") in nc.audit_failures()
+    # Every member is the record's only copy (C runtime phase 2 Task 11c:
+    # the row IS the torpedo's record), so a stray dict value of a member's
+    # name is no second copy to disagree with.
+    a.__dict__["_age"] = 9.0  # owned-guard: a stray dict value nothing reads
+    a.__dict__["_ttl"] = 9.0  # owned-guard: a stray dict value nothing reads
+    assert _sm.get(a, "_age") == 0.0 and _sm.get(a, "_ttl") == 60.0
 
 
 def test_lead_accel_k_global_pushed(on):
     got = _h.combat_dump_globals()["LEAD_ACCEL_K"]
     assert float(got).hex() == float(projectiles._LEAD_ACCEL_K).hex()
-
-
-# ── Switch off ───────────────────────────────────────────────────────────────
-
-def test_switch_off_still_keeps_the_table():
-    """K3's torpedo table follows the MIRROR, not the switch (phase 6
-    follow-up 4): with =0 the mirror is live (fire control native only, M9)
-    and the native render feed draws from the table, so every torpedo gets
-    a row and its writes reach it -- K3 itself does not run."""
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
-    assert not nc.enabled() and nc.fire_control_native()
-    nc.torpedo_table_rebuild(projectiles._active)
-    before = _h.combat_torp_size()
-    t = _fire()
-    assert "_k3_row" in t.__dict__
-    assert _h.combat_torp_size() == before + 1
-    t._age = 1.0
-    t.SetLifetime(3.0)
-    t._velocity = TGPoint3(1.0, 0.0, 0.0)
-    row = _row(t)
-    assert row["age"] == 1.0 and row["ttl"] == 3.0
-    assert tuple(row["vel"]) == (1.0, 0.0, 0.0)
-    projectiles.expire(t)
-    assert "_k3_row" not in t.__dict__
-    assert _h.combat_torp_size() == before
 
 
 # ── The visual record (native torpedo feed, Task 2) ─────────────────────────
@@ -411,8 +423,12 @@ def TGColorA(r, g, b, a):
     return c
 
 
-def _col(c):
-    return _hex(*nc._color_tuple(c))
+def _col(key):
+    """The frozen colour rule's answer for the torpedo's `key` colour, by
+    hex (recorded in tests/fixtures/torpedo_visual_vectors.json.gz; the
+    rule, tests/helpers/oracle_torpedo_visual.py, deleted by hygiene slice
+    2.11)."""
+    return ans.want("colour " + key)
 
 
 def _make_photon(num_flares=4):
@@ -429,15 +445,12 @@ def _make_photon(num_flares=4):
 
 def _expect_visual(t, v):
     assert v is not None
-    assert v["core_texture"] == nc._resolve_game_texture(t._core_texture)
-    assert v["glow_texture"] == nc._resolve_game_texture(t._glow_texture)
-    assert v["flares_texture"] == nc._resolve_game_texture(
-        t._flares_texture)
-    for key, c in (("core_color", t._core_color), ("glow_color", t._glow_color),
-                   ("flares_color", t._flares_color),
-                   ("shell_color", t._shell_color),
-                   ("bolt_core_color", t._bolt_core_color)):
-        assert _hex(*v[key]) == _col(c), key
+    for key in ("core_texture", "glow_texture", "flares_texture"):
+        # The frozen resolve's path (the game root recorded as <game>).
+        ans.hold(key, v[key])
+    for key in ("core_color", "glow_color", "flares_color", "shell_color",
+                "bolt_core_color"):
+        assert _hex(*v[key]) == _col(key), key
     for key, attr in (("core_size_a", "_core_size_a"),
                       ("core_size_b", "_core_size_b"),
                       ("glow_size_a", "_glow_size_a"),
@@ -474,11 +487,15 @@ def test_a_created_torpedo_carries_its_visual_record(on):
 
 
 def test_a_torpedo_with_no_model_carries_the_default_record(on):
-    """Torpedo.__init__'s defaults make DEFAULT_TORPEDO_VISUAL, which is
-    what _torp_visual_record reads from them; it is pushed at row-add."""
+    """Torpedo.__init__'s defaults make the bare torpedo's record (C,
+    torpedo_default_visual; the frozen DEFAULT_TORPEDO_VISUAL), which is
+    what the record reads from them; it is pushed at row-add."""
     t = _fire()
-    assert t.__dict__["_vis_native"] == nc.DEFAULT_TORPEDO_VISUAL
-    assert nc._torp_visual_record(Torpedo()) == nc.DEFAULT_TORPEDO_VISUAL
+    default = _h.torpedo_default_visual()
+    ans.hold("the default", default)
+    assert t.__dict__["_vis_native"] == default
+    assert _h.test_torpedo_visual_record(Torpedo()) == default
+    ans.hold("the bare record", _h.test_torpedo_visual_record(Torpedo()))
     _expect_visual(t, _row(t)["visual"])
 
 
@@ -488,8 +505,14 @@ def test_a_rebuilt_table_keeps_visual_records(on):
     projectiles.register(b)
     c = _fire()
     old = [t.__dict__["_k3_row"] for t in (a, b, c)]
-    nc.torpedo_table_mark_dirty()
-    nc.torpedo_table_rebuild(projectiles._active)
+    _h.torpedo_table_mark_dirty()
+    _h.torpedo_table_rebuild(projectiles._active)
+    assert [t.__dict__["_k3_row"] for t in (a, b, c)] == old   # rows kept
+    _expect_visual(a, _row(a)["visual"])
+    _expect_visual(b, _row(b)["visual"])
+    # A full clear (go-live, reset): new rows, the records pushed again.
+    nc.torpedo_table_clear()
+    _h.torpedo_table_rebuild(projectiles._active)
     assert [t.__dict__["_k3_row"] for t in (a, b, c)] != old   # new handles
     _expect_visual(a, _row(a)["visual"])
     _expect_visual(b, _row(b)["visual"])
@@ -512,16 +535,17 @@ def test_a_disruptor_record_has_empty_textures(on):
 
 # ── Task 3 follow-ups: the record's lifetime and its audit ──────────────────
 
-def test_a_model_made_with_the_switch_off_is_recorded_for_a_switch_on_in_flight():
-    """Controller ruling: `_vis_native` is cached at Create*Model whatever
-    the switch, so turning native on with the torpedo in flight finds it."""
-    nc.configure({"DAUNTLESS_NATIVE_COMBAT": "0"})
+def test_a_model_made_before_the_mirror_is_live_is_recorded_in_flight():
+    """Controller ruling: `_vis_native` is cached at Create*Model whether or
+    not the mirror is live, so a torpedo made before configure() (the
+    host's mission load) finds it once the mirror goes live in flight."""
+    nc.reset()
     t = _make_photon()
     projectiles.register(t)
     assert "_vis_native" in t.__dict__
     assert "_k3_row" not in t.__dict__
-    nc.configure(ON)
-    nc.torpedo_table_rebuild(projectiles._active)
+    nc.configure({})
+    _h.torpedo_table_rebuild(projectiles._active)
     _expect_visual(t, _row(t)["visual"])
 
 
@@ -537,28 +561,26 @@ def test_a_visual_the_binding_cannot_cast_leaves_no_record(on):
     assert _row(t)["visual"] is None
 
 
-def test_audit_compares_the_visual_record(on):
+def test_a_visual_written_after_create_is_not_honoured(on):
     a = _make_photon()
     projectiles.register(a)
     b = _fire()                           # no model: the default record
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
+    before = _row(a)["visual"]
+    assert before is not None
     a._glow_size_a = 9.0                  # after Create: not honoured
-    nc.audit_mirror()
-    assert ("Torpedo", "visual") in nc.audit_failures()
-    nc.audit_failures().clear()
-    a._glow_size_a = 3.0
-    nc.audit_mirror()
-    assert nc.audit_failures() == []
-    assert b.__dict__.get("_vis_native") == nc.DEFAULT_TORPEDO_VISUAL
+    assert _row(a)["visual"] == before
+    assert b.__dict__.get("_vis_native") == _h.torpedo_default_visual()
 
 
 def test_a_model_whose_record_cannot_be_read_clears_the_row(
         on, monkeypatch):
-    """A Create*Model whose record `_torp_visual_record` cannot read (here a
-    texture that does not resolve) leaves `t` with no record, and the row
-    must not keep the default it held: it is cleared, so the feed skips the
-    torpedo ("no_visual") rather than draw a stale record."""
+    """A Create*Model whose record cannot be read (here a texture that does
+    not resolve: engine.paths.game_asset raises, called by name from the C
+    record, torpedoes_native.cc THE VISUAL RECORD) leaves `t` with no
+    record, and the row must not keep the default it held: it is cleared,
+    so the feed skips the torpedo ("no_visual") rather than draw a stale
+    record."""
+    from engine import paths
 
     def unresolvable(path):
         raise OSError("no such texture: %r" % path)
@@ -566,7 +588,7 @@ def test_a_model_whose_record_cannot_be_read_clears_the_row(
     t = Torpedo()
     projectiles.register(t)
     assert _row(t)["visual"] is not None          # the default record
-    monkeypatch.setattr(nc, "_resolve_game_texture", unresolvable)
+    monkeypatch.setattr(paths, "game_asset", unresolvable)
     t.CreateTorpedoModel("a.tga", None, 1, 2, "b.tga", None, 7, 5, 1,
                          "c.tga", None, 2, 0.5, 0.25)
     assert "_vis_native" not in t.__dict__
@@ -581,4 +603,4 @@ def test_a_plain_active_list_leaves_the_table_dirty_after_the_feed(
     _fire()
     monkeypatch.setattr(projectiles, "_active", list(projectiles._active))
     assert nc.torpedo_feed({}, {}, None) is True
-    assert nc._k3_dirty
+    assert nc._h.torpedo_table_is_dirty()

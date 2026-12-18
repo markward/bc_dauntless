@@ -46,7 +46,7 @@ struct ModelBuildContext {
     /// checkerboard, silently. For geometry-only builds (probe_smoothing).
     bool                                skip_texture_decode = false;
     /// Interior sibling-map lookup policy (spec 2026-10-08-bridge-emitters
-    /// §9.2/§9.3): when true, a sibling `_rough`/`_metal`/`_normal` probe is
+    /// §9.2/§9.3): when true, a sibling `_orm`/`_normal` probe is
     /// restricted to EITHER `sibling_overlay_dirs` (when the resolved albedo
     /// lives in the stock dir -- the last entry of texture_search_paths) OR
     /// just the albedo's own directory (otherwise); an empty resulting list
@@ -64,7 +64,21 @@ struct ModelBuildContext {
     /// and otherwise discards it; compose_officer_model needs it to tell a
     /// body's uniform slot from its skin slot. nullptr -> not recorded.
     std::vector<std::string>*           out_texture_sources = nullptr;
+    /// A developer reload (AssetCache::reload) of an interior model: the model
+    /// this build replaces. A texture file that is found but does not decode
+    /// takes the previous model's texture for that file (Texture::share, by
+    /// Model::texture_files) instead of the fallback. nullptr -> a plain load.
+    const Model*                        previous = nullptr;
+    /// Optional sink: the name of each texture file that was found on disk
+    /// but did not decode (albedos and the interior sibling maps; kept or
+    /// not). nullptr -> not recorded.
+    std::vector<std::string>*           failed_files = nullptr;
 };
+
+/// Model::texture_files key for a decoded file: its resolved path, marked
+/// when the blue channel was rebuilt for a normal map (a `_normal` file can
+/// be both a NiImage and a sibling, and only the sibling is rebuilt).
+std::string texture_file_key(const std::filesystem::path& file, bool reconstructed_z);
 
 class ModelBuildError : public std::runtime_error {
 public:
@@ -88,11 +102,11 @@ bool filename_is_emissive(std::string_view fname);
 /// resolve to the SAME normal map — matching sibling_specular_filename.
 std::string sibling_normal_filename(std::string_view fname);
 
-/// Given a texture filename and a sibling suffix (e.g. "_rough", "_metal",
-/// "_normal"), produce the sibling map's filename: strips a trailing "_glow"
+/// Given a texture filename and a sibling suffix (e.g. "_orm", "_normal"),
+/// produce the sibling map's filename: strips a trailing "_glow"
 /// (case-insensitive) from the stem, then appends `suffix` before the
 /// extension. `sibling_normal_filename` is sibling_map_filename(fname,
-/// "_normal"); shared by the bridge PBR roughness/metalness siblings.
+/// "_normal"); shared by the bridge PBR `_orm` sibling.
 std::string sibling_map_filename(std::string_view fname, std::string_view suffix);
 
 Model build_model(const nif::File& f, const ModelBuildContext& ctx);

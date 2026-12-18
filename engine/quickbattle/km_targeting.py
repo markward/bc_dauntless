@@ -58,7 +58,6 @@ from typing import Optional
 _log = logging.getLogger(__name__)
 
 LISTED_TARGET_PRIORITY = 2.0      # E6M1.py:597, the escort target
-PROTECTED_TARGET_PRIORITY = LISTED_TARGET_PRIORITY   # phase 1's name
 OTHER_TARGET_PRIORITY = 1.0       # E6M1.py:596, the player
 
 QB_MODULE = "QuickBattle.QuickBattle"

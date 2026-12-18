@@ -1,6 +1,7 @@
-// first_blocker (beam_block.h): engine/appc/beam_blockers.py's
-// first_blocker, statement by statement. Each block quotes the Python line
-// it stands for; keep the two in step.
+// first_blocker (beam_block.h): the deleted Python beam_blockers'
+// first_blocker, statement by statement (its runs are recorded in
+// tests/fixtures/beam_blocker_vectors.json.gz). Each block quotes the Python
+// line it stands for.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif
@@ -70,13 +71,11 @@ std::optional<Vec3> view_offset(const BeamBlockInputs& in, int64_t set) {
 }
 
 // combat.shields_block(c) for a candidate: beam_feed's feed_shields_block
-// rule. No real GetShields: the stub chain answers False. A non-ShipClass
-// with a real one has no port.
+// rule. Not a ShipClass: its GetShields is the stub, whose chain answers
+// False.
 bool candidate_shields_block(const BeamBlockInputs& in, int64_t c) {
     const ObjectRow& r = row(in.m, c, "candidate");
-    if (!r.has_real_get_shields) return false;
-    if (!r.is_ship_class)
-        need_python("a non-ShipClass candidate with a real GetShields");
+    if (!r.is_ship_class) return false;
     return shields_block(in.m, c, in.npc_shields_off, in.player);
 }
 
@@ -117,19 +116,15 @@ std::optional<BeamBlocker> walk(const BeamBlockInputs& in, int64_t shooter,
         // if c is shooter or c is target: continue
         if (c == shooter || c == target) continue;
         const ObjectRow& r = row(m, c, "candidate");
-        // A class overriding what the walk reads from the mirror: Python's,
-        // from its first call (IsDead) on.
-        if (in.python_candidates && in.python_candidates->count(c))
-            need_python("a candidate whose class overrides a mirrored read");
         // if hasattr(c, "IsDead") and c.IsDead(): continue
-        // (a stub IsDead records telemetry: Python's)
-        if (!r.has_real_is_dead) need_python("a candidate with no real IsDead");
+        // (a stub IsDead records telemetry: Python's; is_damageable 0)
+        if (!r.is_damageable) need_python("a candidate with no real IsDead");
         if (r._dead) continue;
         // if c.IsHidden(): continue
         if (r._hidden) continue;
         // if frames.containing_set(c) is not shooter_set: continue
         if (containing_set(m, r) != shooter_set) continue;
-        // bound = combat.bubble_bound_radius(c)
+        // bound = bubble_bound_radius(c)
         const double bound = bubble_bound_radius(m, c);
         // if not _in_reach(c, emitter, aim_unit, contact_dist, bound): continue
         if (!in_reach(world_location(m, r), emitter, aim_unit, contact_dist,
@@ -138,6 +133,8 @@ std::optional<BeamBlocker> walk(const BeamBlockInputs& in, int64_t shooter,
         // b = None
         // if combat.shields_block(c):
         //     b = combat.shield_bubble_entry(c, emitter, aim_unit, contact_dist)
+        // (that Python is deleted too: beam_geometry.h shield_bubble_entry,
+        // its test twin tests/helpers/combat_geometry_twins.py)
         std::optional<Vec3> b;
         if (candidate_shields_block(in, c))
             b = shield_bubble_entry(m, c, emitter, aim_unit, contact_dist);

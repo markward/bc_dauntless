@@ -2,7 +2,8 @@ import json
 import App
 from engine.appc.ships import ShipClass
 from engine.appc.perception import Contact
-from tests.helpers.native_off import native_switch_zero  # noqa: F401
+from tests.helpers.native_push import setattr_pushed
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 
 def _listed(*ships):
@@ -471,8 +472,7 @@ def test_destroyed_ship_excluded_from_target_list():
         _set_current_game(None)
 
 
-def test_view_does_not_re_derive_detectability(monkeypatch,
-                                               native_switch_zero):
+def test_view_does_not_re_derive_detectability(monkeypatch):
     """The record is the frame's answer; the view does not second-guess it.
 
     Cloaking a ship without re-pushing must NOT change the listing — the next
@@ -491,10 +491,10 @@ def test_view_does_not_re_derive_detectability(monkeypatch,
     VIEW's non-duplication, not the cloak rule; the flag just restores a
     detectability change for it to not-re-derive.
     """
-    # The monkeypatched flag is a Python-only double (the native globals are
-    # pushed, not read at use): DAUNTLESS_NATIVE_COMBAT=0 (native_switch_zero).
+    # The native globals are pushed, not read at use: the flag is set and
+    # sent (tests/helpers/native_push.py).
     import engine.appc.sensor_detection as sd
-    monkeypatch.setattr(sd, "ENHANCED_SENSOR_CONTEST", False)
+    setattr_pushed(monkeypatch, sd, "ENHANCED_SENSOR_CONTEST", False)
     from engine.ui.target_list_view import (
         TargetListView, reconcile_subsystem_lock)
     from engine.appc.sets import SetClass
@@ -556,7 +556,7 @@ def test_destroyed_ship_lingers_in_list_then_drops_after_removal():
         assert "Doomed" in [r["name"] for r in state["rows"]]   # listed as a wreck
 
         # Run out the throes -> hulk -> no longer a wreck (V7: same sample).
-        ship_death.advance(ship_death.MAX_THROES_DURATION)
+        ship_death.advance(MAX_THROES_DURATION)
         assert ship_death.is_targetable_wreck(wreck) is False
         _pump(target_menu, player)
         state2 = json.loads(view.render_payload()[len("setTargetList("):-2])
@@ -736,3 +736,22 @@ def test_row_carries_marker():
         target_markers.clear()
         from engine.core.game import _set_current_game
         _set_current_game(None)
+
+
+def test_hull_and_shield_readouts_keep_their_answers_without_the_catch_all(
+        monkeypatch):
+    """Stage 4d (R1): the target list's readouts give what TGObject's
+    catch-all gave once it is gone. A ship with no hull and a planet read
+    hull 0% (the catch-all's stub hull coerced to 0; the old docstring
+    said 100); a planet reads shields 0% yet has_shields True (its stub
+    generator answered HasShields() truthy). Kept as they were: whether a
+    planet should show these bars is a separate decision."""
+    from engine.appc.planet import Planet
+    from engine.ui.target_list_view import (
+        _query_has_shields, _query_hull_percentage, _query_shield_percentage)
+    ship = ShipClass()                          # no hull, no shields yet
+    planet = Planet(90.0, "planet.nif")
+    assert (_query_hull_percentage(ship), _query_shield_percentage(ship),
+            _query_has_shields(ship)) == (0, 0, False)
+    assert (_query_hull_percentage(planet), _query_shield_percentage(planet),
+            _query_has_shields(planet)) == (0, 0, True)

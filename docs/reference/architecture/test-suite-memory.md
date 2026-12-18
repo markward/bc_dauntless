@@ -84,8 +84,8 @@ The swap teardown resets about 30 registries. The per-test reset in
 After it, 9 ships survive the k0 file instead of 90: the last test's own,
 held by the current set manager, which the conftest leaves alone on purpose.
 
-A side effect, also fixed: now that ships die, their `weakref.finalize`
-callbacks queue native-mirror frees at whatever moment the cyclic GC
+A side effect, also fixed: now that ships die, their row tokens (then
+`weakref.finalize` callbacks) record native-mirror frees at whatever moment the cyclic GC
 chooses, sometimes inside a later test.
 `test_native_k3_dispatch::test_switch_off_unchanged_calls` assumed that queue
 was empty (true only while nothing died). It now drains first and holds the
@@ -155,11 +155,33 @@ in `tests/conftest.py` disarms and thaws before and after every test, so a
 test that arms and fails early cannot leave the run frozen. The suite's RSS
 budget above is unaffected.
 
-In the game, a load-time object that turns into cyclic garbage mid-mission
-is not collected while frozen: it is reclaimed (and its `weakref.finalize`
-native-mirror free queued) at the next teardown's thaw. Refcount frees still
-happen and objects made after the freeze collect normally, so the growth is
-bounded by the load-time heap.
+While armed it also **refreezes** right after an automatic full (gen-2)
+pass (Stage 6b, 2026-11-17): a `gc.callbacks` hook that `arm()` installs
+and `disarm()` removes only flags the pass, and the next `service()` runs
+`gc.collect(1); gc.freeze()` when a load freeze is in force, no load request
+is pending, an AI tree was built since the last freeze, `gc.get_count()[2]
+== 0`, and fewer than `REFREEZE_CAP` (8) refreezes ran since the load. The
+per-test reset's `disarm(); thaw()` therefore also leaves `gc.callbacks` as
+it found it; a test that arms must end the same way (see
+`tests/unit/test_gc_freeze.py`'s `armed` fixture).
+`tests/helpers/event_bus_diff.py` freezes on its own only when
+`gc.get_freeze_count() == 0`, which an unarmed suite keeps true. The frame
+profiler's report prints `gc refreeze: passes N, refrozen M, skipped K
+(reason k)` (`gc_freeze.counts()`, since the last thaw), so a capture shows
+whether refreezes fire.
+
+In the game, an object alive at the last freeze (the load's or a refreeze)
+that turns into cyclic garbage mid-mission is not collected while frozen: it
+is reclaimed (and its row token's native-mirror free recorded; Stage 7e, before it a `weakref.finalize`) at the
+next teardown's thaw. With refreezes that includes ships born after the load
+that die later, as load-time ships already were, and a ship swept in the
+frame of a refreeze: the refreeze runs after the SetDeleteMe sweep and before
+`sim.reconcile`, so `session.ship_instances` and `slot_bindings` still hold
+it and it is frozen already dead. Refcount frees still happen
+(a replaced AI tree is released by refcount, so a refreeze does not pin it)
+and objects made after the last freeze collect normally, so the growth is
+bounded by the load-time heap plus what was alive at each of at most
+`REFREEZE_CAP` refreezes.
 
 ## History: the original >100 GB OOM (2026-06)
 

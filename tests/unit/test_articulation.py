@@ -7,11 +7,16 @@ signal drives a ship's state, the rest-pose identity, and the geometry claim
 the pivots were derived from. The easing lives in test_articulation_states.py
 with the rest of the four-state model.
 """
+import _dauntless_host as _h
+from tests.helpers import sub_members as _sm
 import math
 
 import pytest
 
 from engine.appc import articulation, part_pose
+from tests.helpers.articulation_stage import rig_store  # noqa: F401
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 
 # ── The rig itself ───────────────────────────────────────────────────────────
@@ -70,58 +75,43 @@ def test_hinge_axis_is_fore_aft():
 # ── Which signal drives a ship (OQ-11) ─────────────────────────────
 #
 # The 0..1 `deflection_target` / `deflection_target_for` pair these tests used
-# to drive is GONE: the four-state model replaced it, and nothing outside this
-# file had called either since. The live question is `state_for`, whose main
-# cases live in test_articulation_states.py; the EDGE cases below moved here
-# with the deletion rather than being dropped with it.
+# to drive is GONE: the four-state model replaced it. The state rule is the
+# native articulation step's (the Python `state_for` went with `tick_ship`
+# in native App layer Stage 3e Task 11); its main cases live in
+# test_articulation_states.py, the EDGE cases below. (A ship with no
+# GetTarget accessor is not a case any more: every ship the native step
+# reads is a registered ShipClass row.)
 
-class _Sig:
-    """A ship for the signal test: an alert level and a target, nothing else."""
-
-    def __init__(self, alert=None, target=None):
-        from engine.appc.ships import ShipClass
-        self._alert = ShipClass.RED_ALERT if alert is None else alert
-        self._target = target
-
-    def GetAlertLevel(self):
-        return self._alert
-
-    def GetTarget(self):
-        return self._target
+_SIG_LEAF = "sigrig"
 
 
-def _no_player(monkeypatch):
+@pytest.fixture
+def npc(rig_store):
+    from tests.helpers.articulation_stage import rigged_ship, state_rig
+    rig_store(_SIG_LEAF, (state_rig(),))
+    return rigged_ship(_SIG_LEAF, "NPC")
+
+
+def test_an_npc_target_may_be_a_NAME_not_an_object(npc):
+    """A ship's target may be held as a string name OR an object reference
+    (ships.py SetTarget). Either counts as having a target: the native rule
+    reads the has-target bit pushed from `_target`'s truthiness."""
+    from tests.helpers.articulation_stage import native_state
     import App
-    monkeypatch.setattr(App, "Game_GetCurrentGame", lambda: None,
-                        raising=False)
+    App._set_current_game(None)
+    _sm.put(npc, _target="Enterprise")
+    assert native_state(npc) == "red"
 
 
-def test_an_npc_target_may_be_a_NAME_not_an_object(monkeypatch):
-    """SetTarget accepts a string name OR an object reference (ships.py:1581),
-    and an unresolved name stays a string. Either counts as having a target."""
-    _no_player(monkeypatch)
-    assert articulation.state_for(_Sig(target="Enterprise")) == "red"
-
-
-def test_a_ship_with_no_target_accessor_holds_its_cruise_pose(monkeypatch):
-    """A prop or a test double need not implement GetTarget. Answering
-    "cruise" keeps such an object in one pose rather than raising on the
-    60 Hz tick."""
-    _no_player(monkeypatch)
-
-    class _Bare:
-        pass
-
-    assert articulation.state_for(_Bare()) == "cruise"
-
-
-def test_an_unresolvable_player_does_not_raise(monkeypatch):
-    """Game_GetCurrentGame is absent headlessly and during teardown. This runs
+def test_an_unresolvable_player_does_not_raise(npc):
+    """Headlessly and during teardown there is no current game. This runs
     on every rigged ship every tick, so it must degrade, not throw."""
     import App
     from engine.appc.articulated_part import STATES
-    monkeypatch.delattr(App, "Game_GetCurrentGame", raising=False)
-    assert articulation.state_for(_Sig(target=None)) in STATES
+    from tests.helpers.articulation_stage import native_state
+    App._set_current_game(None)
+    _sm.put(npc, _target=None)
+    assert native_state(npc) in STATES
 
 
 # ── Rotation resolution ──────────────────────────────────────────────────────
@@ -280,7 +270,7 @@ def test_the_conversion_constant_matches_BC_MODEL_SCALE():
 
 # ── part_transform_point ─────────────────────────────────────────────────────
 
-class _PosedShip:
+class _PosedShip(ArtShip):
     """Minimal stand-in: a leaf and a per-part pose map is all the
     transform needs (`part_transform_point` reads `pose_for_part`, which is
     backed ONLY by `ship._articulation_poses`). `deflection` here is a test
@@ -290,13 +280,14 @@ class _PosedShip:
     swung)."""
 
     def __init__(self, deflection, leaf="birdofprey"):
-        self._articulation_leaf = leaf
-        self._articulation_poses = {
+        super().__init__()
+        art_members.set_leaf(self, leaf)
+        art_members.put(self, poses={
             p.GetName(): part_pose.interpolate(
                 part_pose.IDENTITY, p.pose_for("cruise"), p.anchor,
                 deflection)
             for p in articulation.rig_for(leaf)
-        }
+        })
 
 
 def test_transform_is_identity_at_rest():
@@ -344,9 +335,8 @@ def test_a_detached_part_does_not_transform_its_point():
     longer has. Mirrors the C1a fix in host_loop._sync_ship_articulation:
     both consult part_severance.is_detached, so a mount and the mesh it once
     sat on never disagree about whether the wing is still there."""
-    from engine.appc import part_severance as ps
 
     ship = _PosedShip(1.0)
     rest = (1.008, 0.450, -0.670)
-    ps.detached_parts(ship).add("left wing01")
+    _h.death_detached_parts(ship).add("left wing01")
     assert articulation.part_transform_point(ship, rest) == rest

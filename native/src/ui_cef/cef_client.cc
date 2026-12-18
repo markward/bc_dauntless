@@ -48,20 +48,17 @@ void DauntlessCefClient::OnPaint(CefRefPtr<CefBrowser> browser,
     // ShowDevTools shares this client, so a windowless DevTools browser would
     // otherwise paint its own page over the game's UI.
     if (browser_ && !browser->IsSame(browser_)) return;
-    // `buffer` is the whole view; copy only the rects CEF says changed and
-    // accumulate them for the composite's sub-image upload. A first paint,
-    // a size change or an empty rect list copies the whole buffer and marks
-    // the region full (cef_dirty_rects.h).
+    // `buffer` is the whole view; copy only the rects CEF says changed into
+    // the write buffer and accumulate them for the composite's sub-image
+    // upload. A first paint, a size change or an empty rect list copies the
+    // whole buffer and marks the region full (cef_dirty_rects.h). The buffer
+    // the render side holds is never the one written (cef_paint_buffers.h).
     std::vector<PixelRect> rects;
     rects.reserve(dirtyRects.size());
     for (const CefRect& r : dirtyRects) {
         rects.push_back(PixelRect{r.x, r.y, r.width, r.height});
     }
-    apply_paint(bitmap_, bitmap_width_, bitmap_height_, dirty_,
-                static_cast<const std::uint8_t*>(buffer), width, height,
-                rects);
-    ready_ = true;
-    ++paint_generation_;
+    paints_.paint(static_cast<const std::uint8_t*>(buffer), width, height, rects);
 }
 
 void DauntlessCefClient::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
@@ -111,14 +108,6 @@ bool DauntlessCefClient::OnConsoleMessage(CefRefPtr<CefBrowser> /*browser*/,
         event_handler_(msg.substr(plen));
     }
     return true;  // suppress the default console output
-}
-
-const std::uint8_t* DauntlessCefClient::latest_bitmap(int* out_width,
-                                                       int* out_height) const {
-    if (!ready_) return nullptr;
-    *out_width  = bitmap_width_;
-    *out_height = bitmap_height_;
-    return bitmap_.data();
 }
 
 void DauntlessCefClient::set_event_handler(

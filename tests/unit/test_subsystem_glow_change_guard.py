@@ -248,8 +248,11 @@ def test_emissive_scale_pushed_on_change_only(monkeypatch):
     buf = NativeTransformBuffer()
 
     def _sync():
+        # Row-less stand-ins: refused by the render feed since Stage 3e
+        # Task 6, so the Python body pinned here is forced (python_iids).
         host_loop._sync_instance_transforms(
-            r, session, player, buf, 0.5, game_time=1.0, model_scale=2.0)
+            r, session, player, buf, 0.5, game_time=1.0, model_scale=2.0,
+            python_iids={1, 2})
 
     _sync()
     _sync()
@@ -271,13 +274,15 @@ def test_emissive_scale_guard_is_pruned_with_the_ship(monkeypatch):
     session.ship_instances[player] = 1
     session.ship_instances[other] = 2
     session.player = player
+    # Row-less stand-ins: the Python body is forced (python_iids; Stage 3e
+    # Task 6 refuses a row-less ship).
     host_loop._sync_instance_transforms(
         r, session, player, NativeTransformBuffer(), 0.5,
-        game_time=1.0, model_scale=2.0)
+        game_time=1.0, model_scale=2.0, python_iids={1, 2})
     del session.ship_instances[other]
     host_loop._sync_instance_transforms(
         r, session, player, NativeTransformBuffer(), 0.5,
-        game_time=1.0, model_scale=2.0)
+        game_time=1.0, model_scale=2.0, python_iids={1, 2})
     assert set(session.emissive_scales) == {1}
 
 

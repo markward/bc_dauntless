@@ -41,6 +41,7 @@ HEADLESS_STANDINS = {
     "engine.host_loop:_sync_instance_transforms":
         "pushes poses to render instances (GL)",
     "engine.host_loop:_poll_function_keys": "reads the window's keys",
+    "engine.host_loop:_poll_target_keys": "reads the window's keys",
     "engine.host_loop:_poll_raw_keyboard": "reads the window's keys",
     "engine.host_loop:_poll_skip_dialogue": "reads the window's keys",
     "engine.host_loop:_poll_mouse_buttons": "reads the window's mouse",
@@ -51,7 +52,8 @@ HEADLESS_STANDINS = {
         "a renderer toggle (False: no nebula lightning)",
     "engine.renderer:volumetric_nebulae_enabled":
         "a renderer toggle (False: no nebula wake)",
-    "engine.appc.debris_chunk:tick": "spawns debris render instances (GL)",
+    "_dauntless_host:chunks_tick":
+        "pushes debris render instances (GL; native since Stage 11+12 C2)",
 }
 
 
@@ -208,7 +210,7 @@ def run(mp, env, spec, frame_ticks, frames, ops):
     from tests.helpers import golden_fight as gf
     from tests.helpers import k1_fight as k1d
 
-    k1d._loop_arm(mp, k1d.OFF, ticks=gf.WARM_UP_TICKS)
+    k1d._loop_arm(mp, k1d.ON, ticks=gf.WARM_UP_TICKS)
     gc.collect()
     scene, loop = k1d._loop_setup(mp, env, owns_boundary=False)
     frame = {"first": 1, "gameloop": 0, "combat": 0, "ops": 0}
@@ -266,11 +268,7 @@ def run(mp, env, spec, frame_ticks, frames, ops):
         assert ran["ops"] > 0, "no op ran"
     assert scene.starts > 0
     if scene.native:
-        gf.nc.audit_mirror()
-        scene.audit = list(gf.nc.audit_failures())
         assert gf.nc._h.combat_k1_depth() == 0
-    else:
-        scene.audit = []
     scene.counts = gf.nc.counts()
     gf._check_native(scene)
     return gf._k1_take(scene, notes)

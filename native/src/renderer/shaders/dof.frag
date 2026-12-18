@@ -27,6 +27,7 @@ uniform float u_far_ceiling;
 uniform float u_max_radius_px;       // already frac * framebuffer height
 uniform float u_near_sharp_gu;       // foreground ramp: sharp at/beyond this
 uniform float u_near_full_gu;        // ...and full blur at/inside this
+uniform int   u_near_bleed;         // 1: blurred foreground covers adjacent sharp pixels
 uniform vec2  u_texel;               // 1.0 / textureSize(u_src, 0)
 
 const int   kTapCount   = 24;
@@ -66,7 +67,35 @@ void main() {
     // Sub-pixel circle of confusion: nothing to gather. This early-out is
     // what makes an in-focus subject bit-for-bit sharp rather than merely
     // nearly sharp, and it is the fast path for most of the frame.
-    if (center_r < 0.5) { frag_color = vec4(center, 1.0); return; }
+    if (center_r < 0.5) {
+        // NEAR-FIELD BLEED. A sharp pixel (the starfield, or the in-focus
+        // subject) next to a blurred FOREGROUND hull must be covered by that
+        // hull's blur, or the hull keeps a razor silhouette over pin-sharp
+        // stars and reads as a cut-out. Gather only foreground taps whose
+        // own circle of confusion reaches this pixel, and lay them over the
+        // sharp colour by the fraction of the disc they cover.
+        float reach = u_near_strength * u_max_radius_px * u_blend;
+        if (u_near_bleed == 0 || u_focus_gu <= 0.0 || reach < 0.5) {
+            frag_color = vec4(center, 1.0); return;
+        }
+        vec3  fg  = vec3(0.0);
+        float cov = 0.0;
+        for (int i = 0; i < kTapCount; ++i) {
+            float t   = (float(i) + 0.5) / float(kTapCount);
+            float r   = reach * sqrt(t);
+            float ang = float(i) * kGoldenAngle;
+            vec2  uv  = v_uv + vec2(cos(ang), sin(ang)) * r * u_texel;
+            float c   = coc_at(uv);
+            if (c >= 0.0) continue;                      // not foreground
+            float w = clamp(-c * u_max_radius_px * u_blend - r + 1.0, 0.0, 1.0);
+            fg  += texture(u_src, uv).rgb * w;
+            cov += w;
+        }
+        if (cov <= 0.0) { frag_color = vec4(center, 1.0); return; }
+        float a = clamp(cov / float(kTapCount) * 2.0, 0.0, 1.0);
+        frag_color = vec4(mix(center, fg / cov, a), 1.0);
+        return;
+    }
 
     vec3  acc  = center;
     float wsum = 1.0;

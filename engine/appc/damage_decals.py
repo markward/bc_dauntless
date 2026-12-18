@@ -1,10 +1,12 @@
-"""Pure mappings for the persistent damage-decal store.
+"""Tables for the persistent damage-decal store.
 
-No host / renderer dependency: weapon type -> decal class, hull damage ->
-decal intensity, and a guarded game-time reader. The C++ DamageDecalRing
-owns the actual records (see native/src/scenegraph/damage_decals.*); this
-module only computes the scalar inputs the emission path feeds to
-host.damage_decal_add.
+No host / renderer dependency: the decal classes, the hull damage that
+makes a full-intensity decal, a visual radius scale per class, and a
+guarded game-time reader. hit_feedback hands the tables to the native
+hit-present path (native/src/host/hit_present.cc), which maps weapon type
+-> decal class and hull damage -> intensity itself (the tests' reference:
+tests/helpers/damage_decal_twins.py). The C++ DamageDecalRing owns the
+actual records (see native/src/scenegraph/damage_decals.*).
 """
 
 # Mirror of scenegraph::WeaponClass (native/src/scenegraph/damage_decals.h).
@@ -35,31 +37,6 @@ _RADIUS_SCALE = {
 def decal_radius_scale(weapon_class: int) -> float:
     """Visual-only radius multiplier for the given weapon class."""
     return _RADIUS_SCALE.get(weapon_class, 0.5)
-
-
-def weapon_class_for(weapon_type):
-    """Map a weapon_type string ("phaser" / "torpedo" / "collision" / ...) to a
-    decal class.
-
-    "phaser" -> transient heat-glow; "collision" -> scuff (collisions.py passes
-    it explicitly so a scrape never inherits the torpedo ember); everything
-    else (torpedo, disruptor, None, unknown) -> persistent scorch.
-    """
-    if weapon_type == "phaser":
-        return WEAPON_CLASS_HEAT_GLOW
-    if weapon_type == "collision":
-        return WEAPON_CLASS_SCUFF
-    return WEAPON_CLASS_SCORCH
-
-
-def decal_intensity(absorbed_hull: float) -> float:
-    """Map hull damage actually dealt to a clamped [0,1] decal intensity.
-
-    Monotonic in absorbed_hull, saturating at INTENSITY_REFERENCE_DAMAGE.
-    """
-    if absorbed_hull <= 0.0:
-        return 0.0
-    return min(1.0, float(absorbed_hull) / INTENSITY_REFERENCE_DAMAGE)
 
 
 def _game_time_source() -> float:

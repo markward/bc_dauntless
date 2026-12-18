@@ -12,6 +12,7 @@ whole reload and FedAttack flies torpedo runs with nothing loaded.
 Source must stay None: Episode7.TorpedoFired destroys the event's destination
 tube on a 10% roll, but only after Torpedo_Cast(pEvent.GetSource()) succeeds.
 """
+from tests.helpers import sub_members as _sm
 import pytest
 
 import App
@@ -29,8 +30,8 @@ def _loaded_tube(name="Forward Torp 1"):
     system = TorpedoSystem("Torpedoes")
     system.TurnOn()
     tube = TorpedoTube(name)
-    tube._reload_delay = 40.0
-    tube._max_ready = 1
+    _sm.put(tube, _reload_delay=40.0)
+    _sm.put(tube, _max_ready=1)
     tube._resize_slots()    # as ships.py sizes a hardpoint tube
     tube._resize_slots()
     tube.SetNumReady(1)

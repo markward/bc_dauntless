@@ -123,10 +123,12 @@ def test_optional_holds_exactly_the_soft_guarded_bindings():
         "profiler_set_gpu_focus",
         "profiler_scopes", "profiler_frame", "profiler_last_frame_raw",
         "set_swap_interval", "swap_interval",
-        "set_cursor_shape",
+        "set_cursor_shape", "window_content_scale",
         "ray_trace_mesh_pick", "model_identity", "set_bridge_highlight",
         "set_bridge_material_overrides", "set_bridge_pbr_enabled",
+        "set_bridge_shadow",
         "set_bridge_probe_origin", "set_bridge_probe_scales",
+        "set_bridge_probe_tints",
         "request_bridge_probe_capture",
         "set_bridge_spots", "set_bridge_alert_level",
         "set_bridge_spot_colours", "set_bridge_glow",
@@ -134,6 +136,7 @@ def test_optional_holds_exactly_the_soft_guarded_bindings():
         "set_bridge_glow_captures", "set_bridge_probe_layers",
         "bridge_probe_signatures", "bridge_quality", "reload_bridge_panels",
         "set_bridge_probe_state", "set_bridge_layer_values",
+        "reload_bridge_model",
     })
 
 
@@ -343,3 +346,15 @@ def test_profiler_wrappers_degrade_when_binding_absent(monkeypatch):
     }
     host_io.set_swap_interval(0)                # must not raise
     assert host_io.swap_interval() == -1
+
+
+def test_the_nearest_part_query_has_no_python_door():
+    """Which part an authored point is on is asked in C alone
+    (articulation_native.cc's attribution calls mesh_queries::nearest_part):
+    no façade wrapper, no manifest entry and no host binding stands in front
+    of it (checkpoint A sweep 16-8a: the wrapper had no caller)."""
+    import _dauntless_host as _h
+    name = "model_nearest_part"
+    assert not hasattr(host_io, name)
+    assert name not in host_io._REQUIRED_BINDINGS | host_io._OPTIONAL_BINDINGS
+    assert not hasattr(_h, name)

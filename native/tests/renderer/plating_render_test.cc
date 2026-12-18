@@ -146,8 +146,8 @@ protected:
         auto iid = world.create_instance(
             reinterpret_cast<scenegraph::ModelHandle>(&model));
         world.set_world_transform(iid, glm::mat4(1.0f));
-        world.get(iid)->hull_damage = ring;
-        if (decals != nullptr) world.get(iid)->decals = *decals;
+        world.get(iid)->hull_damage.mutate() = ring;
+        if (decals != nullptr) world.get(iid)->decals.mutate() = *decals;
         if (overrides != nullptr) world.get(iid)->node_overrides = *overrides;
         if (configure) configure(*world.get(iid));
         // far_fade 0: no u_dither_fade use() after draw_model, so the program
@@ -235,7 +235,7 @@ protected:
         for (const Placed& pl : placed) {
             auto iid = world.create_instance(reinterpret_cast<scenegraph::ModelHandle>(&model));
             world.set_world_transform(iid, pl.world);
-            world.get(iid)->hull_damage = pl.ring;
+            world.get(iid)->hull_damage.mutate() = pl.ring;
             world.get(iid)->severed_parts = pl.severed_parts;
             world.get(iid)->shown_parts = pl.shown_parts;
             world.get(iid)->node_overrides = pl.overrides;
@@ -586,6 +586,62 @@ TEST_F(PlatingRenderTest, SkinnedModelIsNeverMarked) {
     EXPECT_EQ(*std::max_element(r.stencil.begin(), r.stencil.end()), 0);
 }
 
+// A blended mesh (NiAlphaProperty, spec 2026-11-12) writes no depth and is
+// see-through: the mark must not stamp it, nor the interior draw paint rooms
+// through it (they would show through a torn glass shape). Same torn quad as
+// MarkingStampsOnlyTornPixels, with its one material blending.
+TEST_F(PlatingRenderTest, BlendedMeshIsNeverMarked) {
+    dauntless_plating::g_params[0] = 1.0f;
+    GLint sbits = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL,
+                                          GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE, &sbits);
+    ASSERT_GE(sbits, 8) << "test window has no stencil buffer";
+    auto quad = build_quad(150.0f, true);
+    quad->materials[0].blend_enabled = true;
+    quad->materials[0].blend_src_factor = 6;   // SRC_ALPHA
+    quad->materials[0].blend_dst_factor = 7;   // ONE_MINUS_SRC_ALPHA
+    const auto r = render_marked(*quad, internal_ring({0, 0, 0}, 30.0f, 10.0f), quad_cam());
+    EXPECT_EQ(r.mark_mesh_draws, 0);
+    EXPECT_EQ(r.interior_mesh_draws, 0);
+    EXPECT_EQ(*std::max_element(r.stencil.begin(), r.stencil.end()), 0);
+}
+
+// The control for the test above: a model with one solid and one blended
+// mesh still marks the solid one (the mask drops only blended meshes).
+TEST_F(PlatingRenderTest, SolidMeshOfBlendedModelIsStillMarked) {
+    dauntless_plating::g_params[0] = 1.0f;
+    GLint sbits = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL,
+                                          GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE, &sbits);
+    ASSERT_GE(sbits, 8) << "test window has no stencil buffer";
+    const auto cam = quad_cam();
+    auto quad = build_quad(150.0f, true);
+    // A second, blended, mesh far off the torn centre (and off screen-centre).
+    add_face(*quad, glm::vec3(400.0f, 0.0f, 0.0f), glm::vec3(1, 0, 0), glm::vec3(0, 1, 0),
+             10.0f);
+    assets::Material glass = quad->materials[0];
+    glass.blend_enabled = true;
+    glass.blend_src_factor = 6;
+    glass.blend_dst_factor = 7;
+    quad->materials.push_back(glass);
+    {
+        // add_face gave the new mesh material 0: point it at the glass.
+        assets::MeshCpu cpu = *quad->meshes.back().cpu_data();
+        cpu.material_index = 1;
+        quad->meshes.back() = assets::upload_mesh(cpu);
+        quad->meshes.back().set_cpu_data(cpu);
+    }
+    ASSERT_TRUE(assets::model_has_blended_material(*quad));
+    const auto r = render_marked(*quad, internal_ring({0, 0, 0}, 30.0f, 10.0f), cam);
+    EXPECT_EQ(r.marks, 1);
+    EXPECT_EQ(r.mark_mesh_draws, 1) << "the solid mesh only";
+    EXPECT_EQ(r.stencil[static_cast<std::size_t>(to_pixel(cam, glm::vec3(0.0f)).y) * kSize +
+                        to_pixel(cam, glm::vec3(0.0f)).x],
+              2);
+}
+
 TEST_F(PlatingRenderTest, PlatingDrawsLeaveStockGlState) {
     dauntless_plating::g_params[0] = 1.0f;
     const auto cam = quad_cam();
@@ -672,7 +728,7 @@ TEST_F(PlatingRenderTest, PlatingListIsBuiltOncePerChange) {
     scenegraph::World world;
     auto iid = world.create_instance(reinterpret_cast<scenegraph::ModelHandle>(quad.get()));
     world.set_world_transform(iid, glm::mat4(1.0f));
-    world.get(iid)->hull_damage = internal_ring({0, 0, 0}, 30.0f, 10.0f);
+    world.get(iid)->hull_damage.mutate() = internal_ring({0, 0, 0}, 30.0f, 10.0f);
     const auto cam = quad_cam();
     renderer::reset_model_radius_cache();
     renderer::FrameSubmitter submitter;
@@ -692,7 +748,7 @@ TEST_F(PlatingRenderTest, PlatingListIsBuiltOncePerChange) {
     frame();
     frame();
     EXPECT_EQ(submitter.plating_list_builds() - b0, 1);
-    world.get(iid)->hull_damage.add({5, 0, 0}, glm::vec3(0.0f), 30.0f, 2.0f,
+    world.get(iid)->hull_damage.mutate().add({5, 0, 0}, glm::vec3(0.0f), 30.0f, 2.0f,
                                     scenegraph::HullDamageKind::Internal);
     frame();
     EXPECT_EQ(submitter.plating_list_builds() - b0, 2);
@@ -709,7 +765,7 @@ TEST_F(PlatingRenderTest, PlatingListRebuildsWhenAParamChanges) {
     scenegraph::World world;
     auto iid = world.create_instance(reinterpret_cast<scenegraph::ModelHandle>(quad.get()));
     world.set_world_transform(iid, glm::mat4(1.0f));
-    world.get(iid)->hull_damage = internal_ring({0, 0, 0}, 30.0f, 10.0f);
+    world.get(iid)->hull_damage.mutate() = internal_ring({0, 0, 0}, 30.0f, 10.0f);
     const auto cam = quad_cam();
     renderer::reset_model_radius_cache();
     renderer::FrameSubmitter submitter;
@@ -971,8 +1027,8 @@ TEST_F(PlatingRenderTest, ListCachePrunesDestroyedInstances) {
     const auto b = world.create_instance(reinterpret_cast<scenegraph::ModelHandle>(quad.get()));
     world.set_world_transform(a, glm::mat4(1.0f));
     world.set_world_transform(b, glm::translate(glm::mat4(1.0f), glm::vec3(45.0f, 0.0f, 0.0f)));
-    world.get(a)->hull_damage = ring;
-    world.get(b)->hull_damage = ring;
+    world.get(a)->hull_damage.mutate() = ring;
+    world.get(b)->hull_damage.mutate() = ring;
     renderer::reset_model_radius_cache();
     renderer::FrameSubmitter submitter;
     const auto lookup = [](scenegraph::ModelHandle h) -> const assets::Model* {
@@ -1127,7 +1183,7 @@ TEST_F(PlatingRenderTest, PerMeshSubsetsComputedOncePerChange) {
     scenegraph::World world;
     auto iid = world.create_instance(reinterpret_cast<scenegraph::ModelHandle>(model.get()));
     world.set_world_transform(iid, glm::mat4(1.0f));
-    world.get(iid)->hull_damage = left_quad_ring();
+    world.get(iid)->hull_damage.mutate() = left_quad_ring();
     const auto cam = quad_cam();
     renderer::reset_model_radius_cache();
     renderer::FrameSubmitter submitter;
@@ -1169,7 +1225,7 @@ TEST_F(PlatingRenderTest, PerMeshSubsetsComputedOncePerChange) {
     EXPECT_EQ(renderer::plating_mesh_subset_computations() - c1, 0)
         << "nothing changed: the subsets must be reused by every draw and pass";
 
-    world.get(iid)->hull_damage.add({40.0f, 0.0f, 0.0f}, glm::vec3(0.0f), 6.0f, 2.0f,
+    world.get(iid)->hull_damage.mutate().add({40.0f, 0.0f, 0.0f}, glm::vec3(0.0f), 6.0f, 2.0f,
                                     scenegraph::HullDamageKind::Internal);
     frame(all_near_policy());
     frame(all_near_policy());

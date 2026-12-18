@@ -114,9 +114,12 @@ function msRender() {
         html += '<tr class="ms-modrow"><td class="ms-td-check">' + (editable.length
             ? '<button class="ms-check' + (all ? ' ms-check--on' : '') + '" onclick="' +
               msAttr("msSend('tick-mod:" + msJs(m.name) + "')") + '">' + (all ? '✓' : '') + '</button>' : '') +
-            '</td><td colspan="8"><span class="ms-mod">' + msEsc(m.name) + '</span><span class="ms-count">' +
+            '</td><td colspan="8" class="ms-modhead" onclick="' +
+            msAttr("msCloseMenu();msSend('toggle-mod:" + msJs(m.name) + "')") + '">' +
+            '<span class="ms-twisty">' + (m.open ? '▾' : '▸') + '</span>' +
+            '<span class="ms-mod">' + msEsc(m.name) + '</span><span class="ms-count">' +
             m.ships + ' ships · ' + m.classes + (m.classes === 1 ? ' class' : ' classes') + '</span></td></tr>';
-        mine.forEach(function (r) { html += msRow(r); });
+        if (m.open) { mine.forEach(function (r) { html += msRow(r); }); }
     });
     document.getElementById('ms-table').innerHTML = html + '</tbody></table>';
     var foot = '<button class="cp-done-button" onclick="msSend(\'quit\')">Quit</button>' +
@@ -124,7 +127,8 @@ function msRender() {
     foot += p.mode === 'gate'
         ? '<button class="cp-done-button" onclick="msSend(\'skip\')">Skip for now</button>' +
           '<button class="cp-done-button" onclick="msSend(\'continue\')"' + (p.can_continue ? '' : ' disabled') + '>Continue</button>'
-        : '<button class="cp-done-button" onclick="msSend(\'play\')">Play</button>';
+        : '<button class="cp-done-button" onclick="msSend(\'play\')"' + (p.can_play ? '' : ' disabled') + '>' +
+          msEsc(p.play_label) + '</button>';
     document.getElementById('ms-footer').innerHTML = foot;
     var ns = document.getElementById('ms-new-species');
     if (ns) { ns.focus(); }
@@ -136,9 +140,19 @@ function msShowMenu(anchor, html) {
     var menu = document.getElementById('ms-menu');
     menu.innerHTML = html;
     menu.style.display = 'block';
-    var r = anchor.getBoundingClientRect(), h = Math.min(480, menu.scrollHeight);
-    menu.style.top = (r.bottom + h + 8 > window.innerHeight ? r.top - h - 4 : r.bottom + 4) + 'px';
-    menu.style.left = Math.min(r.left, window.innerWidth - menu.offsetWidth - 8) + 'px';
+    // Fit the menu to the window (#45): below the row if it fits, else above
+    // it, else pinned inside the window (scrolling). The "above" branch was
+    // never clamped, so a row mid-screen pushed the menu off the top and its
+    // first options could not be reached.
+    var r = anchor.getBoundingClientRect(), pad = 8;
+    var maxH = Math.max(120, window.innerHeight - 2 * pad);
+    menu.style.maxHeight = maxH + 'px';
+    var h = Math.min(maxH, menu.scrollHeight);
+    var below = window.innerHeight - r.bottom - pad, above = r.top - pad;
+    var top = h <= below ? r.bottom + 4
+            : (h <= above ? r.top - h - 4 : window.innerHeight - h - pad);
+    menu.style.top = Math.max(pad, top) + 'px';
+    menu.style.left = Math.max(pad, Math.min(r.left, window.innerWidth - menu.offsetWidth - pad)) + 'px';
 }
 
 function msItem(label, onclick, on) {
@@ -213,6 +227,15 @@ function msVariantMenu(input, file) {
     msShowMenu(input, html);
 }
 
+// Esc: the host's raw Esc is ignored by the panel. A focused text field never
+// gets here (text_capture.js reverts it, blurs it and stops the key), so this
+// closes an open picker first and otherwise tells Python ("esc": Play when
+// nothing is unsaved).
+document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape' || !MS.p) { return; }
+    if (MS.open) { msCloseMenu(); } else { msSend('esc'); }
+});
+
 document.addEventListener('click', function (ev) {
     if (!ev.target.closest('#ms-menu') && !(ev.target.classList && ev.target.classList.contains('ms-text--variant'))) { msCloseMenu(); }
 });
@@ -220,7 +243,7 @@ document.addEventListener('click', function (ev) {
 function setModsScreen(payload) {
     var root = document.getElementById('mods-screen');
     if (!root) { return; }
-    if (!payload) { root.style.display = 'none'; msCloseMenu(); return; }
+    if (!payload) { root.style.display = 'none'; msCloseMenu(); MS.p = null; return; }
     var reopen = MS.open && MS.open.field === 'era' ? MS.open : null;
     MS.p = payload;
     msRender();

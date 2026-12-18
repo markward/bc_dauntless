@@ -16,109 +16,37 @@ through the hinge at read time.
 The template NAME is the NIF node name. One string, and the same key `find()`
 already uses. A node named identically to a subsystem would collide in
 FindByName; no stock ship does this. Accepted, not designed around.
+
+THE TEMPLATE AND THE STORE ARE C (C runtime phase 2 Task 16;
+native/src/host/articulation_native.h THE TEMPLATE, THE RIG STORE): the
+class derives `_dauntless_host.ArticulatedPartBase`, whose struct owns the
+template's record, and its methods are the method table's C functions
+(native/src/host/methods/articulation.def); `anchor`, `transition_seconds`
+and `break_fraction` are the base type's reads. The per-leaf snapshots are
+C's too, each change pushed to the combat mirror's rig by value, and a
+pose-shaping setter of a held template re-pushes every rig holding it.
 """
+
+import _dauntless_host as _h
+
+from engine.appc import c_getters
 
 STATES = ("cruise", "yellow", "red", "warp")
 
 
-class ArticulatedPartProperty:
-    def __init__(self, name):
-        self._name = str(name)
-        self._pivot = (0.0, 0.0, 0.0)
-        self._axis = (0.0, 1.0, 0.0)     # ship-forward
-        self._angles = {}
-        self._detach = None
-        self._anchor = None
-        self._transition = 2.0
-        self._poses = {}                 # state -> p6
-
-    # ---- BC-style setters (what a hardpoint file calls) ----------------
-    def SetPivot(self, x, y, z):
-        self._pivot = (float(x), float(y), float(z))
-
-    def SetAxis(self, x, y, z):
-        self._axis = (float(x), float(y), float(z))
-
-    def SetStateAngle(self, state, degrees):
-        if state not in STATES:
-            raise ValueError(
-                "unknown articulation state %r; expected one of %r"
-                % (state, STATES))
-        self._angles[state] = float(degrees)
-
-    def SetDetachFraction(self, fraction):
-        self._detach = float(fraction)
-
-    def GetName(self):
-        return self._name
-
-    # ---- the pose surface (spec 2026-09-25) -------------------------------
-    def SetAnchor(self, x, y, z):
-        self._anchor = (float(x), float(y), float(z))
-
-    def SetTransitionSeconds(self, seconds):
-        self._transition = float(seconds)
-
-    def SetStatePose(self, state, tx, ty, tz, rx, ry, rz):
-        if state not in STATES:
-            raise ValueError(
-                "unknown articulation state %r; expected one of %r"
-                % (state, STATES))
-        self._poses[state] = tuple(float(v) for v in (tx, ty, tz, rx, ry, rz))
-
-    def SetBreakFraction(self, fraction):
-        self._detach = float(fraction)
-
-    @property
-    def anchor(self):
-        """Swing centre (ship units, body frame), or None. A legacy hinge
-        with no explicit anchor anchors at its pivot."""
-        if self._anchor is not None:
-            return self._anchor
-        if self._angles:
-            return self._pivot
-        return None
-
-    @property
-    def transition_seconds(self):
-        return self._transition
-
-    @property
-    def break_fraction(self):
-        """Fraction of the ship's MAX hull accumulated ON this part that
-        shears it, or None (never breaks)."""
-        return self._detach
-
-    def pose6_for(self, state):
-        """(tx,ty,tz,rx,ry,rz) authored for `state`, or None. A legacy angle
-        converts through the hinge."""
-        if state in self._poses:
-            return self._poses[state]
-        if state in self._angles:
-            from engine.appc import part_pose
-            return part_pose.pose_to6(part_pose.hinge_pose(
-                self._pivot, self._axis, self._angles[state]))
-        return None
-
-    def pose_for(self, state):
-        """The part's pose in `state`; the NIF pose (identity) when unset."""
-        from engine.appc import part_pose
-        if state in self._poses:
-            return part_pose.pose_from6(self._poses[state])
-        if state in self._angles:
-            return part_pose.hinge_pose(self._pivot, self._axis,
-                                        self._angles[state])
-        return part_pose.IDENTITY
-
-    def authored_states(self):
-        return tuple(s for s in STATES
-                     if s in self._poses or s in self._angles)
+class ArticulatedPartProperty(_h.ArticulatedPartBase):
+    """A ship part that moves or comes off (module docstring). Built with
+    its name (`ArticulatedPartProperty(name)`): str(name), every default
+    (transition 2.0 s, the legacy hinge's axis ship-forward)."""
 
     # There are deliberately NO legacy readers (`pivot`, `axis`,
-    # `angle_for`, `detach_fraction`): the legacy SETTERS above still load a
+    # `angle_for`, `detach_fraction`): the legacy SETTERS still load a
     # hinge-format file, and `anchor` / `pose_for` / `pose6_for` /
     # `break_fraction` convert what they stored. Every reader goes through
     # the pose surface; tests/unit/test_articulated_part.py keeps it so.
+
+
+c_getters.install(ArticulatedPartProperty)
 
 
 def ArticulatedPartProperty_Create(name):
@@ -129,37 +57,22 @@ def ArticulatedPartProperty_Create(name):
 # ── Per-leaf snapshot ─────────────────────────────────────────────────────
 #
 # WHY A SNAPSHOT AND NOT A LIVE QUERY: TGModelPropertyManager._local
-# (engine/appc/properties.py:1021) is a {name: prop} dict that
-# ClearLocalTemplates() wipes on every ship load (properties.py:1033, called
-# from loadspacehelper.CreateShip before each reload). It holds only the
-# MOST RECENTLY loaded ship's templates -- a per-tick parts_for_leaf(leaf)
+# (engine/appc/properties.py) is a {name: prop} dict that
+# ClearLocalTemplates() wipes on every ship load (called from
+# loadspacehelper.CreateShip before each reload). It holds only the MOST
+# RECENTLY loaded ship's templates -- a per-tick parts_for_leaf(leaf)
 # reading the manager live would silently return whatever ship happened to
 # load last. Templates are load-time scaffolding, consumed at construction;
 # per-ship data has to be copied out of the manager at the moment it exists,
-# which is what snapshot_for_leaf does.
-_BY_LEAF: dict = {}
-
-# Bumped wherever _BY_LEAF changes (snapshot_for_leaf, reset, restore) so a
-# caller can cache "this leaf has no rig" and know exactly when to look again.
-_GENERATION: int = 0
-
-
-def generation() -> int:
-    return _GENERATION
-
-
-def _bump_part_gen() -> None:
-    """A rig snapshot changes part lists and order: every native part slot
-    (native_combat) reads stale."""
-    from engine.appc import native_combat
-    native_combat.bump_part_gen()
-    # Every ship's native "rigless" mark (_rigless_gen) is now stale.
-    native_combat.push_globals()
+# which is what snapshot_for_leaf does. The store holds the template
+# OBJECTS (strongly, for the process), keyed lowercase.
 
 
 def snapshot_for_leaf(leaf) -> None:
     """Copy every ArticulatedPartProperty currently registered as a LOCAL
-    template into the snapshot kept for `leaf`.
+    template into the snapshot kept for `leaf` (lowercased: a mod's
+    hardpoint module may be mixed-case, `LCintrepidHP`), counting a
+    generation and bumping the part-slot generation.
 
     Call this immediately after `leaf`'s hardpoint file has finished
     registering its templates -- whether that registration came from
@@ -173,40 +86,37 @@ def snapshot_for_leaf(leaf) -> None:
     coupling: adding a public enumeration method for this one caller would
     be more surface than the one snapshot site needs.
     """
-    global _GENERATION
-    _GENERATION += 1
-    _bump_part_gen()
     import App
     local = getattr(App.g_kModelPropertyManager, "_local", {})
-    # Keyed lowercase: a mod's hardpoint module may be mixed-case
-    # (`LCintrepidHP`) while articulation.rig_for looks up lowercased.
-    _BY_LEAF[str(leaf).lower()] = tuple(
-        p for p in local.values() if isinstance(p, ArticulatedPartProperty))
+    _h.art_rig_snapshot(leaf, list(local.values()))
 
 
-def parts_for_leaf(leaf):
-    """The articulated parts snapshotted for `leaf`, as a tuple.
+#: The articulated parts snapshotted for `leaf`, as a tuple (() for a leaf
+#: with no snapshot -- an unrigged ship is the overwhelmingly common case
+#: and must cost nothing and never raise).
+parts_for_leaf = _h.art_rig_parts
 
-    Returns () for a leaf with no snapshot -- an unrigged ship is the
-    overwhelmingly common case and must cost nothing and never raise.
-    """
-    return _BY_LEAF.get(str(leaf).lower(), ())
+#: {leaf: parts}: a copy of every snapshot (quickbattle.stats keeps one
+#: across its ship reloads, restore() puts it back).
+snapshot = _h.art_rig_store
 
+#: Put the store back to `snapshot` (a dict snapshot() took), counting a
+#: generation like every other writer.
+restore = _h.art_rig_restore
 
-def restore(snapshot) -> None:
-    """Put _BY_LEAF back to `snapshot` (a dict copy taken earlier), bumping
-    the generation like every other writer."""
-    global _GENERATION
-    _GENERATION += 1
-    _bump_part_gen()
-    _BY_LEAF.clear()
-    _BY_LEAF.update(snapshot)
+#: A count of rig changes (every ship spawn makes one, through the SDK's
+#: hardpoint reload); tests read it.
+generation = _h.art_rig_generation
 
-
-def reset() -> None:
-    """Clear every snapshot. Call on mission swap, and from test teardown --
-    _BY_LEAF is process-wide state."""
-    global _GENERATION
-    _GENERATION += 1
-    _bump_part_gen()
-    _BY_LEAF.clear()
+#: Clear every snapshot. Called by the test suite's per-test reset
+#: (tests/conftest.py) only. NOT on a mission swap (our design, ruled
+#: 2026-11-15): the store holds one entry per hardpoint file (per ship
+#: class), refreshed whenever a ship of that class is created, because the
+#: SDK's loadspacehelper.CreateShip reloads the hardpoint module every time
+#: (ClearLocalTemplates + reload; SDK-forced) and
+#: sdk_overrides.on_sdk_module_exec re-snapshots it. The player's ship rides
+#: a campaign mission change in the "warp" set and is never recreated, so
+#: clearing here at a swap would leave it with no rig until another ship of
+#: its class was built. The store is bounded by the number of classes, like
+#: the module cache it mirrors.
+reset = _h.art_rig_reset

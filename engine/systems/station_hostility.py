@@ -70,7 +70,7 @@ def _mission():
 
 def _register_handler(event_type, mission, name) -> None:
     import App
-    for _dest, registered, _filter in App.g_kEventManager._broadcast_handlers.get(
+    for _dest, registered, _filter in App.g_kEventManager.GetBroadcastHandlers().get(
             event_type, []):
         if registered == name:
             return

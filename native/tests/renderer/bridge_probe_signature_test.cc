@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <renderer/bridge_pass.h>
+#include <renderer/scene_settings.h>
 
 #include <array>
 #include <cstdint>
@@ -109,6 +110,69 @@ TEST(BridgeProbeSignature, ScaleMovesOnlyItsBase) {
     EXPECT_EQ(p.probe_scale(3), 2.0f);
 }
 
+// The ambient colour per status (spec 2026-12-16-bridge-ambient-colour): a
+// base is captured with ambient x scale x its own state's tint, so that tint
+// alone moves it. Layers take no tint.
+TEST(BridgeProbeSignature, TintMovesOnlyItsBase) {
+    renderer::BridgePass p;
+    p.set_probe_layers({3});
+    std::array<glm::vec3, kBridgeStates> tints;
+    tints.fill(glm::vec3(1.0f));
+    p.set_probe_tints(tints);
+    const auto before = sigs(p);
+    tints[3] = glm::vec3(1.0f, 0.1f, 0.1f);
+    p.set_probe_tints(tints);
+    EXPECT_EQ(moved(before, sigs(p)), std::vector<int>({3}));
+    EXPECT_EQ(p.probe_tint(3), glm::vec3(1.0f, 0.1f, 0.1f));
+    EXPECT_EQ(p.probe_signature(0), before[0]);
+}
+
+TEST(BridgeProbeSignature, DefaultTintsAreWhiteAndMoveNothing) {
+    renderer::BridgePass untouched;
+    renderer::BridgePass p;
+    untouched.set_probe_layers({1, 3});
+    p.set_probe_layers({1, 3});
+    untouched.set_spots({make_spot()});
+    p.set_spots({make_spot()});
+    std::array<glm::vec3, kBridgeStates> white;
+    white.fill(glm::vec3(1.0f));
+    p.set_probe_tints(white);
+    p.set_alert_ambient_tint(glm::vec3(1.0f));
+    EXPECT_TRUE(moved(sigs(untouched), sigs(p)).empty());
+    for (int s = 0; s < kBridgeStates; ++s)
+        EXPECT_EQ(untouched.probe_tint(s), glm::vec3(1.0f));
+    EXPECT_EQ(untouched.alert_ambient_tint(), glm::vec3(1.0f));
+}
+
+// The main view's tint is not a capture input: it moves no probe.
+TEST(BridgeProbeSignature, AlertAmbientTintMovesNothing) {
+    renderer::BridgePass p;
+    p.set_probe_layers({0});
+    const auto before = sigs(p);
+    p.set_alert_ambient_tint(glm::vec3(1.0f, 0.0f, 0.0f));
+    EXPECT_TRUE(moved(before, sigs(p)).empty());
+    EXPECT_EQ(p.alert_ambient_tint(), glm::vec3(1.0f, 0.0f, 0.0f));
+}
+
+TEST(BridgeProbeSignature, OutOfRangeTintIsWhite) {
+    renderer::BridgePass p;
+    EXPECT_EQ(p.probe_tint(-1), glm::vec3(1.0f));
+    EXPECT_EQ(p.probe_tint(kBridgeStates), glm::vec3(1.0f));
+}
+
+TEST(BridgeProbeSignature, ApplySettingsCarriesTheTints) {
+    renderer::BridgeSettings s;
+    renderer::BridgePass p;
+    EXPECT_EQ(s.alert_ambient_tint, glm::vec3(1.0f));
+    for (const auto& t : s.probe_tints) EXPECT_EQ(t, glm::vec3(1.0f));
+    s.alert_ambient_tint = glm::vec3(0.5f, 0.25f, 1.0f);
+    s.probe_tints[2] = glm::vec3(1.0f, 0.0f, 0.0f);
+    p.apply_settings(s);
+    EXPECT_EQ(p.alert_ambient_tint(), glm::vec3(0.5f, 0.25f, 1.0f));
+    EXPECT_EQ(p.probe_tint(2), glm::vec3(1.0f, 0.0f, 0.0f));
+    EXPECT_EQ(p.probe_tint(0), glm::vec3(1.0f));
+}
+
 TEST(BridgeProbeSignature, LiveRadianceNeverMovesASignature) {
     renderer::BridgePass p;
     p.set_probe_layers({0});
@@ -133,6 +197,44 @@ TEST(BridgeProbeSignature, GlowCaptureBaseMovesItsState) {
     g.base[0] = glm::vec3(0.4f);
     p.set_glow_captures(5, {g});
     EXPECT_EQ(moved(before, sigs(p)), std::vector<int>({0}));
+}
+
+// The capture multiplies its diffuse by the _orm map's red scaled by
+// BridgeAoTuning::map_occlusion (bridge.frag u_ao_map), so that one tuning
+// field is an input of every probe. The capture has no screen-space AO: no
+// other tuning field is.
+TEST(BridgeProbeSignature, MapOcclusionMovesEveryProbe) {
+    renderer::BridgePass p;
+    p.set_probe_layers({0, 3});
+    renderer::BridgeAoTuning t;
+    p.set_ao_tuning(t);
+    const auto before = sigs(p);
+    t.map_occlusion = 0.5f;
+    p.set_ao_tuning(t);
+    EXPECT_EQ(moved(before, sigs(p)).size(), static_cast<std::size_t>(p.probe_count()));
+}
+
+TEST(BridgeProbeSignature, OtherAoTuningFieldsMoveNothing) {
+    renderer::BridgePass p;
+    p.set_probe_layers({0, 3});
+    const auto before = sigs(p);
+    renderer::BridgeAoTuning t;
+    t.radius = 12.0f;
+    t.strength = 0.3f;
+    t.bias = 0.9f;
+    t.bias_dist = 0.05f;
+    t.bias_facing = 1.0f;
+    t.min_len = 0.5f;
+    t.main_direct = 1.0f;
+    t.main_final = 1.0f;
+    t.detail_samples = 0;
+    t.detail_radius = 4.0f;
+    t.detail_strength = 0.2f;
+    t.detail_bias = 0.3f;
+    t.detail_direct = 1.0f;
+    t.detail_final = 0.0f;
+    p.set_ao_tuning(t);
+    EXPECT_TRUE(moved(before, sigs(p)).empty());
 }
 
 TEST(BridgeProbeSignature, OutOfRangeLayerStatesAreDropped) {

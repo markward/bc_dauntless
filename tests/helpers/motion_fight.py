@@ -9,8 +9,8 @@ their AI and parked far away), then a cast of scripted ships is added with
 way: the beats, ``GameLoop.tick()``, ``host_loop._combat_tick_boundary()``,
 the record. No weapons, no combat, no tractor.
 
-The branches of ``engine/appc/ship_motion._step_ship_motion`` and who takes
-each (the cast is in set order, which decides the kernel's segments):
+The branches of the motion step (kernel M) and who takes each (the cast is
+in set order, which decides the kernel's segments):
 
 * immobile anchor                  -> ``Anchor``
 * in-system warp flight            -> ``Warper`` (flies), ``WarperBoP``
@@ -29,26 +29,35 @@ each (the cast is in set order, which decides the kernel's segments):
 
 ``run`` returns ``(state, events, queued)``: per tick ``pose`` rows
 (golden_fight._pose_rows) then ``motion`` rows (``motion_rows``), then every
-AddEvent row (all but the queued kinds), as golden_fight's scenes do.
+AddEvent row (all but the queued kinds), as golden_fight's scenes do. A
+motion row's impulse fractions and live limits are the C's (impulse.cc's
+walk, ``_dauntless_host.combat_impulse_fractions``; the motion law's
+limits, ``_dauntless_host.motion_limits``), the values the frozen Python
+walks gave when the scene's Python rows were recorded (C runtime phase 2
+hygiene, slice 2.8).
 """
+from tests.helpers import event_posts
+from tests.helpers import sub_members as _sm
 import math
 
 import App
 
 from engine import host_loop
-from engine.appc import subsystems, warp_state
+from engine.appc import warp_state
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.objects import PhysicsObjectClass
 from engine.appc.placement import PlacementObject
 from engine.appc.ship_iter import iter_ships
-from engine.appc.ship_motion import _effective_motion
+from tests.helpers.motion_limits import effective_motion as _effective_motion
 from engine.appc.ships import ShipClass_Create
 from engine.appc.subsystems import ImpulseEngineSubsystem
 from engine.core import loop as game_loop
 from engine.core import step_memo
 from tests.helpers import effect_split, headless_mission
+from tests.helpers import state_probe
 from tests.helpers.fight_audio import isolate_fight_audio
 from tests.helpers.k1_fight import _seed_every_rng
+from tests.helpers import ship_members
 
 MODEL = PhysicsObjectClass.DIRECTION_MODEL_SPACE
 WORLD = PhysicsObjectClass.DIRECTION_WORLD_SPACE
@@ -78,6 +87,15 @@ RAD_IES = (600, 650)        # ZeroLimits: its IES _radiation_out is set
 
 # ── the record ───────────────────────────────────────────────────────────────
 
+def impulse_fractions(ies):
+    """(online, output) of impulse.cc's walk for `ies` (None: no impulse
+    engine, handle -1)."""
+    import _dauntless_host as _h
+    handle = -1 if ies is None else _h.handle_of(ies)
+    assert handle is not None, "%r has no row" % (ies,)
+    return tuple(_h.combat_impulse_fractions(handle))
+
+
 def _f(v):
     return float(v).hex()
 
@@ -94,30 +112,38 @@ def _setpoint(sp):
 
 
 def _flight(ship):
-    flight = ship.__dict__.get("_insystem_warp_transit")
+    flight = state_probe.read(ship, "_insystem_warp_transit", None)
     if flight is None:
         return None
-    target = flight.target
+    target = state_probe.read(flight, "target")
     label = target.GetName() if hasattr(target, "GetName") else repr(target)
-    return [label, flight.speed_policy, _f(flight._parts_hold),
-            _f(flight._held)]
+    return [label, state_probe.read(flight, "speed_policy"),
+            _f(state_probe.read(flight, "_parts_hold")),
+            _f(state_probe.read(flight, "_held"))]
 
 
 def _motion_row(ship):
-    d = ship.__dict__
+    # Through tests/helpers/state_probe: the fields kernel M writes are
+    # owned by the row since Stage 3c (an attribute read, never the instance
+    # dict); `_warp_consumed` is still an instance-dict read. None while
+    # absent.
+    def a(name):
+        return state_probe.read(ship, name, None)
     ies = ship.GetImpulseEngineSubsystem()
-    online, output = subsystems.impulse_fractions(ies)
+    online, output = impulse_fractions(ies)
     em = _effective_motion(ship)
-    consumed = d.get("_warp_consumed")
-    space = d.get("_angular_space")
-    speed = d.get("_current_speed")
+    consumed = a("_warp_consumed")
+    # Owned since Stage 4d Task 4: through the descriptor, None while absent
+    # (as the dict read was).
+    space = a("_angular_space")
+    speed = a("_current_speed")
     return ["motion", ship.GetName(),
             None if speed is None else _f(speed),
-            _vec(d.get("_current_angular_velocity")),
-            _vec(d.get("_drift_velocity")),
-            _setpoint(d.get("_speed_setpoint")),
-            _vec(d.get("_target_angular_velocity_setpoint")),
-            _vec(d.get("_angular_velocity")),
+            _vec(a("_current_angular_velocity")),
+            _vec(a("_drift_velocity")),
+            _setpoint(a("_speed_setpoint")),     # owned since 7c
+            _vec(a("_target_angular_velocity_setpoint")),
+            _vec(a("_angular_velocity")),
             None if space is None else int(space),
             _flight(ship),
             None if consumed is None else bool(consumed),
@@ -160,8 +186,8 @@ def _bare(name, pSet, x, y, impulse=False):
     ship.SetTranslateXYZ(x, y, 0.0)
     if impulse:
         ies = ImpulseEngineSubsystem("Impulse Engines")
-        ies._max_condition = 100.0
-        ies._condition = 100.0
+        _sm.put(ies, _max_condition=100.0)
+        _sm.put(ies, _condition=100.0)
         ship.SetImpulseEngineSubsystem(ies)
     pSet.AddObjectToSet(ship, name)
     return ship
@@ -174,8 +200,6 @@ def _pods(ship):
 
 def _build(mp, env, ships):
     """combat_stress for its set and player, then the cast (module doc)."""
-    mp.delenv("DAUNTLESS_NATIVE_COMBAT", raising=False)
-    mp.delenv("DAUNTLESS_NATIVE_AUDIT", raising=False)
     mp.delenv("OPEN_STBC_HOST_HEADLESS", raising=False)
     mp.setenv("DAUNTLESS_COMBAT_SHIPS", ships)
     for k, v in env.items():
@@ -186,6 +210,9 @@ def _build(mp, env, ships):
     _seed_every_rng(0)
     headless_mission.clear_in_flight()
     isolate_fight_audio(mp)
+    # Live before the load, as production (setup_sdk, Stage 7a); the env
+    # above is set first, as production reads it at boot.
+    nc.configure()
     headless_mission.load("engine.dev_missions.combat_stress")
     host_loop._reset_sensor_state()
     step_memo.forget()
@@ -242,7 +269,7 @@ def _setup(cast, player):
     cr.SetTargetAngularVelocityDirect(TGPoint3(0.3, 0.0, 0.2))
     pods = _pods(cr)
     assert len(pods) >= 2, len(pods)
-    pods[0]._radiation_out = True       # out of action throughout
+    _sm.put(pods[0], _radiation_out=True)       # out of action throughout
 
     cast["ZeroLimits"].SetSpeed(3.0, _fwd(), MODEL)
     cast["ZeroLimits"].SetTargetAngularVelocityDirect(
@@ -279,7 +306,7 @@ def _ramp_beat(ship, beat):
         ship.SetSpeed(4.0, TGPoint3(1.0, 1.0, 0.0), WORLD)
     elif beat == "no_speed":
         ship.SetTargetAngularVelocityDirect(TGPoint3(0.3, 0.0, 0.2))
-        ship._speed_setpoint = None
+        ship_members.put(ship, _speed_setpoint=None)
     else:
         raise AssertionError(beat)
 
@@ -311,8 +338,8 @@ def _beats(t, cast, player, placement):
         pod = _pods(cast["Cripple"])[1]
         pod.SetCondition(pod.GetMaxCondition())
     if t in RAD_IES:
-        cast["ZeroLimits"].GetImpulseEngineSubsystem()._radiation_out = (
-            t == RAD_IES[0])
+        _sm.put(cast["ZeroLimits"].GetImpulseEngineSubsystem(),
+                _radiation_out=(t == RAD_IES[0]))
     if t == TICK_PLAYER:
         player.SetSpeed(3.0, _fwd(), MODEL)
 
@@ -360,7 +387,7 @@ def run(mp, env, ticks):
             events.append(row)
         return _orig(evt)
 
-    mp.setattr(App.g_kEventManager, "AddEvent", add_event)
+    event_posts.observe(mp, add_event)
     _seed_every_rng(20261110)
     loop = game_loop.GameLoop(owns_boundary=False)
 
@@ -382,11 +409,11 @@ def run(mp, env, ticks):
                      + motion_rows(ships) + golden_fight._stage_rows(ships))
         # ── the scene's own evidence
         seen["anchor"].add(_pos(cast["Anchor"]))
-        w = cast["Warper"].__dict__.get("_insystem_warp_transit")
+        w = state_probe.read(cast["Warper"], "_insystem_warp_transit", None)
         seen["warper_flight"].append(w is not None)
         b = cast["WarperBoP"]
-        bf = b.__dict__.get("_insystem_warp_transit")
-        if bf is not None and bf._parts_hold > 0.0:
+        bf = state_probe.read(b, "_insystem_warp_transit", None)
+        if bf is not None and state_probe.read(bf, "_parts_hold") > 0.0:
             seen["bop_hold"] += 1
             if _pos(b) != last.get("bop"):
                 seen["bop_moved"] += 1
@@ -394,22 +421,23 @@ def run(mp, env, ticks):
         if warp_state.is_arriving(cast["Arriver"]):
             seen["arriving"] += 1
         seen["drift_set"].append(
-            cast["Cripple"].__dict__.get("_drift_velocity") is not None)
+            state_probe.read(cast["Cripple"], "_drift_velocity") is not None)
         (player_before if t < TICK_PLAYER else player_after).add(
             _pos(player))
         ramp = cast["Ramp"]
         cap = _effective_motion(ramp).max_speed
-        if abs(ramp._current_speed - cap) < 0.1 and "cap" not in seen:
+        ramp_speed = state_probe.read(ramp, "_current_speed")
+        if abs(ramp_speed - cap) < 0.1 and "cap" not in seen:
             seen["cap"] = t
-        if ramp._current_speed < 0.0 and "neg" not in seen:
+        if ramp_speed < 0.0 and "neg" not in seen:
             seen["neg"] = t
         if t == RAD_IES[0] + 1 or t == RAD_IES[1] - 1:
-            seen.setdefault("rad", []).append(subsystems.impulse_fractions(
+            seen.setdefault("rad", []).append(impulse_fractions(
                 cast["ZeroLimits"].GetImpulseEngineSubsystem()))
         if t == TICK_BARE:      # written at the start of this very tick
             bare = cast["Bare"]
-            seen["bare"] = (bare._current_speed,
-                            bare._speed_setpoint[0])
+            seen["bare"] = (state_probe.read(bare, "_current_speed"),
+                            state_probe.read(bare, "_speed_setpoint")[0])
 
     # ── the scene is what it claims
     assert seen["anchor"] == {pre["Anchor"]}, "Anchor moved"
@@ -435,4 +463,6 @@ def run(mp, env, ticks):
     print("[motion_branches] Ramp at cap from tick %d, negative from %d"
           % (seen["cap"], seen["neg"]))
     assert 1 in posts and 0 in posts, posts     # ET_IN_SYSTEM_WARP both ways
+    # The scene fires no owned watcher (effect_split.Queued.assert_observed).
+    queued.assert_observed(owned=False)
     return state, events, queued.rows

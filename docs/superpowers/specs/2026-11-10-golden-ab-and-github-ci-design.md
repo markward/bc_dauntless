@@ -108,7 +108,7 @@ its whole-log golden. Whether each scene stays a separate test, and which
 gate tier it lands in, is the builder's call within the gate-tier rules.
 
 **Keep the Python-motion vs native-motion check, live (my call).**
-`test_motion_branches_python_motion_arm` today runs `motion_branches` with
+`test_motion_branches_rows_are_the_recorded_rows` today runs `motion_branches` with
 `DAUNTLESS_NATIVE_MOTION=0` and checks it against the native recording. It is
 the only whole-scene proof that kernel M matches `ship_motion.py` bit for bit,
 and CLAUDE.md keeps `ship_motion.py` as the reference. It becomes a two-arm

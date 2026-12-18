@@ -16,6 +16,7 @@ import pytest
 import App
 from engine.appc.math import TGPoint3
 from engine.appc.ships import ShipClass_Create
+from tests.helpers import ship_members
 
 
 # ── IsPlayerShip ────────────────────────────────────────────────────────────
@@ -47,11 +48,11 @@ def test_is_player_ship_false_with_no_game():
 # ── IsReverse ───────────────────────────────────────────────────────────────
 def test_is_reverse_reflects_speed_sign():
     ship = ShipClass_Create("S")
-    ship._current_speed = 12.0
+    ship_members.put(ship, _current_speed=12.0)
     assert ship.IsReverse() == 0
-    ship._current_speed = -3.0
+    ship_members.put(ship, _current_speed=-3.0)
     assert ship.IsReverse() == 1
-    ship._current_speed = 0.0
+    ship_members.put(ship, _current_speed=0.0)
     assert ship.IsReverse() == 0
 
 
@@ -59,44 +60,54 @@ def test_is_reverse_reflects_speed_sign():
 def test_get_impulse_is_speed_fraction():
     ship = ShipClass_Create("S")
     ship.GetImpulseEngineSubsystem().SetMaxSpeed(10.0)
-    ship._current_speed = 5.0
+    ship_members.put(ship, _current_speed=5.0)
     assert ship.GetImpulse() == pytest.approx(0.5)
-    ship._current_speed = -10.0          # reverse: magnitude only, sign via IsReverse
+    ship_members.put(ship, _current_speed=-10.0)          # reverse: magnitude only, sign via IsReverse
     assert ship.GetImpulse() == pytest.approx(1.0)
 
 
 def test_get_impulse_zero_without_max_speed():
     ship = ShipClass_Create("S")
     ship.GetImpulseEngineSubsystem().SetMaxSpeed(0.0)
-    ship._current_speed = 5.0
+    ship_members.put(ship, _current_speed=5.0)
     assert ship.GetImpulse() == 0.0      # no divide-by-zero, no stub
 
 
 # ── CompleteStop ────────────────────────────────────────────────────────────
 def test_complete_stop_halts_the_ship():
     ship = ShipClass_Create("S")
-    ship._current_speed = 40.0
+    ship_members.put(ship, _current_speed=40.0)
     ship.SetSpeed(40.0, TGPoint3(0, 1, 0), 0)
     ship.SetTargetAngularVelocityDirect(TGPoint3(1, 1, 1))
-    ship._current_angular_velocity = TGPoint3(2, 2, 2)
+    ship_members.put(ship, _current_angular_velocity=TGPoint3(2, 2, 2))
     ship.CompleteStop()
-    assert ship._current_speed == 0.0
+    assert ship_members.get(ship, "_current_speed") == 0.0
     sp = ship.GetSpeedSetpoint()
     assert sp is not None and sp[0] == 0.0
-    assert ship._current_angular_velocity.Length() == 0.0
+    assert ship_members.get(ship, '_current_angular_velocity').Length() == 0.0
 
 
 # ── StopFiringWeapons ───────────────────────────────────────────────────────
 def test_stop_firing_weapons_ceasefires_every_system():
+    """Every weapon system's StopFiring runs: seen by its effect (each
+    system's `_last_group_fired`, which StopFiring sets to -1). The C
+    StopFiringWeapons calls each system's C StopFiring (C runtime phase 2
+    Task 11c deleted the weapon join that called it by attribute), so an
+    instance attribute standing in for it is not what runs (programme spec
+    §3.2): the spies stay silent."""
+    from tests.helpers import sub_members as _sm
     ship = ShipClass_Create("S")
     calls = []
-    for getter in (ship.GetPhaserSystem, ship.GetTorpedoSystem,
-                   ship.GetPulseWeaponSystem, ship.GetTractorBeamSystem):
-        sys_ = getter()
+    systems = [getter() for getter in (
+        ship.GetPhaserSystem, ship.GetTorpedoSystem,
+        ship.GetPulseWeaponSystem, ship.GetTractorBeamSystem)]
+    for sys_ in systems:
+        _sm.put(sys_, _last_group_fired=7)
         sys_.StopFiring = (lambda name: (lambda *a, **k: calls.append(name)))(
             sys_.GetName())
     ship.StopFiringWeapons()
-    assert len(calls) == 4
+    assert [_sm.get(s, "_last_group_fired") for s in systems] == [-1] * 4
+    assert calls == []
 
 
 # ── Net player id ───────────────────────────────────────────────────────────

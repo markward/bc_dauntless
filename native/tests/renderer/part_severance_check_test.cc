@@ -228,7 +228,7 @@ scenegraph::InstanceId blown_parent(scenegraph::World& world) {
     inst->rim_strength = 0.4f;
     inst->emissive_scale = 0.5f;
     inst->comm_set_id = 3;
-    inst->hull_damage.add(glm::vec3(10.5f, 2.5f, 2.5f), glm::vec3(0.f), 1.2f, 10.f,
+    inst->hull_damage.mutate().add(glm::vec3(10.5f, 2.5f, 2.5f), glm::vec3(0.f), 1.2f, 10.f,
                           scenegraph::HullDamageKind::Internal);
     return id;
 }
@@ -253,7 +253,7 @@ TEST(PartSeverance, SplitHidesThePartOnTheParentAndInstancesAChunk) {
     EXPECT_TRUE(chunk->rim_eligible);
     EXPECT_FLOAT_EQ(chunk->rim_strength, 0.4f);
     EXPECT_EQ(chunk->comm_set_id, 3u);
-    EXPECT_EQ(chunk->hull_damage.count(), 1) << "the chunk keeps the parent's records";
+    EXPECT_EQ(chunk->hull_damage.get().count(), 1) << "the chunk keeps the parent's records";
 }
 
 // Phase 4, Task 5: a severed chunk is dead -- no window glow, whatever the
@@ -341,7 +341,7 @@ TEST(PartSeverance, SplitAfterALossNeverSeversTheRemainingHull) {
     const auto parent = blown_parent(world);
     ASSERT_EQ(renderer::split_severed_parts(world, parent, s, bridge_hit(10.f), 6.f).size(), 1u);
     // The saucer blast lands on the store too, so the second check runs.
-    world.get(parent)->hull_damage.add(glm::vec3(0.f, 3.f, 3.f), glm::vec3(0.f), 7.f, 1000.f,
+    world.get(parent)->hull_damage.mutate().add(glm::vec3(0.f, 3.f, 3.f), glm::vec3(0.f), 7.f, 1000.f,
                                        scenegraph::HullDamageKind::Internal);
     renderer::SeveranceStats st;
     EXPECT_TRUE(renderer::split_severed_parts(world, parent, s, bridge_and_saucer_hit(), 6.f, &st)
@@ -372,7 +372,7 @@ TEST(PartSeverance, SplitKeepsAnUnhideablePartInTheConnectivity) {
     ASSERT_EQ(st.floods, 1) << "nothing broke: the flood never ran, the test is vacuous";
     scenegraph::World world;
     const auto parent = blown_parent(world);
-    world.get(parent)->hull_damage = scenegraph::HullDamageStore{};
+    world.get(parent)->hull_damage.mutate() = scenegraph::HullDamageStore{};
     EXPECT_TRUE(renderer::split_severed_parts(world, parent, s, far, 6.f).empty());
     EXPECT_EQ(world.get(parent)->severed_parts, 0u);
 }
@@ -504,15 +504,15 @@ TEST(PartSeverance, SplitSkipsAnUnchangedHull) {
     const auto parent = blown_parent(world);
     renderer::SeveranceStats st;
     // A store that blows nothing through: checked once, then skipped.
-    world.get(parent)->hull_damage = scenegraph::HullDamageStore{};
-    world.get(parent)->hull_damage.add(glm::vec3(3.f), glm::vec3(0.f), 1.f, 1.f,
+    world.get(parent)->hull_damage.mutate() = scenegraph::HullDamageStore{};
+    world.get(parent)->hull_damage.mutate().add(glm::vec3(3.f), glm::vec3(0.f), 1.f, 1.f,
                                        scenegraph::HullDamageKind::Internal);
     EXPECT_TRUE(renderer::split_severed_parts(world, parent, s, bridge_hit(2.f), 6.f, &st).empty());
     EXPECT_EQ(st.checks, 1);
     EXPECT_TRUE(renderer::split_severed_parts(world, parent, s, bridge_hit(2.f), 6.f, &st).empty());
     EXPECT_EQ(st.checks, 1) << "same revision, same severed parts: skipped";
     // New damage (the store revision moves): checked again, and it severs.
-    world.get(parent)->hull_damage.add(glm::vec3(10.5f, 2.5f, 2.5f), glm::vec3(0.f), 1.2f, 10.f,
+    world.get(parent)->hull_damage.mutate().add(glm::vec3(10.5f, 2.5f, 2.5f), glm::vec3(0.f), 1.2f, 10.f,
                                        scenegraph::HullDamageKind::Internal);
     EXPECT_EQ(renderer::split_severed_parts(world, parent, s, bridge_hit(10.f), 6.f, &st).size(),
               1u);
@@ -533,13 +533,13 @@ TEST(PartSeverance, AChunkKeepsTheParentsScorchMarks) {
     auto s = make_seg();
     scenegraph::World world;
     const auto parent = blown_parent(world);
-    world.get(parent)->decals.add(glm::vec3(14.f, 3.f, 6.f), glm::vec3(0, 0, 1), 0.5f, 1.f,
+    world.get(parent)->decals.mutate().add(glm::vec3(14.f, 3.f, 6.f), glm::vec3(0, 0, 1), 0.5f, 1.f,
                                   scenegraph::WeaponClass::Scorch, 0.f);
-    world.get(parent)->decals.add(glm::vec3(2.f, 3.f, 6.f), glm::vec3(0, 0, 1), 0.5f, 1.f,
+    world.get(parent)->decals.mutate().add(glm::vec3(2.f, 3.f, 6.f), glm::vec3(0, 0, 1), 0.5f, 1.f,
                                   scenegraph::WeaponClass::Scorch, 0.f);
     const auto r = renderer::split_severed_parts(world, parent, s, bridge_hit(10.f), 6.f);
     ASSERT_EQ(r.size(), 1u);
-    EXPECT_EQ(world.get(r[0].chunk)->decals.count(), 2u) << "the piece keeps its scorch";
+    EXPECT_EQ(world.get(r[0].chunk)->decals.get().count(), 2u) << "the piece keeps its scorch";
 }
 
 TEST(PartSeverance, ASkinnedModelNeverSevers) {
@@ -623,7 +623,7 @@ TEST(PartSeveranceAsync, FirstPollIsPendingThenMatchesTheSynchronousSplit) {
     EXPECT_EQ(chunk->shown_parts, ref_chunk->shown_parts);
     EXPECT_EQ(chunk->world, ref_chunk->world);
     EXPECT_EQ(chunk->emissive_scale, 0.0f);
-    EXPECT_EQ(chunk->hull_damage.count(), ref_chunk->hull_damage.count());
+    EXPECT_EQ(chunk->hull_damage.get().count(), ref_chunk->hull_damage.get().count());
     EXPECT_TRUE(world.get(parent)->part_check.valid);
 
     // Nothing changed since: no new job (the stamp), and nothing re-reported.
@@ -645,7 +645,7 @@ TEST(PartSeveranceAsync, AResultIsDroppedWhenTheRevisionMovedMeanwhile) {
     ASSERT_TRUE(jobs.poll(world, parent, seg, fixed_damage(bridge_hit(10.f)), 6.f, false, &st)
                     .pending);
     jobs.wait_for_test(parent);
-    world.get(parent)->hull_damage.add(glm::vec3(3.f), glm::vec3(0.f), 1.f, 1.f,
+    world.get(parent)->hull_damage.mutate().add(glm::vec3(3.f), glm::vec3(0.f), 1.f, 1.f,
                                        scenegraph::HullDamageKind::Internal);
     const auto stale = jobs.poll(world, parent, seg, fixed_damage(bridge_hit(10.f)), 6.f,
                                  false, &st);

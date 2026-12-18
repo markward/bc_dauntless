@@ -23,6 +23,7 @@ Spec: docs/superpowers/specs/2026-07-12-identifier-centric-ui-attention-design.m
 """
 
 from engine.appc.tg_ui.widgets import ensure_widget_id
+from engine.core.ids import TGObject, implements
 
 _highlighted: set = set()
 _colors: dict = {}
@@ -64,8 +65,9 @@ def apply(node: dict, wid: int, widget) -> None:
     color = highlight_color(wid)
     if color is not None:
         node["attentionColor"] = color
-    # __dict__, never getattr: TGObject.__getattr__ answers any missing
-    # attribute with a TRUTHY _Stub, and the repair pane's rows are
+    # __dict__, never getattr: before Stage 4d TGObject's catch-all
+    # __getattr__ answered a missing attribute with a TRUTHY _Stub; the
+    # __dict__ read stays the rule. The repair pane's rows are
     # ShipSubsystems rather than TG widgets -- so getattr(widget,
     # "_highlighted", False) would light every repair row forever. Same
     # reasoning (and the same read) as CrewMenuPanel._contains.
@@ -121,11 +123,18 @@ def show_pointer_arrow(pAction=None, pUIObject=None, eDirection=0,
     # Preserve the SDK's own gates (MissionLib.py:4413-4416).
     if pUIObject is None:
         return 0
-    try:
-        if pUIObject.IsCompletelyVisible() == 0:
+    if isinstance(pUIObject, TGObject) and \
+            not implements(pUIObject, "IsCompletelyVisible"):
+        # A TGObject with no visibility of its own (a subsystem standing for
+        # its repair-queue row) takes the arrow: TGObject's catch-all used
+        # to answer a stub that never compared equal to 0 (Stage 4d R1).
+        pass
+    else:
+        try:
+            if pUIObject.IsCompletelyVisible() == 0:
+                return 0
+        except AttributeError:
             return 0
-    except AttributeError:
-        return 0
     wid = ensure_widget_id(pUIObject)
     _highlighted.add(wid)
     color = _coerce_highlight_color(kColor)

@@ -16,7 +16,8 @@ import pytest
 
 from engine.appc.articulation import part_transform_point
 from engine.appc.math import TGPoint3, TGMatrix3
-from engine.appc.subsystems import subsystem_world_position
+from _dauntless_host import subsystem_world_position
+from tests.helpers.art_ship import art_ship
 
 
 class _Sub:
@@ -30,30 +31,21 @@ class _Sub:
         return None
 
 
-class _Ship:
-    """Identity rotation at the origin, so world == body and the assertions
-    read as the body-frame offsets they are. `deflection` is a test
-    convenience: the fraction (0..1) of each part's swing from the NIF
-    pose to its authored "cruise" pose (the fully-deflected, up/cold pose),
-    written into `_articulation_poses`, the ONLY thing
-    `part_transform_point` (via `pose_for_part`) reads -- there is no scalar
-    fallback."""
-
-    def __init__(self, deflection, leaf="birdofprey"):
-        from engine.appc import articulation, part_pose
-        self._articulation_leaf = leaf
-        self._articulation_poses = {
-            p.GetName(): part_pose.interpolate(
-                part_pose.IDENTITY, p.pose_for("cruise"), p.anchor,
-                deflection)
-            for p in articulation.rig_for(leaf)
-        }
-
-    def GetWorldLocation(self):
-        return TGPoint3(0.0, 0.0, 0.0)
-
-    def GetWorldRotation(self):
-        return TGMatrix3()
+def _Ship(deflection, leaf="birdofprey", rot=None):
+    """A real ship (tests/helpers/art_ship.py): identity rotation at the
+    origin unless `rot` is given, so world == body and the assertions read
+    as the body-frame offsets they are. `deflection` is a test convenience:
+    the fraction (0..1) of each part's swing from the NIF pose to its
+    authored "cruise" pose (the fully-deflected, up/cold pose), written into
+    the ship's pose state, the ONLY thing `part_transform_point` (via
+    `pose_for_part`) reads -- there is no scalar fallback."""
+    from engine.appc import articulation, part_pose
+    return art_ship(leaf, poses={
+        p.GetName(): part_pose.interpolate(
+            part_pose.IDENTITY, p.pose_for("cruise"), p.anchor,
+            deflection)
+        for p in articulation.rig_for(leaf)
+    }, rot=rot)
 
 
 STAR_CANNON = (1.008, 0.450, -0.670)
@@ -82,10 +74,19 @@ def test_an_unrigged_ship_is_byte_identical():
     assert (w.x, w.y, w.z) == pytest.approx(STAR_CANNON)
 
 
-def test_a_ship_without_articulation_support_still_works():
-    """A prop or test double with no `_articulation_leaf`/`_articulation_poses`
-    must not raise — this function is on the firing path for every weapon in
-    the game."""
+def test_a_real_ship_with_no_articulation_state_still_works():
+    """A ship nothing ever gave a leaf or a pose must not raise -- this
+    function is on the firing path for every weapon in the game -- and its
+    mount is the rest mount, exactly."""
+    from engine.appc.ships import ShipClass
+    w = subsystem_world_position(_Sub(STAR_CANNON), ShipClass())
+    assert (w.x, w.y, w.z) == STAR_CANNON
+
+
+def test_a_ship_that_is_no_objectclass_is_refused():
+    """The firing path only ever sees App ships. A double that is no
+    ObjectClass has no native record: the mount's articulation query refuses
+    it (Ruling CPA-17 OD-A2), it is not asked for attributes."""
     class _Bare:
         def GetWorldLocation(self):
             return TGPoint3(0.0, 0.0, 0.0)
@@ -93,8 +94,8 @@ def test_a_ship_without_articulation_support_still_works():
         def GetWorldRotation(self):
             return TGMatrix3()
 
-    w = subsystem_world_position(_Sub(STAR_CANNON), _Bare())
-    assert (w.x, w.y, w.z) == pytest.approx(STAR_CANNON)
+    with pytest.raises(RuntimeError, match=r"no native record \(_Bare\)"):
+        subsystem_world_position(_Sub(STAR_CANNON), _Bare())
 
 
 def test_ship_rotation_is_applied_after_the_part_transform():
@@ -112,11 +113,7 @@ def test_ship_rotation_is_applied_after_the_part_transform():
     angle = math.radians(30.0)
     rot = TGMatrix3().MakeXRotation(angle)
 
-    class _RotatedShip(_Ship):
-        def GetWorldRotation(self):
-            return rot
-
-    ship = _RotatedShip(1.0)
+    ship = _Ship(1.0, rot=rot)
 
     # Step 1: articulate the mount in BODY frame (wings up, deflection 1.0).
     ax, ay, az = part_transform_point(ship, STAR_CANNON)

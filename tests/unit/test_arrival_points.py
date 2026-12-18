@@ -78,15 +78,53 @@ def test_a_linked_placement_still_wins_in_a_tunnel_warp(drydock):
     assert _xyz(player.GetWorldLocation()) == (1.0, 1.0, 1.0)
 
 
-def test_a_dash_plans_to_the_point(drydock, monkeypatch):
+def test_a_dash_plans_to_the_point(drydock):
+    """Checkpoint A sweep (AUD-2): a Set Course dash into DryDock's default
+    placement is planned to the arrival point, not to "Player Start" one
+    unit from the Dry Dock: the dash's waypoint is the point and its planned
+    end is the point's system position."""
     from engine.systems import frames
-    seen = []
-
-    def system_position(obj):
-        seen.append(obj)
-        return None                  # stop before planning: no dash starts
-
-    monkeypatch.setattr(frames, "system_position", system_position)
+    point = drydock.GetObject(ap.NAME)
+    start = drydock.GetObject("Player Start")
     player = App.ShipClass_Create()
-    assert dash.start_set_course(player, drydock, "Player Start", {}) is False
-    assert seen[0] is drydock.GetObject(ap.NAME)
+    player.SetName("player")
+    drydock.AddObjectToSet(player, "player")
+    player.SetTranslateXYZ(400.0, -300.0, 50.0)
+    try:
+        assert dash.start_set_course(player, drydock, "Player Start", {}) is True
+        st = dash._state(player)
+        assert st.placement == ap.NAME
+        assert st.waypoint is point
+        want = frames.system_position(point)[1:]
+        assert st.end == pytest.approx(want, abs=1e-9)
+        assert st.path.end == pytest.approx(want, abs=1e-9)
+        assert st.end != pytest.approx(frames.system_position(start)[1:],
+                                       abs=1.0)
+    finally:
+        dash.abandon(player)
+
+
+class _NotASet:
+    """Answers GetObject as a set would, but is no SetClass."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def GetObject(self, name):
+        return self._inner.GetObject(name)
+
+
+@pytest.mark.parametrize("make", [lambda s: object(), _NotASet],
+                         ids=["plain", "duck"])
+def test_a_dash_to_a_non_set_is_a_type_error(drydock, make):
+    """Checkpoint A sweep (M4, ruling CPA-1): the C dash reads the
+    destination through SetClass's own lookup, so a destination that is no
+    SetClass is refused as SetClass.GetObject refuses one, TypeError, before
+    anything is read or stored."""
+    player = App.ShipClass_Create()
+    player.SetName("player")
+    drydock.AddObjectToSet(player, "player")
+    with pytest.raises(TypeError):
+        dash.start_set_course(player, make(drydock), "Player Start", {})
+    assert dash._state(player) is None
+    assert not dash.is_dashing(player)

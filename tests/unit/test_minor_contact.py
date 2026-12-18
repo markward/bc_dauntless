@@ -1,4 +1,5 @@
 import pytest
+from tests.helpers import swallow_observer
 
 from engine.rocks import minor_contact as mc
 from engine.rocks import minor_dials as md
@@ -89,8 +90,8 @@ def test_a_raising_contact_pump_never_breaks_the_frame(monkeypatch):
 
     logged = []
     monkeypatch.setattr(mc, "pump", boom)
-    monkeypatch.setattr(dev_mode, "log_swallowed",
-                        lambda what, e: logged.append((what, type(e))))
+    swallow_observer.intercept(monkeypatch,
+                               lambda what, e: logged.append((what, type(e))))
     host_loop._pump_minor_contact(object(), session=None)
     assert logged == [("minor contact pump", RuntimeError)]
     src = host_frame_source.run_source()

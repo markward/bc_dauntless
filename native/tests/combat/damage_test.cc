@@ -39,9 +39,6 @@ struct World {
         store.set_rotation(xi, xg, kIdentity);
         ship = m.register_row(Kind::Object, xi, xg, 1);
         m.set_i(ship, Field::is_ship_class, 1);
-        m.set_i(ship, Field::has_real_get_shields, 1);
-        m.set_i(ship, Field::has_cloak_getter, 1);
-        m.set_i(ship, Field::dmg_ship, 1);
         m.set_i(ship, Field::_hurtable, 1);
         m.set_f(ship, Field::_scale, 1.0);
         m.set_fv(ship, Field::_shield_hull_box_center, {0.0, 0.0, 0.0});
@@ -54,7 +51,6 @@ struct World {
         m.set_ref(ship, Field::_hull, hull);
         sensor = subsystem(200.0, {0.0, 1.5, 0.0}, 0.5);
         shields = subsystem(100.0, {0.0, 0.0, -3.0}, 0.0);
-        m.set_i(shields, Field::has_shields, 1);
         m.set_i(shields, Field::_is_on, 1);
         m.set_floats(shields, Field::_current_shields,
                      {1000, 1000, 1000, 1000, 1000, 1000});
@@ -201,13 +197,51 @@ TEST(Damage, AWriteEmitsWatchersThenTheEventThenTheRepair) {
     EXPECT_EQ(watch.ops[2].number, 1.0);
     EXPECT_EQ(watch.ops[3].number, 0.2);
     EXPECT_EQ(out.entries[1].ops[1].integer, 1);        // SUBSYS_DISABLED
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::comb_watch_value), 0.2);
     EXPECT_EQ(w.m.get_f(w.sensor, Field::cond_watch_value), 0.2);
     EXPECT_EQ(w.m.get_i(w.sensor, Field::_threshold_state), 1);
-    std::vector<std::string_view> fields;
-    for (const LoggedWrite& lw : out.writes) fields.push_back(lw.field);
-    EXPECT_EQ(fields, (std::vector<std::string_view>{
-                          "_condition", "_combined_watcher",
-                          "_condition_watcher", "_threshold_state"}));
+    // The row OWNS the watchers' values too (Stage 3d; our design): a
+    // mirror write each, with its undo, in the Python's order (the
+    // condition, the combined watcher, the condition watcher, the state).
+    std::vector<Field> fields;
+    for (const DamageUndo& u : out.undo) fields.push_back(u.f);
+    EXPECT_EQ(fields, (std::vector<Field>{
+                          Field::_condition, Field::comb_watch_value,
+                          Field::cond_watch_value, Field::_threshold_state}));
+    undo_damage(w.m, out.undo);
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::comb_watch_value), 1.0);
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::cond_watch_value), 1.0);
+}
+
+// Nothing a damage call does is delivered to Python as a write (Stage 3d:
+// the rows own every value the chain writes), so DamageOut carries only the
+// entries and the undo log.
+template <class T>
+constexpr bool kHasWrites = requires(T t) { t.writes; };
+
+TEST(Damage, DamageOutCarriesNoWrites) {
+    EXPECT_FALSE(kHasWrites<DamageOut>);
+}
+
+TEST(Damage, AConditionWriteIsNotLoggedForPythonAndKeepsItsUndo) {
+    // The row OWNS `_condition` and `_threshold_state` (native App layer
+    // Stage 3d; our design): the mirror write is the whole write, never
+    // logged for a copy-back into Python (DamageOut has no writes); the
+    // undo still holds the old value, so a fallback restores it.
+    World w;                                            // no watchers
+    DamageOut out;
+    set_condition(w.m, w.sensor, 40.0, -1, -1, out);    // 20%: disabled
+    EXPECT_EQ(w.cond(w.sensor), 40.0);
+    EXPECT_EQ(w.m.get_i(w.sensor, Field::_threshold_state), 1);
+    ASSERT_EQ(out.undo.size(), 2u);
+    EXPECT_EQ(out.undo[0].h, w.sensor);
+    EXPECT_EQ(out.undo[0].f, Field::_condition);
+    EXPECT_EQ(out.undo[0].d, 200.0);
+    EXPECT_EQ(out.undo[1].f, Field::_threshold_state);
+    EXPECT_EQ(out.undo[1].i, 0);
+    undo_damage(w.m, out.undo);
+    EXPECT_EQ(w.cond(w.sensor), 200.0);
+    EXPECT_EQ(w.m.get_i(w.sensor, Field::_threshold_state), 0);
 }
 
 TEST(Damage, AQueuedSubsystemEmitsNoRepair) {
@@ -281,7 +315,7 @@ TEST(Damage, AnUnhurtableShipTakesNothingAndStillReportsTheHit) {
     DamageOut out;
     apply_hit(w.m, w.hit(300.0, {0.0, 2.0, 0.0}), {}, out);
     EXPECT_EQ(w.face(0), 1000.0);
-    EXPECT_TRUE(out.writes.empty());
+    EXPECT_TRUE(out.undo.empty());                      // nothing written
     ASSERT_EQ(kinds(out), (std::vector<K>{K::HIT_PRESENT, K::WEAPON_HIT}));
     EXPECT_FALSE(out.entries[0].ops[18].boolean);       // persist_decal
     EXPECT_EQ(out.entries[0].ops[12].number, 300.0);    // absorbed, as shown
@@ -313,7 +347,7 @@ TEST(Damage, AFallbackRestoresEveryWriteAndKeepsWhatOutHeld) {
     World w;
     DamageOut out;
     set_condition(w.m, w.sensor, 150.0, -1, -1, out);
-    const size_t writes = out.writes.size(), entries = out.entries.size();
+    const size_t entries = out.entries.size(), undo = out.undo.size();
     // The hull is written first, then the walk meets a row it cannot name.
     w.m.set_mount_order(w.ship, {w.sensor, kRefUnrepresentable});
     HitInput in = w.hit(100.0, {0.0, 1.0, 0.0});
@@ -322,14 +356,16 @@ TEST(Damage, AFallbackRestoresEveryWriteAndKeepsWhatOutHeld) {
     EXPECT_EQ(w.cond(w.hull), 1000.0);
     EXPECT_EQ(w.cond(w.sensor), 150.0);
     EXPECT_EQ(w.m.get_i(w.hull, Field::_threshold_state), 0);
-    EXPECT_EQ(out.writes.size(), writes);
     EXPECT_EQ(out.entries.size(), entries);
-    EXPECT_EQ(out.undo.size(), writes);
+    EXPECT_EQ(out.undo.size(), undo);
 }
 
 TEST(Damage, UndoDamageRestoresAHitAndOutKeepsOneUndoPerWrite) {
     // K2's pulse is rolled back with its walk (k2_beams.h): the undo log a
     // call leaves in `out` restores every value it wrote, faces included.
+    // No write is delivered to Python (the row owns `_current_shields`,
+    // Stage 3a, and every condition value, Stage 3d): every undo record
+    // stands for a mirror write alone.
     World w;
     w.m.set_float_at(w.shields, Field::_current_shields, 0, 450.0);
     w.m.set_float_at(w.shields, Field::_ramp_fraction, 0, 0.45);
@@ -337,9 +373,9 @@ TEST(Damage, UndoDamageRestoresAHitAndOutKeepsOneUndoPerWrite) {
     DamageOut out;
     set_condition(w.m, w.sensor, 150.0, -1, -1, out);
     const size_t first = out.undo.size();
-    EXPECT_EQ(first, out.writes.size());
+    EXPECT_EQ(first, 1u);                               // the condition
     apply_hit(w.m, w.hit(100.0, {0.0, 2.0, 0.0}), {}, out);
-    EXPECT_EQ(out.undo.size(), out.writes.size());
+    EXPECT_GT(out.undo.size(), first + 1);              // face 0, the hull
     EXPECT_NE(w.face(0), 450.0);
     EXPECT_NE(w.cond(w.hull), 1000.0);
     undo_damage(w.m, out.undo, first);
@@ -351,36 +387,118 @@ TEST(Damage, UndoDamageRestoresAHitAndOutKeepsOneUndoPerWrite) {
     EXPECT_EQ(w.cond(w.sensor), 200.0);
 }
 
-TEST(Damage, AClassThePythonOwnsFallsBack) {
+// ── subsystems.py ShipSubsystem.SetMaxCondition (Stage 3d spec §3.4) ───────
+
+TEST(Damage, SetMaxConditionSeedsTheConditionOnlyWhenAtMax) {
     World w;
-    w.m.set_i(w.sensor, Field::dmg_class, kDmgPython);
-    DamageOut out;
-    EXPECT_THROW(set_condition(w.m, w.sensor, 10.0, -1, -1, out),
-                 std::invalid_argument);
-    w.m.set_i(w.sensor, Field::dmg_class, kDmgLeaf);
-    w.m.set_i(w.sensor, Field::cond_watch_checks, kWatchForeign);
-    EXPECT_THROW(set_condition(w.m, w.sensor, 10.0, -1, -1, out),
-                 std::invalid_argument);
-    EXPECT_EQ(w.cond(w.sensor), 200.0);
-    w.m.set_i(w.ship, Field::dmg_ship, 0);
-    EXPECT_THROW(apply_hit(w.m, w.hit(1.0, {0, 0, 0}), {}, out),
-                 std::invalid_argument);
+    DamageOut at_max;                                   // 200 of 200
+    set_max_condition(w.m, w.sensor, 300.0, at_max);
+    EXPECT_EQ(w.cond(w.sensor), 300.0);                 // seeded
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::_max_condition), 300.0);
+    std::vector<Field> fields;
+    for (const DamageUndo& u : at_max.undo) fields.push_back(u.f);
+    EXPECT_EQ(fields, (std::vector<Field>{Field::_condition,
+                                          Field::_max_condition}));
+
+    w.m.set_f(w.sensor, Field::_condition, 150.0);      // below max
+    DamageOut below;
+    set_max_condition(w.m, w.sensor, 700.0, below);     // ~21%: disabled
+    EXPECT_EQ(w.cond(w.sensor), 150.0);                 // not seeded
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::_max_condition), 700.0);
+    fields.clear();
+    for (const DamageUndo& u : below.undo) fields.push_back(u.f);
+    EXPECT_EQ(fields, (std::vector<Field>{Field::_max_condition,
+                                          Field::_threshold_state}));
+    EXPECT_EQ(kinds(below), (std::vector<K>{K::SUBSYS_EVENT}));
+    undo_damage(w.m, below.undo);
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::_max_condition), 300.0);
+    EXPECT_EQ(w.m.get_i(w.sensor, Field::_threshold_state), 0);
 }
 
-TEST(Damage, ACloakWhoseClassPythonOwnsFallsBack) {
-    // shields_block reads the cloak's state for cloak_shields_suspended,
-    // which calls the class's IsCloaking / IsDecloaking.
+TEST(Damage, SetMaxConditionRefusalLeavesNothingToUndo) {
+    // A refusal after the first write (the watcher's percentage reads a
+    // _property the mirror cannot name) rolls the session back: nothing
+    // changed, and what `out` held before the call is kept.
     World w;
-    const int64_t cloak = w.subsystem(100.0, {0, 0, 0}, 0.0);
-    w.m.set_ref(w.ship, Field::_cloaking_subsystem, cloak);
     DamageOut out;
-    apply_hit(w.m, w.hit(1.0, {0.0, 1.0, 0.0}), {}, out);
-    w.m.set_i(cloak, Field::dmg_class, kDmgPython);
-    const double before = w.face(0);
-    DamageOut again;
-    EXPECT_THROW(apply_hit(w.m, w.hit(1.0, {0.0, 1.0, 0.0}), {}, again),
+    set_condition(w.m, w.sensor, 150.0, -1, -1, out);
+    const size_t entries = out.entries.size(), undo = out.undo.size();
+    w.m.set_i(w.sensor, Field::cond_watch_checks, 0);   // handed out
+    w.m.set_ref(w.sensor, Field::_property, kRefUnrepresentable);
+    EXPECT_THROW(set_max_condition(w.m, w.sensor, 300.0, out),
                  std::invalid_argument);
-    EXPECT_EQ(w.face(0), before);
+    EXPECT_EQ(w.cond(w.sensor), 150.0);
+    EXPECT_EQ(w.m.get_f(w.sensor, Field::_max_condition), 200.0);
+    EXPECT_EQ(out.entries.size(), entries);
+    EXPECT_EQ(out.undo.size(), undo);
+}
+
+TEST(Damage, APropertyWhoseMaxConditionIsNotOkRefuses) {
+    // Stage 3e Task 3: a Property row whose MaxCondition the row could not
+    // hold (MaxCondition_ok 0, the value stored neutral) is kept, and the
+    // chain's GetMaxCondition refuses, as for a _property it cannot name:
+    // the caller's Python body runs (`unrepresentable`).
+    World w;
+    DamageOut out;
+    const int64_t p = w.m.register_row(Kind::Property);
+    w.m.set_i(p, Field::MaxCondition_ok, 1);
+    w.m.set_ref(w.sensor, Field::_property, p);
+    set_condition(w.m, w.sensor, 150.0, -1, -1, out);   // answered
+    const size_t entries = out.entries.size(), undo = out.undo.size();
+    w.m.set_i(p, Field::MaxCondition_ok, 0);
+    EXPECT_THROW(set_condition(w.m, w.sensor, 120.0, -1, -1, out),
+                 std::invalid_argument);
+    EXPECT_EQ(w.cond(w.sensor), 150.0);
+    EXPECT_EQ(out.entries.size(), entries);
+    EXPECT_EQ(out.undo.size(), undo);
+}
+
+TEST(Damage, AHitOnAnObjectThatIsNoShipClassOnlyReportsItself) {
+    // C runtime phase 2 Task 12 (THE SHIP RULES): shields, the hull, the
+    // subsystem walk and the immunity flag are a ShipClass's, so an Object
+    // row of another class -- with a hull, a shield and mounts the ship
+    // rules would read -- writes nothing and reports the whole damage as
+    // reaching the hull, committed (never immune: `_hurtable` 0 here).
+    World w;
+    DamageOut out;
+    w.m.set_i(w.ship, Field::is_ship_class, 0);
+    w.m.set_i(w.ship, Field::_hurtable, 0);
+    apply_hit(w.m, w.hit(150.0, {0.0, 1.5, 0.0}), {}, out);
+    EXPECT_TRUE(out.undo.empty());
+    EXPECT_EQ(w.cond(w.hull), 1000.0);
+    EXPECT_EQ(w.cond(w.sensor), 200.0);
+    EXPECT_EQ(w.face(0), 1000.0);
+    ASSERT_EQ(kinds(out), (std::vector<K>{K::HIT_PRESENT, K::WEAPON_HIT}));
+    const DamageEntry& p = out.entries[0];
+    EXPECT_EQ(p.ops[0].handle, w.ship);
+    EXPECT_EQ(p.ops[10].number, 150.0);        // damage
+    EXPECT_EQ(p.ops[11].handle, -1);           // no primary subsystem
+    EXPECT_EQ(p.ops[12].number, 0.0);          // absorbed_shields
+    EXPECT_EQ(p.ops[13].number, 0.0);          // absorbed_subsystem
+    EXPECT_EQ(p.ops[14].number, 0.0);          // absorbed_hull
+    EXPECT_TRUE(p.ops[18].boolean);            // persist_decal (commit)
+    EXPECT_TRUE(out.entries[1].ops[13].boolean);   // is_hull_hit
+}
+
+TEST(Damage, ARowlessHitReportsItsTargetOperand) {
+    // A debris chunk or a torpedo: no row, so the report's target is the
+    // Target operand the binding resolves; the 2x cheat reads the source.
+    World w;
+    DamageOut out;
+    HitInput in = w.hit(10.0, {1.0, 2.0, 3.0});
+    in.ship = -1;
+    in.source = w.ship;
+    DamageContext ctx;
+    ctx.player = w.ship;
+    ctx.double_damage = true;
+    apply_hit_rowless(w.m, in, ctx, out);
+    EXPECT_TRUE(out.undo.empty());
+    ASSERT_EQ(kinds(out), (std::vector<K>{K::HIT_PRESENT, K::WEAPON_HIT}));
+    for (const DamageEntry& e : out.entries)
+        EXPECT_EQ(e.ops[0].type, DamageOperand::Type::Target);
+    EXPECT_EQ(out.entries[0].ops[10].number, 20.0);
+    EXPECT_EQ(out.entries[1].ops[2].number, 20.0);
+    EXPECT_TRUE(out.entries[0].ops[18].boolean);
 }
 
 // ── Representability (phase 6 follow-up 3: no per-tick patch scan) ──────────

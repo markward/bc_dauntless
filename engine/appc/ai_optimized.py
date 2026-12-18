@@ -16,11 +16,13 @@ stages-native-design.md section 5) built native versions of three hot bodies,
 used for an instance the stock rule (engine/appc/ai_native.py) calls stock and
 the SDK Python otherwise (the mod path; no build switch):
 
-* ``AvoidObstacles.TestCourseOverride``'s obstacle scan -> native. STAYS SDK
+* ``AvoidObstacles.TestCourseOverride`` -> native: a C callable (C runtime
+  phase 2 Task 18), the SDK body with its obstacle scan native. STAYS SDK
   Python: the rest of AvoidObstacles, and its RNG (the draws keep the stream
   order the goldens pin).
-* ``SelectTarget.GetTargetRating`` -> native. STAYS SDK Python:
-  ``FindGoodTarget``'s candidate step (the sensor gate patches it).
+* ``SelectTarget.GetTargetRating`` -> native: a C callable (Task 18). STAYS
+  SDK Python: ``FindGoodTarget``'s candidate step (the sensor gate patches
+  it).
 * ``FireScript.Update`` -> native, with ``ChooseTargetSubsystem`` and
   ``ChooseTorpType``. STAYS SDK Python: every side effect, RNG draw and script
   call it makes is performed by calling back into the SDK object.
@@ -105,13 +107,11 @@ PS_NORMAL.
 import functools
 import math
 import os
-import sys
 import types
 
 import App
 
 from engine.appc import ai_native
-from engine.appc import transform_store as _ts
 from engine.core import frame_profiler
 
 
@@ -131,6 +131,14 @@ class ManagePower:
     This class's job is to stop the AI deleting itself, which returning
     PS_NORMAL on the native cadence does exactly.
     """
+
+    # The native AI walk's preprocessor kind (Stage 5a Task 5; our design):
+    # for an instance with no Update / GetNextUpdateTime of its own, the walk
+    # answers PS_NORMAL and 3.0 itself, with no Python call, so a patch of
+    # this class's two methods is not seen there (aitree.h). Swapped in
+    # unconditionally by class name (OPTIMIZED_PREPROCESSORS), so there is
+    # no SDK body to defer to.
+    _dauntless_walk_kind = "manage_power"
 
     def __init__(self, bConservePower=0):
         self.bConservePower = bConservePower
@@ -183,143 +191,56 @@ AVOID_EVADING_UPDATE_DELAY_S = float(
 #
 # Deterministic by construction -- NO `random` in sim code. The offset is a
 # function of the ship's object id, so the same ship gets the same phase on
-# every run and across a save/restore. See _phase_factor for why the id is
-# avalanche-mixed rather than taken modulo directly.
+# every run and across a save/restore.
 #
 # The offset only ever SHORTENS the first interval (factor in (0, 1]), so no
 # re-decision is ever pushed past BC's own fMaximumUpdateDelay. Avoidance is a
 # safety system; the acceptable direction to err in is "scans sooner".
 #
-# 16 buckets: the interval is 0.25 s and a tick is 1/60 s, so the schedule has
-# 15 distinguishable tick phases. More buckets than that buys nothing (two
-# offsets under a tick apart land on the same tick); fewer wastes phases.
-_PHASE_BUCKETS = 16
-_PHASE_ATTR = "_avoid_phase_applied"
+# It is computed by the native AI walk alone (aitree.cc `phased_next`,
+# `phase_factor`, `phase_key`; Stage 5a Task 5): on the first reschedule of an
+# instance with no GetNextUpdateTime of its own, the SDK delay times
+# ((h % 16) + 1) / 16, h = the ship's abs(ObjID) through a full avalanche
+# (multiply / xor-shift / multiply / xor-shift), latched by
+# `_avoid_phase_applied` in the instance's __dict__. 16 buckets: the interval
+# is 0.25 s and a tick is 1/60 s, so the schedule has 15 distinguishable tick
+# phases. The avalanche, not a bare `obj_id % 16`: object ids come off one
+# global counter shared with every subsystem, hardpoint and property a ship
+# allocates, so consecutive SHIPS are strided, and a stride that is a
+# multiple of the bucket count would put every ship in one bucket (measured
+# 5-8 distinct phases out of 8 ships at every stride tried). Its Python copy
+# (`_phase_key`, `_phase_factor` and the class's GetNextUpdateTime) left
+# engine/ in C runtime phase 2 hygiene slice 2.0 (minors row A41): its answers
+# are tests/fixtures/ai_phase_vectors.json.gz.
 
 # Fallback ordinal for a node whose ship is not resolvable yet (pCodeAI is
 # bound after construction, and the driver can reach GetNextUpdateTime first).
 # Deterministic given deterministic construction order, which is what a mission
-# script provides.
+# script provides. The walk reads it at call time (aitree.cc `phase_key`).
 _PHASE_FALLBACK = [0]
-
-
-def _phase_key(node) -> int:
-    """A stable small integer identifying `node`'s ship, for phase bucketing."""
-    # __dict__, not getattr: an engine-backed node inherits TGObject.__getattr__
-    # and would hand back a truthy _Stub for a missing pCodeAI.
-    ai = node.__dict__.get("pCodeAI")
-    get_ship = getattr(ai, "GetShip", None) if ai is not None else None
-    if callable(get_ship):
-        try:
-            ship = get_ship()
-        except Exception:
-            ship = None
-        if ship is not None:
-            try:
-                obj_id = ship.GetObjID()
-            except Exception:
-                obj_id = None
-            # A _Stub floats/ints to 0 and would put every ship in one bucket,
-            # which is the state this exists to leave. Demand a real integer.
-            if isinstance(obj_id, int) and not isinstance(obj_id, bool):
-                return abs(obj_id)
-    _PHASE_FALLBACK[0] += 1
-    return _PHASE_FALLBACK[0]
-
-
-def _phase_factor(node) -> float:
-    """Fraction of the nominal interval this node's FIRST reschedule waits.
-
-    In ``(0, 1]`` -- never longer than the cadence it is offsetting.
-
-    A bare ``obj_id % _PHASE_BUCKETS`` is NOT sufficient and was the first
-    version of this. Object ids come off one global counter shared with every
-    subsystem, hardpoint and property a ship allocates, so consecutive SHIPS
-    are strided, not consecutive -- and any stride that is a multiple of the
-    bucket count (which a fixed per-ship allocation count easily is) maps every
-    ship to the same bucket, restoring the exact herd this removes.
-
-    So the id goes through a full avalanche (multiply / xor-shift / multiply /
-    xor-shift) before the modulo, and NOT through "one multiply, then read some
-    hand-picked bit window" -- which was the second version and was worse than
-    useless: bits 20-23 of ``id * 2654435761`` barely move across small strided
-    ids, so an 8-ship crowd collapsed onto 3 tick phases and the measured peak
-    went UP. Avalanche first, then take the low bits; measured 5-8 distinct
-    phases out of 8 ships at every stride tried (1, 8, 16, 37, 40, 64, 128,
-    256).
-    """
-    h = (_phase_key(node) * 2654435761) & 0xFFFFFFFF
-    h ^= h >> 15
-    h = (h * 2246822519) & 0xFFFFFFFF
-    h ^= h >> 13
-    return float((h % _PHASE_BUCKETS) + 1) / _PHASE_BUCKETS
-
-
-_ENGINE_AVOIDANCE_CLASSES: dict = {}
-
-
-def _engine_avoidance_class(base: type) -> type:
-    """Subclass of the non-lethal wrapper whose ``TestCourseOverride`` is ours.
-
-    A subclass of the NON-LETHAL class, not of the SDK class directly, so the
-    PS_DONE de-fanging still applies -- AvoidObstacles.Update returns PS_DONE
-    when it has no ship, and US_DONE is unrecoverable in our driver.
-
-    TWO methods are ours and no more: ``TestCourseOverride`` (the world scan --
-    the only slow part) and ``GetNextUpdateTime``, which adds the one-off
-    first-schedule phase offset described above and is otherwise the SDK value.
-    Everything else about the node stays SDK code operating on SDK state: the
-    PS_SKIP_ACTIVE return, TurnTowardDirection / SetImpulse, the ``fUpdateDelay``
-    the SDK ``Update`` writes, and the pickle hooks. The alias shares the
-    original's ``__dict__``, so every parameter the SDK ctor set stays live.
-
-    ⚠️ WHAT IS *NOT* PRESERVED -- the engine scan reads MODULE CONSTANTS, not
-    this node's fields. ``course_override_for`` passes only the node (for its
-    ship and its ``vOverrideDirection``); the scan then uses
-    ``collision_avoidance``'s ``AVOID_PREDICTION_TIME_S``,
-    ``AVOID_MINIMUM_RADIUS_GU``, ``AVOID_PERSONAL_SPACE_MULT`` and the
-    module-level ``_dont_avoid_types()`` in place of this instance's
-    ``fPredictionTime``, ``fMinimumRadius``, ``fPersonalSpace`` and
-    ``lDontAvoidTypes``. The fields are still there and still read by the SDK
-    ``Update``; they simply no longer steer the scan.
-
-    That is INERT for shipped content -- no stock SDK script customises any of
-    the four, and ``tests/unit/test_avoid_obstacles_engine_node.py`` pins each
-    against the real ``AI.Preprocessors.AvoidObstacles`` defaults -- but it is a
-    real divergence, and a mod that varied any of them per-doctrine would be
-    silently ignored. Closing it means threading the four off the node in
-    ``course_override_for``; see docs/reference/engine/avoidance-duplication.md.
-    """
-    cached = _ENGINE_AVOIDANCE_CLASSES.get(base)
-    if cached is not None:
-        return cached
-
-    def TestCourseOverride(self):
-        from engine.appc.collision_avoidance import course_override_for
-        return course_override_for(self)
-
-    cls = type("Engine" + base.__name__, (_phased_avoidance_class(base),),
-               {"TestCourseOverride": TestCourseOverride})
-    _ENGINE_AVOIDANCE_CLASSES[base] = cls
-    globals()[cls.__name__] = cls
-    return cls
 
 
 # ── AvoidObstacles: the obstacle scan, native for a stock instance ─────────
 #
 # Phase 6 AI part 2, Task 2. NeedToAvoid was 19% of AI time at 128 ships
-# (SIG-205). The engine TestCourseOverride below is the SDK's
-# (AI/Preprocessors.py:1713-1767) with ONE change: the while loop over the
-# near objects is one ``combat_ai_avoid_scan`` call, which returns the SDK
-# loop's ``lAvoidObjects``, identical by object and order
-# (native/src/host/host_bindings.cc, the ``avoid`` namespace;
-# native/src/combat/include/dauntless/combat/ai_avoid.h). Every App call
+# (SIG-205). The engine TestCourseOverride is a C callable (C runtime phase 2
+# Task 18: ``_dauntless_host.make_test_course_override``; native/src/host/
+# preprocessor_entry_bindings.cc, namespace ``ppentry``): the stock decision below, then the
+# SDK's body (AI/Preprocessors.py:1713-1767) with ONE change: the while loop
+# over the near objects is the native scan (``avoid::scan``, also the
+# ``combat_ai_avoid_scan`` binding), which returns the SDK loop's
+# ``lAvoidObjects``, identical by object and order
+# (native/src/combat/include/dauntless/combat/ai_avoid.h). Every call
 # before the loop, the GetNearObjects / EndObjectIteration pair and
 # AvoidObjects (whose random unit vectors stay on their Python stream) are
-# the SDK's, in its order. It runs only for an instance the SDK would run
-# unchanged (ai_native.preprocessor_is_stock on the three methods below) whose
-# NeedToAvoid still sees the engine's App / math surface; anything else runs
-# the SDK method itself.
+# made in the SDK's order; the App methods among them are the C functions the
+# method table installed (a Python patch reaches Python callers only), the
+# SDK's NeedToAvoid / AvoidObjects are SDK Python calls. It runs only for an
+# instance the SDK would run unchanged (ai_native.preprocessor_is_stock on
+# the three methods below) whose NeedToAvoid's module still holds the
+# engine's App and the stock math [SDK-forced]; anything else runs the SDK
+# method itself. The deleted Python wrapper and body's answers are recorded
+# in tests/fixtures/fire_glue_vectors.json.gz (preproc/*).
 
 #: The preprocessor methods the native path replaces or calls.
 _AVOID_METHODS = ("TestCourseOverride", "NeedToAvoid", "AvoidObjects")
@@ -327,22 +248,31 @@ _AVOID_METHODS = ("TestCourseOverride", "NeedToAvoid", "AvoidObjects")
 
 # ── One gate-cost model for the three native kinds ───────────────────────────
 #
-# Each gate is two halves. The INSTANCE half (preprocessor_is_stock) is
-# ai_native's, its class verdict remembered by the host per type version
-# (`stockmemo`). The MODULE-SURFACE half -- what an SDK body's globals, the
-# engine classes the mirrored readers build and the transform store resolve
-# to -- is decided here, in Python, by a _decide_* function that reads only
-# dicts and types; the host (`surfacememo`) remembers its answer under the
-# version tags of every one of them, read BEFORE deciding, and gives it back
-# while all hold. Any insert, replace or delete in one of those dicts, or any
-# change to one of those types, and Python decides again on the next call.
+# Each gate is two halves, both about SDK code [SDK-forced: a native body
+# stands in for an SDK body only while that body would run unchanged]. The
+# INSTANCE half (preprocessor_is_stock) is ai_native's, its class verdict
+# remembered by the host per type version (`stockmemo`). The SDK-ENVIRONMENT
+# half -- what the SDK body's module globals resolve to: its App, math and
+# builtins -- is decided here, in Python, by a _decide_* function that reads
+# only dicts and types; the host (`surfacememo`) remembers its answer under
+# the version tags of every one of them, read BEFORE deciding, and gives it
+# back while all hold. Any insert, replace or delete in one of those dicts,
+# or any change to one of those types, and Python decides again on the next
+# call.
+#
+# Nothing here checks the engine's own App surface (App's functions, the
+# engine TGPoint3 / TGMatrix3, the transform store, our GetChildTargets):
+# the native code reads the engine's state, and a Python override or patch
+# of an App method does not steer it (native App layer Stage 4b, spec
+# 2026-11-15-native-app-stage4b-store-getters-design.md §2.5; programme
+# §3.2, our design, the Appc contract).
 # A decision that reads something no tag covers (an SDK function with a
 # `_dauntless_wraps` link, a module global bound to a non-module) is decided
 # every call. On a Python where the host memos are off (any but 3.11, or a
-# failed self-test; native/src/host/host_bindings.cc, `aimemo`) every call
+# failed self-test; native/src/host/ai_memo_bindings.cc, `aimemo`) every call
 # decides: slower, still exact.
 
-#: The host's surface memo (host_bindings.cc, `surfacememo`): (tags, get,
+#: The host's surface memo (ai_memo_bindings.cc, `surfacememo`): (tags, get,
 #: put), () without the host; looked up on first use.
 _SURFACE_MEMO = [None]
 _SURFACE_MISS = object()
@@ -415,48 +345,22 @@ def _sdk_function(cls, name):
     return fn, fn is not None and fn is raw
 
 
-def _surface_snapshot():
-    from engine.appc import objects as _objects
-    from engine.appc import planet as _planet
-    from engine.appc import transform_store as _ts
-    from engine.appc.math import TGPoint3
-    point = {n: TGPoint3.__dict__[n] for n in
-             ("__init__", "Set", "SetXYZ", "Subtract", "Length",
-              "SqrLength", "Dot")}
-    return {
-        "cast": _objects.PhysicsObjectClass_Cast,
-        "point_cls": TGPoint3,
-        "point": point,
-        "sqrt": math.sqrt,
-        # ObjectClass.GetWorldLocation consults engine.appc.objects' get_store.
-        "objects": _objects,
-        "get_store": _objects.get_store,
-        "store_cls": _ts.NativeTransformStore,
-        "get_position": _ts.NativeTransformStore.get_position,
-        "iteration": _planet._ProximityIteration,
-        "next_object": _planet._ProximityIteration.next_object,
-        "get_next": _planet.ProximityManager.GetNextObject,
-    }
-
-
-#: What NeedToAvoid's arithmetic and the scan's reads rest on, taken at import
-#: (as ai_native's surface snapshot): a later replacement is not stock.
-_AVOID_SURFACE = _surface_snapshot()
+#: The stock math the SDK NeedToAvoid's module must hold, taken at import.
+_AVOID_SURFACE = {"sqrt": math.sqrt}
 
 
 def _avoid_surface_is_stock(node) -> bool:
-    """NeedToAvoid's module still calls the engine's App.PhysicsObjectClass_Cast,
-    App.TGPoint3 (its methods unpatched) and math.sqrt, and is the App this
-    module calls. Decided per node type (_decide_avoid_surface), remembered
-    by the host (_memo_answer)."""
+    """NeedToAvoid's module is the engine's App and calls the stock
+    math.sqrt [SDK-forced]. Decided per node type (_decide_avoid_surface),
+    remembered by the host (_memo_answer)."""
     cls = type(node)
     return _memo_answer(cls, _decide_avoid_surface, _avoid_watched, cls)
 
 
 def _avoid_watched(cls):
     """What _decide_avoid_surface reads: the node type (its NeedToAvoid,
-    through the MRO), that function's dict and globals, App's dict, the
-    engine TGPoint3 and the module NeedToAvoid calls math from."""
+    through the MRO), that function's dict and globals, and the module
+    NeedToAvoid calls math from."""
     fn, raw = _sdk_function(cls, "NeedToAvoid")
     if not raw:
         return None
@@ -464,8 +368,7 @@ def _avoid_watched(cls):
     tail = _module_dicts(g, ("math",))
     if tail is None:
         return None
-    return (cls, fn.__dict__, g, App.__dict__,
-            _AVOID_SURFACE["point_cls"]) + tail
+    return (cls, fn.__dict__, g) + tail
 
 
 def _decide_avoid_surface(cls) -> bool:
@@ -473,152 +376,9 @@ def _decide_avoid_surface(cls) -> bool:
     if fn is None:
         return False
     g = fn.__globals__
-    app = g.get("App")
-    snap = _AVOID_SURFACE
-    if app is not App or getattr(app, "PhysicsObjectClass_Cast", None) \
-            is not snap["cast"]:
+    if g.get("App") is not App:
         return False
-    point_cls = snap["point_cls"]
-    if getattr(app, "TGPoint3", None) is not point_cls:
-        return False
-    table = point_cls.__dict__
-    for name, want in snap["point"].items():
-        if table.get(name) is not want:
-            return False
-    return getattr(g.get("math"), "sqrt", None) is snap["sqrt"]
-
-
-def _native_store_ok() -> bool:
-    """GetWorldLocation reads the native transform store the scan reads:
-    the get_store it calls (engine.appc.objects' global) is the boot one and
-    hands back the native store (_decide_store, remembered by the host)."""
-    return _memo_answer(_STORE_KEYS["avoid"], _decide_store, _store_watched,
-                        "avoid")
-
-
-#: One memo key per kind's store check.
-_STORE_KEYS = {"avoid": object(), "select": object(), "fire": object()}
-
-
-def _store_watched(_kind):
-    """What _decide_store reads: engine.appc.objects' and transform_store's
-    dicts (get_store, the store singleton, NativeTransformStore) and the
-    native store class (its readers)."""
-    return (_AVOID_SURFACE["objects"].__dict__, _ts.__dict__,
-            _AVOID_SURFACE["store_cls"])
-
-
-def _decide_store(kind) -> bool:
-    """The store `kind`'s mirrored reads read is the native one, its readers
-    unpatched. Two guards, for two different things:
-
-    * `objects.get_store` (and the singleton's class) decides which path
-      ObjectClass.GetWorldLocation takes; a patched get_store diverts it.
-    * `NativeTransformStore.get_position` is NOT read by GetWorldLocation any
-      more (it builds its point with the raw `transform_point` binding), so a
-      patch of it is invisible there by design. It stays guarded here only
-      because the native scans mirror the position the store holds: a patched
-      reader is a mod override the mirror would not see, so the kind falls
-      back to Python.
-
-    Each kind guards the readers its mirror stands in for: get_position for
-    all; get_rotation_col for select's forward; get_rotation for fire's
-    rotations."""
-    snap = _AVOID_SURFACE
-    get_store = snap["objects"].__dict__.get("get_store")
-    if not (get_store is snap["get_store"]
-            and type(get_store()) is snap["store_cls"]
-            and snap["store_cls"].get_position is snap["get_position"]):
-        return False
-    if kind == "select":
-        return (_ts.NativeTransformStore.get_rotation_col
-                is _SELECT_SURFACE["get_rotation_col"])
-    if kind == "fire":
-        return (_ts.NativeTransformStore.get_rotation
-                is _FIRE_SURFACE["get_rotation"])
-    return True
-
-
-def _native_scan_applies(manager, handle) -> bool:
-    """The handle is ours and walking it is the engine's GetNextObject."""
-    snap = _AVOID_SURFACE
-    return (type(handle) is snap["iteration"]
-            and getattr(type(manager), "GetNextObject", None) is snap["get_next"]
-            and snap["iteration"].next_object is snap["next_object"]
-            and "GetNextObject" not in getattr(manager, "__dict__", ()))
-
-
-#: The host's bindings, looked up on the first native call (the host module
-#: is not importable when this module is): [avoid scan, target rating, fire].
-_BINDINGS = [None]
-
-
-def _bindings():
-    b = _BINDINGS[0]
-    if b is None:
-        import _dauntless_host as h
-        b = _BINDINGS[0] = (h.combat_ai_avoid_scan, h.combat_ai_target_rating,
-                            h.combat_ai_fire_update)
-    return b
-
-
-def _native_test_course_override(self):
-    """AvoidObstacles.TestCourseOverride (AI/Preprocessors.py:1713-1767),
-    statement for statement, with the loop native."""
-    # Get our ship...
-    pShip = self.pCodeAI.GetShip()
-    if (pShip == None):                              # noqa: E711 (SDK spelling)
-        return (None, None)
-
-    pSet = pShip.GetContainingSet()
-    if (pSet == None):                               # noqa: E711
-        return (None, None)
-
-    # Predict our location in the near future...
-    vPredictedLocation = pShip.GetPredictedPosition(
-        pShip.GetWorldLocation(),
-        pShip.GetVelocityTG(),
-        pShip.GetAccelerationTG(),
-        self.fPredictionTime)
-
-    # Figure out how far that is from us...
-    vDiff = App.TGPoint3()
-    vDiff.Set( vPredictedLocation )
-    vDiff.Subtract( pShip.GetWorldLocation() )
-    fDistance = vDiff.Length()
-
-    fPersonalSpaceRadius = pShip.GetRadius() * self.fPersonalSpace
-    fCheckRadius = fDistance + fPersonalSpaceRadius
-    if fCheckRadius < self.fMinimumRadius:
-        fCheckRadius = self.fMinimumRadius
-
-    pProxManager = pSet.GetProximityManager()
-    lAvoidObjects = []
-    if (pProxManager != None):                       # noqa: E711
-        pObjectIter = pProxManager.GetNearObjects( vPredictedLocation, fCheckRadius )
-        found = None
-        if _native_scan_applies(pProxManager, pObjectIter):
-            # None, with nothing walked, when the ship or this node's
-            # parameters are not native reads.
-            scan = (_BINDINGS[0] or _bindings())[0]
-            found = scan(self, pShip, fPersonalSpaceRadius, pObjectIter)
-        if found is not None:
-            ai_native.note("avoid", "native")
-            lAvoidObjects = found
-            ai_native.count("avoid", "avoided", len(lAvoidObjects))
-        else:
-            # A manager or handle that is not the engine's, or a ship or
-            # parameters the scan cannot read: the SDK loop.
-            ai_native.note("avoid", "python", "no_mirror")
-            pObject = pProxManager.GetNextObject( pObjectIter )
-            while (pObject != None):                 # noqa: E711
-                if pObject.GetObjID() != pShip.GetObjID():
-                    if self.NeedToAvoid( pShip, fPersonalSpaceRadius, pObject ):
-                        lAvoidObjects.append( pObject )
-                pObject = pProxManager.GetNextObject( pObjectIter )
-        pProxManager.EndObjectIteration( pObjectIter )
-
-    return self.AvoidObjects( pShip, lAvoidObjects )
+    return getattr(g.get("math"), "sqrt", None) is _AVOID_SURFACE["sqrt"]
 
 
 _PHASED_AVOIDANCE_CLASSES: dict = {}
@@ -627,28 +387,17 @@ _PHASED_AVOIDANCE_CLASSES: dict = {}
 def _phased_avoidance_class(base: type) -> type:
     """Non-lethal `base` plus the one-off first-schedule phase offset, and
     the native obstacle scan for a stock instance (``TestCourseOverride``,
-    marked ``_dauntless_native_entry``; see _native_test_course_override).
+    a C callable marked ``_dauntless_native_entry``;
+    preprocessor_entry_bindings.cc, namespace ppentry).
 
-    Split out of _engine_avoidance_class so the SDK scan gets it too. The
-    offset and the evading cadence below were only ever applied to the ENGINE
-    scan, which is opt-in — so on the path that actually runs, every ship
-    re-scanned in lock-step and an evading ship re-scanned every tick. That went
-    unnoticed only because the scan was inert (ProximityManager.GetNextObject
-    was a hardcoded `return None`), so no ship ever reached the evading branch.
+    The offset and the evading cadence below were once applied only to the
+    removed opt-in engine scan; they belong to this default path.
     """
     cached = _PHASED_AVOIDANCE_CLASSES.get(base)
     if cached is not None:
         return cached
 
     base_next_update = getattr(base, "GetNextUpdateTime", None)
-
-    def GetNextUpdateTime(self):
-        delay = base_next_update(self) if base_next_update is not None else 0.0
-        state = self.__dict__
-        if state.get(_PHASE_ATTR):
-            return delay                       # SDK cadence, untouched
-        state[_PHASE_ATTR] = True
-        return delay * _phase_factor(self)
 
     non_lethal = _non_lethal_class(base)
 
@@ -660,26 +409,35 @@ def _phased_avoidance_class(base: type) -> type:
         with frame_profiler.scope("ai.avoid"):
             return non_lethal.Update(self, *args, **kwargs)
 
-    def TestCourseOverride(self):
-        """The SDK's TestCourseOverride with its obstacle loop native, for a
-        stock instance (_native_test_course_override); otherwise the SDK's
-        own, resolved at call time so a patch is seen."""
-        if not (ai_native.preprocessor_is_stock(self, "AvoidObstacles",
-                                                _AVOID_METHODS)
-                and _avoid_surface_is_stock(self)):
-            ai_native.note("avoid", "python", "not_stock")
-            return non_lethal.TestCourseOverride(self)
-        if not _native_store_ok():
-            ai_native.note("avoid", "python", "no_mirror")
-            return non_lethal.TestCourseOverride(self)
-        # Counts itself: native only where the scan runs (early returns
-        # count nothing).
-        return _native_test_course_override(self)
+    # The SDK's TestCourseOverride with its obstacle loop native, for a
+    # stock instance; otherwise `non_lethal`'s (the SDK's), resolved at call
+    # time so a patch is seen. A C callable (preprocessor_entry_bindings.cc,
+    # namespace ppentry; C runtime phase 2 Task 18), bound like a function,
+    # carrying the SDK method's wraps metadata. Marked: the stock rule checks
+    # the SDK base's TestCourseOverride instead.
+    import _dauntless_host as h
+    TestCourseOverride = h.make_test_course_override(base, non_lethal)
+    sdk_course = getattr(base, "TestCourseOverride", None)
+    if sdk_course is not None:                  # (a test's stand-in class)
+        functools.update_wrapper(TestCourseOverride, sdk_course)
     TestCourseOverride._dauntless_native_entry = True
 
+    # The native AI walk reads these two (Stage 5a Task 5; our design): for
+    # an instance with no Update of its own it calls `base.Update` (looked
+    # up at call time, so a patch of the SDK class is seen) under the
+    # `ai.avoid` scope and maps PS_DONE itself, and for one with no
+    # GetNextUpdateTime of its own it calls `_dauntless_avoid_next` and
+    # applies the phase factor in C (aitree.cc preprocess_step_impl). Update
+    # above is not entered there; it stays the body Python callers run. The
+    # class has no GetNextUpdateTime of its own: a Python caller gets the
+    # SDK base's, with no phase (hygiene slice 2.0, A41; the walk is the only
+    # scheduler, and nothing in engine/ or the SDK calls it on a phased
+    # instance).
     cls = type("Phased" + base.__name__, (non_lethal,),
-               {"GetNextUpdateTime": GetNextUpdateTime, "Update": Update,
-                "TestCourseOverride": TestCourseOverride})
+               {"Update": Update,
+                "TestCourseOverride": TestCourseOverride,
+                "_dauntless_avoid_base": base,
+                "_dauntless_avoid_next": base_next_update})
     _PHASED_AVOIDANCE_CLASSES[base] = cls
     globals()[cls.__name__] = cls
     return cls
@@ -710,29 +468,12 @@ def _wrap_avoid_obstacles(instance):
     return _apply_evading_cadence(alias)
 
 
-def _replace_avoid_obstacles(instance):
-    """Swap the SDK's AvoidObstacles scan for the engine-side one.
-
-    Shares the original's ``__dict__`` (as _wrap_non_lethal does), so every
-    parameter the SDK ctor set -- fPredictionTime, fMinimumRadius,
-    fPersonalSpace, the manoeuvre angles, lDontAvoidTypes -- and every field
-    Update mutates stay visible and live.
-
-    "Visible and live" is not "consulted by the scan": see
-    _engine_avoidance_class for which of them the engine scan ignores.
-    """
-    cls = _engine_avoidance_class(type(instance))
-    alias = cls.__new__(cls)
-    alias.__dict__ = instance.__dict__
-    return _apply_evading_cadence(alias)
-
-
 def _replace_manage_power(instance):
     """Swap the SDK's ManagePower stub for the engine-side class above."""
     # Carry the ctor arg across the swap, as the native ctor does by reading
     # bConservePower off the Python instance. __dict__ lookup, not getattr:
-    # TGObject.__getattr__ hands back a truthy _Stub for missing attrs, so
-    # getattr's default would never fire on an engine-backed instance.
+    # the instance's own constructor argument only (written when TGObject's
+    # catch-all, removed in Stage 4d, kept getattr's default from firing).
     params = getattr(instance, "__dict__", {})
     return ManagePower(params.get("bConservePower", 0))
 
@@ -741,20 +482,24 @@ def _replace_manage_power(instance):
 #
 # Phase 6 AI part 2, Task 4. FireScript was 11.1% of AI time at 128 ships
 # (SIG-205). Its Update -- and every FireScript method it reaches -- runs as
-# one ``combat_ai_fire_update`` call (native/src/host/host_bindings.cc, the
+# one ``combat_ai_fire_update`` call (native/src/host/fire_script_bindings.cc, the
 # ``fire`` namespace; the arithmetic in native/src/combat/include/dauntless/
 # combat/ai_fire.h), statement for statement: every call the SDK makes, its
 # side effects above all, is the same Python call in the same order, and the
 # instance's attributes are read and written where the SDK reads and writes
 # them. Only the mirrored engine reads (positions, rotations, velocities,
 # subsystem positions, tube directions) and the vector arithmetic on them are
-# native. TargetVisible (the sensor gate's) and StopFiring are called back as
-# methods. Task 5 made ChooseTargetSubsystem (with GetTargetableSubsystems,
+# native. Since Stage 5b the start-firing it reaches is the one C body (its
+# gates from rows) and the sensor gate's TargetVisible is decided natively
+# (a foreign TargetVisible is called); StopFiring is called back as a
+# method. Task 5 made ChooseTargetSubsystem (with GetTargetableSubsystems,
 # RateSubsystemForTargeting, PickTargetSubsystemFromList and our
 # GetChildTargets) and ChooseTorpType native the same way: their control flow
 # and sums, a subsystem's GetObjID; the RNG draws, the fuzzy logic and the
-# torpedo scripts stay the SDK's Python calls, in its order. The PS_DONE ->
-# PS_NORMAL mapping (_non_lethal_class) stays around it.
+# torpedo scripts stay the SDK's Python calls, in its order. The stock
+# decision before it and the PS_DONE -> PS_NORMAL mapping after it are the
+# host's FireScript Update (_non_lethal_class; fire_script_bindings.cc, namespace
+# fireupd), so a stock Update enters no Python frame of ours.
 
 def GetChildTargets(self, pSubsystem):
     """Targetable, still-alive descendants of a non-targetable subsystem.
@@ -769,11 +514,10 @@ def GetChildTargets(self, pSubsystem):
     Disable*). Without it: AttributeError out of the AI tick.
 
     FireScript's engine class carries this one function (_non_lethal_class);
-    the native Update runs its statements itself for an instance whose type
-    resolves GetChildTargets to it, unshadowed (_fire_update), and this
-    module's GetChildTargets, int, range and hasattr unchanged (the fire
-    surface): change one, change the binding (host_bindings.cc,
-    fire::child_targets).
+    the native Update runs its statements itself (fire_script_bindings.cc,
+    fire::child_targets): change one, change the other. It is engine code,
+    so a patch or override of it does not steer the native Update (the Appc
+    contract; Stage 4b spec 2026-11-15 §2.5).
     """
     out = []
     n = int(pSubsystem.GetNumChildSubsystems()) if hasattr(pSubsystem, "GetNumChildSubsystems") else 0
@@ -788,14 +532,10 @@ def GetChildTargets(self, pSubsystem):
     return out
 
 
-#: The GetChildTargets the native Update mirrors, taken at import.
-_GET_CHILD_TARGETS = GetChildTargets
-
-
 #: Every FireScript method the native Update replaces or calls (Task 5 made
 #: ChooseTargetSubsystem, the helpers it reaches and ChooseTorpType native).
 #: A mod overriding any of them runs the SDK Update. Our GetChildTargets is
-#: not an SDK function; its own gate is _fire_helpers_stock.
+#: not an SDK function: engine code, not checked.
 _FIRE_METHODS = (
     "Update", "GetTarget", "TargetInRange", "TargetVisible", "StopFiring",
     "ChooseTargetSubsystem", "GetTargetableSubsystems",
@@ -810,96 +550,36 @@ _FIRE_METHODS = (
 #: code uses CPython's own.
 _FIRE_BUILTINS = ("len", "range", "isinstance", "str", "float", "list")
 
-#: The builtins our GetChildTargets calls, and its own recursion.
-_CHILD_GLOBALS = ("int", "range", "hasattr", "GetChildTargets")
-
-
 def _fire_surface_snapshot():
     import builtins
     import operator
-    from engine.appc import math as _engine_math
-    from engine.appc import objects as _objects
-    from engine.appc import ships as _ships
-    from engine.appc import subsystems as _subsystems
-    from engine.appc import transform_store as _ts
-    from engine.appc.math import TGMatrix3, TGPoint3
-    point_names = ("__init__", "Set", "SetXYZ", "Subtract", "Length",
-                   "SqrLength", "Dot", "Add", "Unitize", "MultMatrixLeft")
-    matrix_names = ("__init__", "Transpose", "set_from_tuple")
-    # (namespace, keys): each key must still hold exactly what it held at
-    # import. The modules whose bodies the readers mirror build the engine
-    # TGPoint3 / TGMatrix3, whose methods (and math.sqrt behind Length) the
-    # arithmetic reproduces.
-    tables = (
-        (_engine_math.__dict__, ("TGPoint3", "TGMatrix3", "_math")),
-        (math.__dict__, ("sqrt",)),
-        (_objects.__dict__, ("TGPoint3", "TGMatrix3")),
-        (_ships.__dict__, ("TGPoint3",)),
-        (_subsystems.__dict__, ("TGPoint3",)),
-        (TGPoint3.__dict__, point_names),
-        (TGMatrix3.__dict__, matrix_names),
-        # PredictTargetLocation's reads run ahead of this cast: the engine's
-        # pure isinstance test only (Task 5).
-        (App.__dict__, ("PhysicsObjectClass_Cast",)),
-        # GetChildTargets' globals: this module's own (unshadowed builtins,
-        # its recursion), then the builtins themselves.
-        (globals(), _CHILD_GLOBALS),
-        (builtins.__dict__, _CHILD_GLOBALS[:3]),
-    )
-    # Flat, so one C-level pass checks them all (_fire_surface_globals):
-    # each table's own live `get` (a class's is its mappingproxy's), its key,
-    # and what that key held.
-    gets = tuple(d.get for d, keys in tables for _k in keys)
-    keys = tuple(k for _d, ks in tables for k in ks)
-    # What the host memo watches (_fire_surface_globals): each table's own
-    # dict, a class by its type (whose version tag covers its __dict__).
-    watched = [d for d, _keys in tables if isinstance(d, dict)]
-    watched += [TGPoint3, TGMatrix3]
     return {
-        "watched": tuple(watched),
-        "gets": gets,
-        "keys": keys,
-        "values": tuple(map(operator.call, gets, keys)),
-        "call": operator.call,
         "builtin_names": _FIRE_BUILTINS,
         "builtins": tuple(getattr(builtins, n) for n in _FIRE_BUILTINS),
         "is_": operator.is_,
-        "get_rotation": _ts.NativeTransformStore.get_rotation,
     }
 
 
-#: What FireScript's native arithmetic rests on, taken at import (as
-#: _AVOID_SURFACE): a later replacement is not stock.
+#: The builtins the SDK FireScript must see, taken at import [SDK-forced]: a
+#: later replacement is not stock.
 _FIRE_SURFACE = _fire_surface_snapshot()
 
 
-def _fire_helpers_stock(inst) -> bool:
-    """The instance runs our GetChildTargets: its type resolves the name to
-    that very function and its own dict does not shadow it."""
-    return (getattr(type(inst), "GetChildTargets", None) is _GET_CHILD_TARGETS
-            and "GetChildTargets" not in inst.__dict__)
-
-
 def _decide_fire_surface(g):
-    """`g` (an SDK FireScript's globals) if they are stock: the engine's App,
-    CPython's builtins (len, range, float, and the loader's `list(...)` and
-    __import__ lambda's isinstance / str), and underneath, the engine TGPoint3
-    / TGMatrix3 its mirrored readers build (methods unpatched, math.sqrt
-    behind Length), the engine's pure App.PhysicsObjectClass_Cast and
-    GetChildTargets' own globals. None otherwise."""
+    """`g` (an SDK FireScript's globals) if its environment is stock
+    [SDK-forced]: the engine's App, and CPython's builtins (len, range,
+    float, and the loader's `list(...)` and __import__ lambda's isinstance /
+    str), unshadowed. None otherwise."""
     if g.get("App") is not App or not g.keys().isdisjoint(_FIRE_BUILTINS):
         return None
     snap = _FIRE_SURFACE
-    is_ = snap["is_"]
     b = g.get("__builtins__")
     table = b if isinstance(b, dict) else getattr(b, "__dict__", None)
     if table is None:
         return None
     # Identity, never ==; a deleted name reads None, which nothing was.
-    get = table.get
-    if (all(map(is_, map(get, snap["builtin_names"]), snap["builtins"]))
-            and all(map(is_, map(snap["call"], snap["gets"], snap["keys"]),
-                        snap["values"]))):
+    if all(map(snap["is_"], map(table.get, snap["builtin_names"]),
+               snap["builtins"])):
         return g
     return None
 
@@ -909,9 +589,8 @@ def _fire_surface_globals(base):
     __globals__, which the binding loads App and the builtins from -- if they
     are stock (_decide_fire_surface), else None. Remembered by the host
     (_memo_answer) under the tags of `base` (its Update), that function's own
-    __dict__ (a `_dauntless_wraps` link), its globals and their builtins, and
-    the snapshot's tables; an Update with a `_dauntless_wraps` link is
-    decided every call."""
+    __dict__ (a `_dauntless_wraps` link), its globals and their builtins; an
+    Update with a `_dauntless_wraps` link is decided every call."""
     return _memo_answer(base, _decide_fire_globals, _fire_watched, base)
 
 
@@ -924,7 +603,7 @@ def _fire_watched(base):
     table = b if isinstance(b, dict) else getattr(b, "__dict__", None)
     if type(table) is not dict:
         return None
-    return (base, fn.__dict__, g, table) + _FIRE_SURFACE["watched"]
+    return (base, fn.__dict__, g, table)
 
 
 def _decide_fire_globals(base):
@@ -932,40 +611,6 @@ def _decide_fire_globals(base):
     if fn is None:
         return None
     return _decide_fire_surface(fn.__globals__)
-
-
-def _fire_store_ok() -> bool:
-    """GetWorldLocation and GetWorldRotation read the native store the
-    binding reads (_decide_store, remembered by the host)."""
-    return _memo_answer(_STORE_KEYS["fire"], _decide_store, _store_watched,
-                        "fire")
-
-
-def _fire_update(self, base, args, kwargs):
-    """FireScript.Update, native for a stock instance; otherwise the SDK's,
-    resolved at call time so a patch is seen. A call shape other than the
-    SDK's (self, dEndTime) runs the SDK's too, which raises its own
-    TypeError."""
-    if len(args) == 1 and not kwargs:
-        end_time = args[0]
-    elif not args and len(kwargs) == 1 and "dEndTime" in kwargs:
-        end_time = kwargs["dEndTime"]
-    else:
-        ai_native.note("fire", "python", "no_mirror")
-        return base.Update(self, *args, **kwargs)
-    sdk_globals = None
-    if ai_native.preprocessor_is_stock(self, "FireScript", _FIRE_METHODS) \
-            and _fire_helpers_stock(self):
-        sdk_globals = _fire_surface_globals(base)
-    if sdk_globals is None:
-        ai_native.note("fire", "python", "not_stock")
-        return base.Update(self, *args, **kwargs)
-    if not _fire_store_ok():
-        ai_native.note("fire", "python", "no_mirror")
-        return base.Update(self, *args, **kwargs)
-    ai_native.note("fire", "native")
-    fire = (_BINDINGS[0] or _bindings())[2]
-    return fire(self, end_time, sdk_globals)
 
 
 _NON_LETHAL_CLASSES: dict = {}
@@ -985,19 +630,12 @@ def _non_lethal_class(base: type) -> type:
     if cached is not None:
         return cached
 
-    # FireScript's Update is native for a stock instance (_fire_update); every
-    # other class runs the SDK's.
-    run_update = _fire_update if base.__name__ == "FireScript" else None
-
     # functools.wraps, so the driver's inspect.signature() arity probe
     # (ai_driver._tick_preprocessing) still sees the SDK's (self, dEndTime) and
     # passes the end time through.
     @functools.wraps(base.Update)
     def Update(self, *args, **kwargs):
-        if run_update is not None:
-            result = run_update(self, base, args, kwargs)
-        else:
-            result = base.Update(self, *args, **kwargs)
+        result = base.Update(self, *args, **kwargs)
         if result == App.PreprocessingAI.PS_DONE:
             # *** THE DIVERGENCE. *** The shipped engine never ran this Python
             # body — it ran a native class whose no-target/no-ship return value
@@ -1015,7 +653,19 @@ def _non_lethal_class(base: type) -> type:
             return App.PreprocessingAI.PS_NORMAL
         return result
 
-    if run_update is not None:
+    if base.__name__ == "FireScript":
+        # FireScript's Update is native for a stock instance: the host's C
+        # callable (fire_script_bindings.cc, namespace fireupd; Stage 5b B6) is the
+        # closure above with the stock decision in front of it -- the shape
+        # check, ai_native.preprocessor_is_stock (memoised in C, the rule
+        # still Python's) and the module surface, then the native body
+        # (combat_ai_fire_update's) or the SDK's -- and the same PS_DONE ->
+        # PS_NORMAL mapping. Bound like a function, with the same wraps
+        # metadata, so the arity probes see (self, dEndTime). Marked: the
+        # stock rule checks the SDK base's Update instead.
+        import _dauntless_host as h
+        Update = h.make_fire_update(base)
+        functools.update_wrapper(Update, base.Update)
         Update._dauntless_native_entry = True
 
     members = {
@@ -1065,131 +715,64 @@ def _wrap_non_lethal(instance):
 #
 # Phase 6 AI part 2, Task 3. GetTargetRating was 20.7% of AI time at 128 ships
 # (SIG-205), mostly its popularity loop over every ship in the set. The engine
-# subclass overrides that one method: for an instance the SDK would run
-# unchanged it is one ``combat_ai_target_rating`` call (native/src/host/
-# host_bindings.cc, the ``rating`` namespace; the sum in native/src/combat/
-# include/dauntless/combat/ai_rating.h), bit-identical to the SDK body, with
-# popularity from the native set index. FindGoodTarget -- the candidate step,
-# the sensor gate's wrapper and its fallback, which all call
-# self.GetTargetRating -- stays the SDK's. Anything the native call cannot
-# answer exactly runs the SDK body for that call.
+# subclass overrides that one method, with a C callable (C runtime phase 2
+# Task 18; ``_dauntless_host.make_target_rating``, preprocessor_entry_bindings.cc namespace
+# ``ppentry``): for an instance the SDK would run unchanged it rates natively
+# (the ``rating`` namespace, also the ``combat_ai_target_rating`` binding;
+# the sum in native/src/combat/include/dauntless/combat/ai_rating.h),
+# bit-identical to the SDK body, with popularity from the native set index
+# and every App method it reads the method table's C function. FindGoodTarget
+# -- the candidate step, the sensor gate's wrapper and its fallback, which
+# all call self.GetTargetRating -- stays the SDK's. Anything the native call
+# cannot answer exactly runs the SDK body for that call. The deleted Python
+# wrapper's answers are recorded in tests/fixtures/fire_glue_vectors.json.gz
+# (preproc/*).
 
 #: The preprocessor methods the native path replaces or calls.
 _SELECT_METHODS = ("GetTargetRating",)
 
 
-def _select_surface_snapshot():
-    from engine.appc import math as _engine_math
-    from engine.appc import object_types as _object_types
-    from engine.appc import objects as _objects
-    from engine.appc import transform_store as _ts
-    from engine.appc.properties import ShipProperty
-    from engine.appc.ships import ShipClass
-    return {
-        "acos": math.acos,
-        "pi": math.pi,
-        "engine_math": _engine_math,
-        "objects": _objects,
-        "object_types": _object_types,
-        "resolve_class": _object_types.resolve_class,
-        "ship_property": ShipProperty,
-        "ship_class": ShipClass,
-        "get_rotation_col": _ts.NativeTransformStore.get_rotation_col,
-    }
-
-
-#: What GetTargetRating's arithmetic rests on, taken at import (as
-#: _AVOID_SURFACE): a later replacement is not stock.
-_SELECT_SURFACE = _select_surface_snapshot()
+#: The stock math the SDK GetTargetRating's module must hold, taken at
+#: import [SDK-forced]: a later replacement is not stock.
+_SELECT_SURFACE = {"acos": math.acos, "pi": math.pi}
 
 
 def _select_surface_app(base):
     """The App the SDK GetTargetRating (on `base`, the SDK class) reads --
-    its __globals__["App"], which the binding is handed -- if its surface is
-    stock (_decide_select_surface), else None. Remembered by the host
-    (_memo_answer)."""
+    its __globals__["App"], which the binding is handed -- if its
+    environment is stock (_decide_select_surface), else None. Remembered by
+    the host (_memo_answer)."""
     return _memo_answer(base, _decide_select_surface, _select_watched, base)
 
 
 def _select_watched(base):
     """What _decide_select_surface reads: `base` (its GetTargetRating), that
-    function's dict and globals, the math module it calls, App's dict, the
-    engine TGPoint3 and the modules behind GetWorldLocation's arithmetic,
-    and everything GetClassObjectList(App.CT_SHIP) resolves through:
-    object_types and its registry, sys.modules' engine.appc.ships and the
-    set index module."""
+    function's dict and globals, and the math module it calls."""
     fn, raw = _sdk_function(base, "GetTargetRating")
     if not raw:
         return None
     g = fn.__globals__
-    snap = _SELECT_SURFACE
     tail = _module_dicts(g, ("math",))
-    sqrt_mod = _module_dicts(snap["engine_math"].__dict__, ("_math",))
-    ot = snap["object_types"]
-    by_tag = ot.__dict__.get("_BY_TAG")
-    ships = sys.modules.get("engine.appc.ships")
-    if tail is None or sqrt_mod is None or type(by_tag) is not dict \
-            or type(ships) is not types.ModuleType:
+    if tail is None:
         return None
-    from engine.appc import set_index as _set_index
-    return (base, fn.__dict__, g, App.__dict__, snap["objects"].__dict__,
-            _AVOID_SURFACE["point_cls"], snap["engine_math"].__dict__,
-            ot.__dict__, by_tag, sys.modules, ships.__dict__,
-            _set_index.__dict__) + tail + sqrt_mod
+    return (base, fn.__dict__, g) + tail
 
 
 def _decide_select_surface(base):
-    """The SDK GetTargetRating still sees the engine's App, math.acos /
-    math.pi, the TGPoint3 GetWorldLocation and GetWorldForwardTG build
-    (methods unpatched, math.sqrt behind Length), and an App.CT_SHIP that
-    GetClassObjectList resolves to the ShipClass the set index buckets: its
-    App, else None."""
+    """The SDK GetTargetRating's module is the engine's App and calls the
+    stock math.acos / math.pi [SDK-forced]: its App, else None."""
     fn = ai_native._unwrap(getattr(base, "GetTargetRating", None))
     if fn is None:
         return None
     g = fn.__globals__
-    snap = _SELECT_SURFACE
     app = g.get("App")
     if app is not App:
         return None
     m = g.get("math")
-    if getattr(m, "acos", None) is not snap["acos"] \
-            or getattr(m, "pi", None) is not snap["pi"]:
-        return None
-    avoid = _AVOID_SURFACE
-    point_cls = avoid["point_cls"]
-    if snap["objects"].__dict__.get("TGPoint3") is not point_cls:
-        return None
-    table = point_cls.__dict__
-    for name, want in avoid["point"].items():
-        if table.get(name) is not want:
-            return None
-    sqrt_mod = snap["engine_math"].__dict__.get("_math")
-    if getattr(sqrt_mod, "sqrt", None) is not avoid["sqrt"]:
-        return None
-    # GetClassObjectList(App.CT_SHIP): resolve_class, ShipProperty -> ShipClass.
-    ot = snap["object_types"]
-    if ot.__dict__.get("resolve_class") is not snap["resolve_class"]:
-        return None
-    cls = ot.resolve_class(App.CT_SHIP)
-    if cls is snap["ship_property"]:
-        ships = sys.modules.get("engine.appc.ships")
-        cls = getattr(ships, "__dict__", {}).get("ShipClass")
-    if cls is not snap["ship_class"]:
-        return None
-    # The class GetClassObjectList's set index buckets as ships (imported on
-    # first use, as sets.py imports it).
-    from engine.appc import set_index as _set_index
-    if _set_index.__dict__.get("_ShipClass") is not cls:
+    if getattr(m, "acos", None) is not _SELECT_SURFACE["acos"] \
+            or getattr(m, "pi", None) is not _SELECT_SURFACE["pi"]:
         return None
     return app
-
-
-def _select_store_ok() -> bool:
-    """GetWorldLocation and GetWorldForwardTG read the native store the
-    rating reads (_decide_store, remembered by the host)."""
-    return _memo_answer(_STORE_KEYS["select"], _decide_store, _store_watched,
-                        "select")
 
 
 _NATIVE_SELECT_CLASSES: dict = {}
@@ -1209,27 +792,16 @@ def _native_select_class(base: type) -> type:
     if cached is not None:
         return cached
 
-    def GetTargetRating(self, pTarget):
-        """The SDK's GetTargetRating, native for a stock instance."""
-        app = None
-        if ai_native.preprocessor_is_stock(self, "SelectTarget",
-                                           _SELECT_METHODS):
-            app = _select_surface_app(base)
-        if app is None:
-            ai_native.note("select", "python", "not_stock")
-            return base.GetTargetRating(self, pTarget)
-        if not _select_store_ok():
-            ai_native.note("select", "python", "no_mirror")
-            return base.GetTargetRating(self, pTarget)
-        rating = (_BINDINGS[0] or _bindings())[1](self, pTarget, app)
-        if type(rating) is float:
-            ai_native.note("select", "native")
-            return rating
-        if type(rating) is int:            # the SDK's -1: no ship (uncounted)
-            return rating
-        # A call the native path cannot answer exactly: the SDK's, whole.
-        ai_native.note("select", "python", rating)
-        return base.GetTargetRating(self, pTarget)
+    # The SDK's GetTargetRating, native for a stock instance: a C callable
+    # (preprocessor_entry_bindings.cc, namespace ppentry; C runtime phase 2 Task 18) that
+    # decides stock (_SELECT_METHODS, _select_surface_app), rates natively
+    # (the `rating` namespace) and runs `base`'s for anything else, bound
+    # like a function, carrying the SDK method's wraps metadata.
+    import _dauntless_host as h
+    GetTargetRating = h.make_target_rating(base)
+    sdk_rating = getattr(base, "GetTargetRating", None)
+    if sdk_rating is not None:                  # (a test's stand-in class)
+        functools.update_wrapper(GetTargetRating, sdk_rating)
     GetTargetRating._dauntless_native_entry = True
 
     cls = type(base.__name__ + "_Native", (base,), {
@@ -1259,11 +831,12 @@ def _wrap_select_target(instance):
 # of object each one yields.
 OPTIMIZED_PREPROCESSORS: dict = {
     "ManagePower": _replace_manage_power,     # real replacement (SDK body is a stub)
-    # PS_DONE de-fanged; the Update native for a stock instance (_fire_update).
+    # PS_DONE de-fanged; the Update a C callable, native for a stock instance
+    # (fire_script_bindings.cc fireupd, Stage 5b).
     "FireScript": _wrap_non_lethal,
     # SDK scan, PS_DONE de-fanged, plus the phase offset and evading cadence.
     # This entry has always done TWO jobs and only one of them was the problem:
-    # the engine scan (removed below, opt-in) and protection against
+    # the engine scan (since removed) and protection against
     # AvoidObstacles' lethal PS_DONE path, which a shipless node hits. Dropping
     # the whole entry would have taken the protection with it --
     # test_preprocess_done_is_lethal caught exactly that.
@@ -1272,45 +845,10 @@ OPTIMIZED_PREPROCESSORS: dict = {
     "SelectTarget": _wrap_select_target,
 }
 
-# ── AvoidObstacles: OFF by default, and why ────────────────────────────────
-#
-# The engine-side scan is opt-in via DAUNTLESS_ENGINE_AVOIDANCE=1. Default is
-# the SDK's own AvoidObstacles.
-#
-# It shipped enabled and caused a live gameplay regression: 3 Keldons vs the
-# player in QuickBattle flew around, fired an opening volley, then stopped
-# engaging, with shields visibly dropping and raising. The chain:
-#
-#   our scan calls "evading" far more often than the SDK's -- 47.7% of pairs
-#   pass the convergence gate while 1.48% are genuinely converging
-#     -> Update returns PS_SKIP_ACTIVE
-#     -> _tick_preprocessing honours that by returning WITHOUT ticking the
-#        contained AI, so the whole attack subtree goes unreached
-#     -> _reconcile_focus dispatches LostFocus across it
-#     -> AlertLevel.LostFocus restores the pre-combat alert level (SHIELDS DOWN)
-#        and FireScript.LostFocus calls StopFiring() (FIRING STOPS)
-#
-# Measured, 100 ships, combat_stress, median tick:
-#
-#   engine scan, as shipped        2.78 ms   <- attack subtree suppressed
-#   engine scan, not suppressing   4.13 ms
-#   SDK AvoidObstacles             2.91 ms
-#
-# So essentially the whole measured win was the suppression, not a cheaper
-# scan: stop it switching combat off and the engine scan is ~40% SLOWER than
-# the SDK's. Reverting costs ~5% of a median tick, and that 5% is the price of
-# ships actually fighting -- payable under any correct fix.
-#
-# The code is kept, not deleted, because the *idea* is sound and the follow-up
-# is well-defined: make the scan genuinely cheaper, and measure it against a
-# NON-SUPPRESSING baseline (the 4.13 ms row) rather than against the shipped
-# number, which measures the bug.
-#
-# tests/integration/test_avoidance_does_not_suppress_combat.py holds the line.
-if os.environ.get("DAUNTLESS_ENGINE_AVOIDANCE") == "1":
-    # Swaps the non-lethal wrapper above for the engine scan, which is itself
-    # non-lethal (_engine_avoidance_class maps PS_DONE -> PS_NORMAL too).
-    OPTIMIZED_PREPROCESSORS["AvoidObstacles"] = _replace_avoid_obstacles
+# The opt-in engine avoidance scan (DAUNTLESS_ENGINE_AVOIDANCE=1) was removed
+# 2026-11-17 (Stage 7a): Phase 6's native stock AvoidObstacles scan (above)
+# delivered its goal, and the engine scan had been off by default since it
+# suppressed the attack subtree. See perf-cadences-and-latency.md.
 
 
 def optimized_version_of(instance):

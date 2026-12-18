@@ -21,24 +21,27 @@ import pytest
 from engine.appc import articulation, part_pose
 from engine.ui.glow_region_overlay import build_part_box_overlay
 from tests.helpers import host_frame_source
+from tests.helpers import art_members
+from tests.helpers.art_ship import ArtShip
 
 LEAF = "birdofprey"
 # The derived box for the port wing, as host_io.model_nodes reports it.
 WING_BOX = ((-1.0258, -0.6777, -0.7125), (-0.1236, 0.5344, 0.1862))
 
 
-class _Ship:
+class _Ship(ArtShip):
     """Identity rotation at the origin, so world space IS body space and the
     test can assert on the numbers it wrote."""
 
     def __init__(self, deflection=0.0):
-        self._articulation_leaf = LEAF
-        self._articulation_poses = {
+        super().__init__()
+        art_members.set_leaf(self, LEAF)
+        art_members.put(self, poses={
             p.GetName(): part_pose.interpolate(
                 part_pose.IDENTITY, p.pose_for("cruise"), p.anchor,
                 deflection)
             for p in articulation.rig_for(LEAF)
-        }
+        })
 
     def GetWorldLocation(self):
         from engine.appc.math import TGPoint3

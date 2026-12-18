@@ -2,6 +2,7 @@
 import pytest
 import App
 from engine.appc.bridge_set import ZoomCameraObjectClass
+from engine.appc.sets import SetManager
 
 
 class _FakeBridge:
@@ -17,7 +18,7 @@ def wired(monkeypatch):
     cam.SetMinZoom(0.64); cam.SetMaxZoom(1.0); cam.SetZoomTime(0.375)
     bridge = _FakeBridge(cam)
 
-    class _SM:
+    class _SM(SetManager):      # a SetManager: the proximity pass reads its _set_dict
         def GetSet(self, name):
             return bridge if name == "bridge" else None
     monkeypatch.setattr(App, "g_kSetManager", _SM(), raising=False)
@@ -50,7 +51,7 @@ def test_forward_engage_keeps_none_lookat(wired):
 
 
 def test_missing_maincamera_is_safe(monkeypatch):
-    class _SM:
+    class _SM(SetManager):
         def GetSet(self, name):
             return None
     monkeypatch.setattr(App, "g_kSetManager", _SM(), raising=False)

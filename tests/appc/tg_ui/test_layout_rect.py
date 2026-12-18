@@ -1,7 +1,7 @@
 import pytest
 
 from engine.appc.tg_ui.layout import (
-    Rect, ANCHOR_FRACTIONS, anchor_point, norm_to_vhvw,
+    Rect, ANCHOR_FRACTIONS, anchor_point,
     ALIGN_UL, ALIGN_UR, ALIGN_BL, ALIGN_BR, ALIGN_UC,
 )
 
@@ -24,10 +24,3 @@ def test_anchor_points_top_left_ydown():
 def test_anchor_fractions_distinct():
     # every ALIGN_* sentinel is distinct and mapped
     assert len(set(ANCHOR_FRACTIONS.keys())) == len(ANCHOR_FRACTIONS)
-
-def test_norm_to_vhvw():
-    css = norm_to_vhvw(0.0, 0.0, 0.143, 0.326)
-    assert css["left"] == "0.0vw"
-    assert css["top"] == "0.0vh"
-    assert css["width"] == "14.3vw"
-    assert css["height"] == "32.6vh"

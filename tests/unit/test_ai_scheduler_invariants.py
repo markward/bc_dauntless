@@ -4,7 +4,7 @@ tests/unit/test_ai_due_time_walking.py proves the scheduling CONTRACT, but it
 proves it against a test double (`_handler`) installed into _DISPATCH_BY_TYPE
 that makes its own _note_due calls. So the load-bearing invariant --
 
-    every site that gates on `game_time >= ai._next_update_time` must call
+    every site that gates on `game_time >= ai_fields.attr(ai, "_next_update_time")` must call
     _note_due with that time, or its node oversleeps
 
 -- was asserted only of the double, never of _tick_plain / _tick_preprocessing /
@@ -21,36 +21,32 @@ diverge.
 """
 import ast
 import pathlib
+import re
 
 import pytest
 
 from engine.appc import ai_driver
-from tests.helpers import ai_walker_oracle as oracle
-from engine.appc.ai import (PlainAI, PreprocessingAI, PriorityListAI)
+from tests.helpers import ai_walk_spy
+from tests.helpers.ai_rows import roster_sets
+from engine.appc.ai import (ArtificialIntelligence, PlainAI, PreprocessingAI,
+                            PriorityListAI)
 from engine.appc.ai_driver import tick_all_ai, US_ACTIVE, US_DORMANT
 from engine.core import ids as core_ids
+from tests.helpers import ai_fields
+from tests.helpers import ship_members
 
 
 TICK = 1.0 / 60.0
 
 
-class _Ship:
-    """Just enough ShipClass surface for tick_all_ai + the out-of-action gate."""
-
-    def __init__(self, ai):
-        self._ai = ai
-
-    def GetAI(self):
-        return self._ai
-
-    def GetName(self):
-        return "S"
-
-    def IsDying(self):
-        return False
-
-    def IsDead(self):
-        return False
+def _Ship(ai):
+    """A real ShipClass named "S" carrying `ai` (the native roster reads the
+    set index, whose ship flag is isinstance ShipClass)."""
+    from engine.appc.ships import ShipClass
+    ship = ShipClass()
+    ship.SetName("S")
+    ship_members.put(ship, _ai=ai)
+    return ship
 
 
 class _Script:
@@ -84,25 +80,26 @@ class _Preprocessor:
         return self._interval
 
 
-@pytest.fixture(params=["python", "native"])
-def drive(monkeypatch, request):
-    """Run one ship's real AI tree through the real tick_all_ai, under each
-    roster (phase 6 AI part 4: the native roster keeps every invariant)."""
-    if request.param == "python":
-        oracle.install(monkeypatch)
+@pytest.fixture
+def drive(monkeypatch):
+    """Run one ship's real AI tree through the real tick_all_ai (the native
+    roster; phase 6 AI part 4: it keeps every invariant)."""
 
-    def run(ai, ticks, max_sleep, start=0.0):
+    def run(ai, ticks, max_sleep, start=0.0, on_walk=None):
+        """`on_walk(game_time)`: called at each roster walk of the tree
+        (tests/helpers/ai_walk_spy.py)."""
         ship = _Ship(ai)
-        ai._ship = ship
+        ai_fields.set(ai, "_ship", ship)
         monkeypatch.setattr(ai_driver, "AI_MAX_SLEEP_TICKS", max_sleep)
-        import engine.appc.ship_iter as ship_iter
-        # tick_all_ai now walks iter_non_rock_ships, which calls
-        # iter_ships(verbose=...) -- accept the kwarg (rock-class Task 1).
-        monkeypatch.setattr(ship_iter, "iter_ships", lambda **kw: [ship])
-        t = start
+        # The roster is the real sets (read through the set index).
+        roster_sets(monkeypatch, [("S", [ship])])
+        now = [start]
+        if on_walk is not None:
+            ai_walk_spy.watch_roster_walks(
+                monkeypatch, [ship], lambda _ship: on_walk(now[0]))
         for _ in range(ticks):
-            t += TICK
-            tick_all_ai(game_time=t)
+            now[0] += TICK
+            tick_all_ai(game_time=now[0])
         return ship
 
     return run
@@ -123,7 +120,7 @@ def test_a_real_PlainAI_runs_as_often_asleep_as_awake(drive, interval):
     asleep = _Script(interval)
     for script, max_sleep in ((awake, 0), (asleep, 4)):
         ai = PlainAI()
-        ai._script_instance = script
+        ai_fields.set(ai, "_script_instance", script)
         drive(ai, ticks=60, max_sleep=max_sleep)
 
     assert asleep.runs == awake.runs, (
@@ -165,7 +162,7 @@ def test_a_dormant_preprocessing_child_is_re_probed_as_promptly_asleep(drive):
         root = PriorityListAI()
         root.AddAI(child, 1)
         drive(root, ticks=60, max_sleep=max_sleep)
-        assert child._status == US_DORMANT
+        assert ai_fields.attr(child, "_status") == US_DORMANT
         counts.append(pre.runs)
 
     assert counts[1] == counts[0], (
@@ -173,22 +170,18 @@ def test_a_dormant_preprocessing_child_is_re_probed_as_promptly_asleep(drive):
         % (counts[1], counts[0]))
 
 
-def test_every_due_time_gate_in_the_driver_records_its_due_time():
+def test_the_driver_holds_no_due_time_gate():
     """Structural backstop for the invariant _note_due's comment claims.
 
-    The behavioural tests above cover the three gates that exist today. This one
-    covers the gate somebody adds next year: any comparison of `game_time`
-    against a `_next_update_time` must sit in a function that also records that
-    time, or its node can oversleep by up to AI_MAX_SLEEP_TICKS -- silently,
-    because oversleeping raises nothing and fails no assertion.
+    The behavioural tests above cover the gates that exist today. The walk
+    is C++ (held to its recorded vectors, tests/unit/test_ai_walk_vectors.py),
+    so its gates are scanned there (the two native twins below), and
+    ai_driver itself must hold none: a comparison of `game_time` against a
+    `_next_update_time` re-added in Python would be a second walker. (Until
+    Stage 7c Task 4 this also scanned the frozen Python walker, the walker
+    oracle, which is retired.)
     """
-    # The walker lives in C++ now (the differential harness holds it equal to
-    # the frozen Python reference), so the gates are looked for in the
-    # REFERENCE (tests/helpers/ai_walker_oracle.py), and ai_driver itself must
-    # hold none: a gate re-added there in Python would be a second walker.
-    oracle_src = pathlib.Path(oracle.__file__).read_text(encoding="utf-8")
     driver_src = pathlib.Path(ai_driver.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(oracle_src)
 
     def _mentions(node, names):
         return any(isinstance(n, ast.Name) and n.id in names
@@ -204,23 +197,18 @@ def test_every_due_time_gate_in_the_driver_records_its_due_time():
                 return True
         return False
 
-    gated = [fn.name for fn in ast.walk(tree)
-             if isinstance(fn, ast.FunctionDef) and _gates(fn)]
-    assert {"_tick_plain", "_tick_preprocessing"} <= set(gated), gated
     assert not [fn.name for fn in ast.walk(ast.parse(driver_src))
                 if isinstance(fn, ast.FunctionDef) and _gates(fn)], (
         "ai_driver gates on game_time again: the walk is native")
-    offenders = [fn.name for fn in ast.walk(tree)
-                 if isinstance(fn, ast.FunctionDef) and _gates(fn)
-                 and not _mentions(fn, {"_note_due", "_note_due_ret"})]
-    assert not offenders, (
-        "these functions gate on game_time vs _next_update_time without ever "
-        "calling _note_due, so their nodes can oversleep: %r" % (offenders,))
 
 
 _AITREE_CC = (pathlib.Path(__file__).resolve().parents[2]
               / "native" / "src" / "host" / "aitree.cc")
-_NOTE_DUE_CALLS = ("note_due_attr_stmt(", "note_due_value(", "note_due_ret_test(")
+# The host's note-due helpers. The core's gates (native/src/combat/src/
+# ai_walk.cc since Stage 5c Tasks 6-7) compare C doubles, which this
+# Py_LT/LE/GT/GE scan does not look at: _unrecorded_core_gates below scans
+# them.
+_NOTE_DUE_CALLS = ("note_due_attr_stmt(", "note_due_value(")
 _COMPARE_OPS = ("Py_LT", "Py_LE", "Py_GT", "Py_GE")
 
 
@@ -271,25 +259,72 @@ def _unrecorded_due_gates(text):
 
 def test_every_due_time_gate_in_aitree_cc_records_its_due_time():
     """The native twin of the structural backstop above. The walk is C++, so
-    a gate added there is invisible to a scan of the frozen oracle: every
+    a gate added there is invisible to a scan of ai_driver: every
     function in native/src/host/aitree.cc that compares against
     `next_update_time` must also call one of the note-due helpers, or carry
-    `// due-gate-exempt: <reason>`."""
+    `// due-gate-exempt: <reason>`. (The leaf kinds' gates moved into the
+    walk core in Stage 5c Task 6 and the priority list's in Task 7, so
+    aitree.cc holds none today: the next test scans the core; this one
+    keeps any new aitree.cc gate honest.)"""
     text = _AITREE_CC.read_text(encoding="utf-8")
-    gated = [name for name, _raw, code in _cc_functions(text)
-             if "next_update_time" in code
-             and any(op in code for op in _COMPARE_OPS)]
-    assert {"plain_impl", "preprocessing_impl"} <= set(gated), gated
     assert not _unrecorded_due_gates(text), (
         "these aitree.cc functions gate on _next_update_time without a "
         "note-due call, so their nodes can oversleep: %r"
         % (_unrecorded_due_gates(text),))
 
 
+_AI_WALK_CC = (pathlib.Path(__file__).resolve().parents[2]
+               / "native" / "src" / "combat" / "src" / "ai_walk.cc")
+#: A gate in the walk core: the game time (`gt`) compared with a row's
+#: `ain_next_update_time` by a C operator.
+_CORE_GATE = re.compile(
+    r"\bgt\s*(<=?|>=?)\s*[\w.>-]*ain_next_update_time"
+    r"|ain_next_update_time\s*(<=?|>=?)\s*gt\b")
+
+
+def _unrecorded_core_gates(text):
+    """Walk-core functions that gate the game time on a row's due time more
+    often than they call `note_due(` (each gate records its own due time:
+    a second gate added beside a recorded one is caught too; Stage 5c Task
+    9, the T8 review's parked follow-up) and carry no `// due-gate-exempt:
+    <reason>`. Limitation: a gate on a local copy of the due time (`const
+    double due = r->ain_next_update_time; ... gt < due`) is not seen."""
+    return [name for name, raw, code in _cc_functions(text)
+            if len(_CORE_GATE.findall(code)) > code.count("note_due(")
+            and "// due-gate-exempt:" not in raw]
+
+
+def test_every_due_time_gate_in_the_walk_core_records_its_due_time():
+    """Stage 5c Tasks 6-7: `_tick_plain`'s and `_tick_preprocessing`'s
+    gates, and `_tick_priority_list`'s dormant-child probe gate
+    (`_note_due_ret(ai_fields.attr(child, "_next_update_time")) and game_time >= ...`), run in
+    native/src/combat/src/ai_walk.cc. Each function there that compares the
+    game time with a row's `ain_next_update_time` must call `note_due(`, or
+    carry `// due-gate-exempt: <reason>`."""
+    text = _AI_WALK_CC.read_text(encoding="utf-8")
+    gated = [name for name, _raw, code in _cc_functions(text)
+             if _CORE_GATE.search(code)]
+    assert {"plain", "preprocessing_body", "priority_list_body"} <= set(gated), gated
+    assert not _unrecorded_core_gates(text), _unrecorded_core_gates(text)
+    # The scan bites: the notes removed, each gate is an offender.
+    stripped = text.replace("note_due(r->ain_next_update_time);", "").replace(
+        "note_due(c->ain_next_update_time);", "")
+    assert {"plain", "preprocessing_body", "priority_list_body"} <= set(
+        _unrecorded_core_gates(stripped))
+    # ... and per gate: a second gate in a function whose first is recorded.
+    two = ("int gate(Mirror& m, double gt) {\n"
+           "    if (gt < r->ain_next_update_time) {\n"
+           "        note_due(r->ain_next_update_time);\n    }\n"
+           "    if (c->ain_next_update_time <= gt) return 1;\n}\n")
+    assert _unrecorded_core_gates(two) == ["gate"]
+    assert not _unrecorded_core_gates(two.replace(
+        "return 1;", "{ note_due(c->ain_next_update_time); return 1; }"))
+    assert not _unrecorded_core_gates(
+        two.replace("{\n    if", "{\n    // due-gate-exempt: why\n    if", 1))
+
+
 def test_the_aitree_cc_gate_scan_bites():
     text = _AITREE_CC.read_text(encoding="utf-8")
-    stripped = text.replace("note_due_ret_test(c, f.child.get())", "1")
-    assert _unrecorded_due_gates(stripped), "removing a note-due call went unseen"
     fake = ("int gate(PyObject* ai) {\n%s\n"
             "    auto t = PyObject_GetAttr(ai, n->next_update_time);\n"
             "    return compare_owned(t, t, Py_GE);\n}\n")
@@ -302,7 +337,7 @@ def test_the_aitree_cc_gate_scan_bites():
              "    return compare_owned(t, t, Py_LT);\n}\n")
     assert _unrecorded_due_gates(multi) == ["gate2"]
     names = {name for name, _r, _c in _cc_functions(text)}
-    assert {"eval_impl", "routes_native", "reconcile_stmt"} <= names, (
+    assert {"eval_impl", "eval_entry", "write_memo"} <= names, (
         "multi-line signatures are not scanned")
 
 
@@ -316,20 +351,15 @@ def test_a_node_that_just_ran_does_not_force_a_walk_on_the_very_next_tick(
     287 walks for 96 runs at cap 4, where ~192 would do.
 
     Driven through the REAL _tick_plain -- a double reproducing the gate would
-    only be testing itself.
+    only be testing itself. The roster's walks are counted where the roster
+    makes them (tests/helpers/ai_walk_spy.py), not through a patched handler:
+    a stock node type's handler is not looked up since Stage 5a Task 6a.
     """
     walks = []
-    real = ai_driver._tick_plain
-
-    def counting(ai, game_time):
-        walks.append((game_time, ai._script_instance.runs))
-        return real(ai, game_time)
-
-    monkeypatch.setitem(ai_driver._DISPATCH_BY_TYPE, PlainAI, counting)
-
     ai = PlainAI()
-    ai._script_instance = _Script(0.5)      # 30 ticks: far past the 4-tick cap
-    drive(ai, ticks=12, max_sleep=4)
+    ai_fields.set(ai, "_script_instance", _Script(0.5))  # 30 ticks: far past the 4-tick cap
+    drive(ai, ticks=12, max_sleep=4,
+          on_walk=lambda t: walks.append((t, ai._script_instance.runs)))
 
     ran_at = next(i for i, (_t, runs_before) in enumerate(walks)
                   if walks[i + 1][1] > runs_before) if len(walks) > 1 else None
@@ -360,20 +390,14 @@ def test_a_node_type_matching_no_handler_is_resolved_only_once(monkeypatch):
 
     monkeypatch.setattr(ai_driver, "_resolve_dispatch", counting)
 
-    class _Foreign:
-        """Not an ArtificialIntelligence subclass at all -- matches no arm."""
-        _status = US_ACTIVE
-        _has_focus = False
-        _contained_ai = None
+    class _Foreign(ArtificialIntelligence):
+        """An ArtificialIntelligence subclass of no stock kind (NotStock;
+        Stage 5c P7: every node the walk reaches has a row) -- matches no
+        arm, so `_resolve_dispatch` answers None for it."""
 
-        def GetShip(self):
-            return None
-
-        def SetActive(self, *a):
-            pass
-
-        def SetInactive(self, *a):
-            pass
+        def __init__(self):
+            super().__init__()
+            ai_fields.set(self, "_contained_ai", None)
 
     node = _Foreign()
     for _ in range(10):
@@ -421,8 +445,8 @@ def test_a_typo_in_the_sleep_env_var_falls_back_instead_of_killing_the_engine(
 def test_the_autouse_reset_clears_the_implements_and_dispatch_caches():
     """Both caches are keyed on a CLASS and live for the whole process.
 
-    implements() answers from _IMPLEMENTS_CACHE and _dispatch_ai from
-    _DISPATCH_BY_TYPE, so a test that monkeypatches a class method -- or installs
+    implements() answers from _IMPLEMENTS_CACHE and the walk's foreign-type
+    lookup (_resolve_dispatch) from _DISPATCH_BY_TYPE, so a test that monkeypatches a class method -- or installs
     a stand-in handler, as two AI test modules do -- poisons every LATER test in
     the same process. Order-dependent, silent, and exactly the class of leak
     tests/conftest.py's autouse reset exists to close.
@@ -441,3 +465,25 @@ def test_the_autouse_reset_clears_the_implements_and_dispatch_caches():
         "implements() would keep answering from a monkeypatched class")
     assert _Poison not in ai_driver._DISPATCH_BY_TYPE, (
         "a stand-in AI handler survives into unrelated later tests")
+
+
+def test_the_autouse_reset_releases_the_node_types_the_walk_saw():
+    """The native walk's per-type handler-kind cache (Stage 5a Task 6a, spec
+    R9) holds a strong reference to every node type it has seen (5a spec R9):
+    the reset drops them, so a test's own node class, walked once, is
+    collectable after it. (A kind never changes for a type, so the clear is
+    observable only through this release.)"""
+    import gc
+    import weakref
+    from tests import conftest
+
+    def make():
+        class _Probe(PlainAI):
+            pass
+        node = _Probe()
+        ai_driver.tick_ai(node, 0.0)
+        return weakref.ref(_Probe)
+    gone = make()
+    conftest._reset_leakable_engine_globals()
+    gc.collect()
+    assert gone() is None, "the walk's kind cache still holds a test's class"

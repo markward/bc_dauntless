@@ -1,0 +1,219 @@
+// native/src/host/methods/event.def -- the event family's App methods.
+//
+// X-macro declaration (method_table.h has the forms): METHOD(Class, Name,
+// c_function, flags), DOC(Class, Name, "text"), EXTENSION(Class, Name,
+// "why"). The registry (method_table.cc) is generated from it; c_getters.install
+// asks for a class's entries. Edit here only; tests/unit/test_method_table.py
+// checks it against BC's surface.
+
+// ── TGEvent ─────────────────────────────────────────────────────────────────
+METHOD(TGEvent, GetEventType, SLOT(_event_type), METH_NOARGS)
+DOC(TGEvent, GetEventType, "The event's ET_* type.")
+METHOD(TGEvent, GetDestination, SLOT(_destination), METH_NOARGS)
+DOC(TGEvent, GetDestination,
+    "The handler object the event is sent to, or None (a broadcast).")
+METHOD(TGEvent, GetSource, SLOT(_source), METH_NOARGS)
+DOC(TGEvent, GetSource, "The object the event came from, or None.")
+
+// ── _TGTypedEvent ───────────────────────────────────────────────────────────
+METHOD(_TGTypedEvent, GetEventType, SLOT(_event_type), METH_NOARGS)
+DOC(_TGTypedEvent, GetEventType, "The event's ET_* type.")
+METHOD(_TGTypedEvent, GetDestination, SLOT(_destination), METH_NOARGS)
+DOC(_TGTypedEvent, GetDestination, "The handler object the event is sent to, or None.")
+METHOD(_TGTypedEvent, GetSource, SLOT(_source), METH_NOARGS)
+DOC(_TGTypedEvent, GetSource,
+    "The object the event came from, or None. MissionLib.ConditionChangedRedirect casts it to a TGCondition.")
+
+// ── TGEventHandlerObject ────────────────────────────────────────────────────
+METHOD(TGEventHandlerObject, ProcessEvent, event_bus::process_event, METH_O)
+DOC(TGEventHandlerObject, ProcessEvent,
+    "Dispatch through this object's instance-handler chain, BC-faithfully.\n"
+    "\n"
+    "BC's handler chain is LIFO: the MOST-RECENTLY-registered handler runs\n"
+    "first, and control passes to the next (older) handler ONLY when a\n"
+    "handler calls ``pObject.CallNextHandler(pEvent)``. A handler that\n"
+    "returns without calling it STOPS the chain. This is load-bearing: on\n"
+    "the Helm menu both HelmMenuHandlers.Hail (registered first, at bridge\n"
+    "load) and E1M2.HailHandler (registered later, at mission init) handle\n"
+    "ET_HAIL. HailHandler runs first, handles \"Haven\"/\"Facility\", and\n"
+    "returns without CallNextHandler -- so the generic Hail \"no response\"\n"
+    "never fires and the mission's Soams sequence runs cleanly. Running all\n"
+    "handlers forward (the old behaviour) let both fire, so hailing the\n"
+    "colony played \"no response\" and stepped on the mission dialogue.\n"
+    "\n"
+    "The walk is over a snapshot of the handler list; names are resolved\n"
+    "at each hop (unresolvable ones skipped); handler exceptions propagate;\n"
+    "event._chain_passed records whether the walk ran past the oldest\n"
+    "handler (native/src/host/event_bus.h).")
+METHOD(TGEventHandlerObject, CallNextHandler, event_bus::call_next_handler, METH_FASTCALL | METH_KEYWORDS)
+DOC(TGEventHandlerObject, CallNextHandler,
+    "Pass control to the next (older) handler in the chain currently\n"
+    "dispatching on this object. No-op outside a dispatch -- SDK handlers\n"
+    "call it defensively, and it's the chain terminator when the current\n"
+    "handler is the oldest. The argument is not read.")
+
+// ── TGPythonInstanceWrapper ─────────────────────────────────────────────────
+METHOD(TGPythonInstanceWrapper, ProcessEvent, event_bus::wrapper_process_event, METH_O)
+DOC(TGPythonInstanceWrapper, ProcessEvent,
+    "Dispatch a direct-to-wrapper event to the registered method on\n"
+    "the wrapped Python instance. Overrides the parent's qualified-\n"
+    "function dispatch since this wrapper uses instance methods.")
+METHOD(TGPythonInstanceWrapper, CallNextHandler, event_bus::call_next_handler, METH_FASTCALL | METH_KEYWORDS)
+DOC(TGPythonInstanceWrapper, CallNextHandler,
+    "Pass control to the next (older) handler in the chain currently\n"
+    "dispatching on this object. No-op outside a dispatch -- SDK handlers\n"
+    "call it defensively, and it's the chain terminator when the current\n"
+    "handler is the oldest. The argument is not read.")
+
+// ── TGEventManager ──────────────────────────────────────────────────────────
+METHOD(TGEventManager, AddEvent, event_bus::add_event, METH_O)
+DOC(TGEventManager, AddEvent,
+    "Dispatch `event` now, then release it from the id registry.\n"
+    "\n"
+    "BC deletes an event once it has been processed; nothing looks one up\n"
+    "by id afterwards (no SDK script does, and the engine's id lookups\n"
+    "are all for objects). Held in the registry, every event ever posted\n"
+    "stayed alive with the objects it names as source and destination:\n"
+    "a 36-ship Quick Battle left ~7,000 events behind per battle, and\n"
+    "they kept its ships and ObjectGroups (with their handlers) alive.\n"
+    "A holder that keeps the event (a TGTimer, a button) still has it and\n"
+    "can post it again; only the id lookup goes, as in dispatch_passes.\n"
+    "\n"
+    "The destination's ProcessEvent runs first, unguarded; then the func and\n"
+    "method broadcasts over snapshots, oldest first, a failing one logged\n"
+    "and the walk continued (native/src/host/event_bus.h).")
+METHOD(TGEventManager, AddBroadcastPythonFuncHandler, event_bus::add_func_handler, METH_FASTCALL | METH_KEYWORDS)
+DOC(TGEventManager, AddBroadcastPythonFuncHandler,
+    "Register a module-qualified broadcast handler.\n"
+    "\n"
+    "`extra[0]`, when present, is BC's destination FILTER: dispatch is\n"
+    "restricted to events whose destination IS that object (identity, not\n"
+    "equality -- `_Stub.__eq__` is type-based, so == would match unrelated\n"
+    "stubs). 10 SDK sites pass one, including\n"
+    "Bridge/PowerDisplay.py:337-341, whose tractor and cloak HUD handlers\n"
+    "re-read state off `pEvent.GetDestination()` and therefore repaint the\n"
+    "PLAYER's indicator from whatever ship the event names. Dropping the\n"
+    "filter made every NPC's cloak/tractor repaint the player's HUD.\n"
+    "Mirrors AddBroadcastPythonMethodHandler, which has always filtered.\n"
+    "\n"
+    "The filter is held weakly, as the method handlers' is: a handler\n"
+    "filtered on an object can never run once that object is gone, and BC\n"
+    "drops it with the object. PowerDisplay registers its HUD handlers\n"
+    "filtered on the player's subsystems, and Quick Battle recreates the\n"
+    "player every battle, so each battle's old player stayed alive in\n"
+    "these lists (native/src/host/event_bus.h).")
+METHOD(TGEventManager, AddBroadcastPythonMethodHandler, event_bus::add_method_handler, METH_FASTCALL | METH_KEYWORDS)
+DOC(TGEventManager, AddBroadcastPythonMethodHandler,
+    "Method-based broadcast handler. Mirrors AddBroadcastPythonFuncHandler\n"
+    "but dispatches `getattr(wrapper.GetPyWrapper(), method_name)(evt)`\n"
+    "instead of a module-qualified function. `target` (if given) restricts\n"
+    "dispatch to events whose destination matches `target` by identity;\n"
+    "None matches all events of `event_type`.\n"
+    "\n"
+    "An identical registration (same wrapper and target by identity, same\n"
+    "method) is kept ONCE. SDK Conditions/ConditionInRange.SetObjects\n"
+    "re-registers its handlers on every run -- from SetTarget and from its\n"
+    "own GroupChanged handler, which re-registers GroupChanged itself -- so\n"
+    "appending blindly doubled that handler per ET_OBJECT_GROUP_CHANGED.\n"
+    "Identity, not ==: `_Stub.__eq__` is type-based.\n"
+    "\n"
+    "Constant time: the duplicate check reads an index, never the list.\n"
+    "SDK ConditionInRange.SetTarget registers a handler set per AI\n"
+    "retarget, and walking every handler of the type per registration\n"
+    "(thousands in a large Quick Battle) made each retarget cost\n"
+    "milliseconds -- several on one tick were the 25-30 ms gl.ai hitch.\n"
+    "Dead entries (owner or filter freed) never run; they are dropped at\n"
+    "dispatch, as before, and here whenever the list has doubled since\n"
+    "its last prune, so the list stays within twice its live size\n"
+    "(native/src/host/event_bus.h).")
+METHOD(TGEventManager, RemoveBroadcastHandler, event_bus::remove_handler, METH_FASTCALL | METH_KEYWORDS)
+DOC(TGEventManager, RemoveBroadcastHandler,
+    "Remove a previously-added broadcast handler.\n"
+    "\n"
+    "Supports both `(eType, dest, qualified_name)` (func handler, legacy)\n"
+    "and `(eType, wrapper, method_name[, target])` (method handler, new).\n"
+    "Falls through to the func-handler list first; if not found there,\n"
+    "tries the method-handler list. The object is compared by identity\n"
+    "(`_Stub.__eq__` is type-based), the name with ==; the first match\n"
+    "goes (native/src/host/event_bus.h).")
+
+// ── TGEventHandlerObject ────────────────────────────────────────────────────
+METHOD(TGEventHandlerObject, AddPythonFuncHandlerForInstance, event_bus::add_instance_handler, METH_FASTCALL | METH_KEYWORDS)
+DOC(TGEventHandlerObject, AddPythonFuncHandlerForInstance,
+    "Register `qualified_name` ('module.function') as this object's newest\n"
+    "handler of `event_type`: ProcessEvent's LIFO chain runs it first\n"
+    "(native/src/host/event_bus.h).")
+METHOD(TGEventHandlerObject, RemoveHandlerForInstance, event_bus::remove_instance_handler, METH_FASTCALL | METH_KEYWORDS)
+DOC(TGEventHandlerObject, RemoveHandlerForInstance,
+    "Remove the first handler of `event_type` named == `qualified_name`\n"
+    "(none: nothing happens).")
+METHOD(TGEventHandlerObject, RemoveAllInstanceHandlers, event_bus::remove_all_instance_handlers, METH_NOARGS)
+DOC(TGEventHandlerObject, RemoveAllInstanceHandlers,
+    "Remove every instance handler of this object.")
+METHOD(TGEventHandlerObject, AddOldestPythonFuncHandlerForInstance, event_bus::add_oldest_instance_handler, METH_FASTCALL | METH_KEYWORDS)
+DOC(TGEventHandlerObject, AddOldestPythonFuncHandlerForInstance,
+    "Make `qualified_name` the OLDEST handler of `event_type` (the LIFO\n"
+    "chain runs it last), moving an earlier registration of it there.\n"
+    "The engine's warp step sits at the bottom of the Warp button's chain\n"
+    "this way (engine/appc/warp_button.py).")
+EXTENSION(TGEventHandlerObject, AddOldestPythonFuncHandlerForInstance, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
+METHOD(TGEventHandlerObject, GetInstanceHandlers, event_bus::get_instance_handlers, METH_O)
+DOC(TGEventHandlerObject, GetInstanceHandlers,
+    "A new list of this object's handler names for `event_type`, oldest\n"
+    "first ([] for none).")
+EXTENSION(TGEventHandlerObject, GetInstanceHandlers, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
+METHOD(TGEventHandlerObject, GetAllInstanceHandlers, event_bus::get_all_instance_handlers, METH_NOARGS)
+DOC(TGEventHandlerObject, GetAllInstanceHandlers,
+    "A copy of this object's instance handlers: {event_type: [qualified\n"
+    "name, ...]}, in registration order.")
+EXTENSION(TGEventHandlerObject, GetAllInstanceHandlers, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
+METHOD(TGEventHandlerObject, GetDispatchDepth, event_bus::get_dispatch_depth, METH_NOARGS)
+DOC(TGEventHandlerObject, GetDispatchDepth,
+    "How many ProcessEvent dispatches are in flight on this object.")
+EXTENSION(TGEventHandlerObject, GetDispatchDepth, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
+
+// ── TGPythonInstanceWrapper ─────────────────────────────────────────────────
+METHOD(TGPythonInstanceWrapper, AddPythonMethodHandlerForInstance, event_bus::add_wrapper_method_handler, METH_FASTCALL | METH_KEYWORDS)
+DOC(TGPythonInstanceWrapper, AddPythonMethodHandlerForInstance,
+    "Register a self-targeted method handler. Used by SDK conditions\n"
+    "that listen for events sent directly to the wrapper (e.g. timer\n"
+    "events) rather than broadcast across the bus.")
+METHOD(TGPythonInstanceWrapper, GetAllInstanceMethodHandlers, event_bus::get_all_wrapper_method_handlers, METH_NOARGS)
+DOC(TGPythonInstanceWrapper, GetAllInstanceMethodHandlers,
+    "A copy of the wrapper's own method handlers: {event_type: [method\n"
+    "name, ...]}.")
+EXTENSION(TGPythonInstanceWrapper, GetAllInstanceMethodHandlers, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
+
+// ── TGEventManager ──────────────────────────────────────────────────────────
+METHOD(TGEventManager, GetBroadcastHandlers, event_bus::get_broadcast_handlers, METH_NOARGS)
+DOC(TGEventManager, GetBroadcastHandlers,
+    "A copy of the func broadcast handlers: {event_type: [(dest, qualified_name,\n"
+    "filter), ...]}, oldest first. `filter` is None, a weakref.ref to the\n"
+    "filter object, or the object itself when it cannot be weakly referenced.")
+EXTENSION(TGEventManager, GetBroadcastHandlers, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
+METHOD(TGEventManager, GetBroadcastMethodHandlers, event_bus::get_broadcast_method_handlers, METH_NOARGS)
+DOC(TGEventManager, GetBroadcastMethodHandlers,
+    "A copy of the method broadcast handlers: {event_type: [(wrapper,\n"
+    "method_name, filter), ...]}, oldest first.")
+EXTENSION(TGEventManager, GetBroadcastMethodHandlers, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
+METHOD(TGEventManager, GetBroadcastMethodIndex, event_bus::get_broadcast_method_index, METH_O)
+DOC(TGEventManager, GetBroadcastMethodIndex,
+    "The dedupe index of `event_type`'s method handlers, `(length, {key:\n"
+    "entry}, length at last prune)` (a copy), or None. Tests and the\n"
+    "differential only.")
+EXTENSION(TGEventManager, GetBroadcastMethodIndex, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
+METHOD(TGEventManager, RemoveAllBroadcastHandlers, event_bus::remove_all_broadcast_handlers, METH_FASTCALL | METH_KEYWORDS)
+DOC(TGEventManager, RemoveAllBroadcastHandlers,
+    "RemoveAllBroadcastHandlers(*event_types, funcs=True, methods=True)\n"
+    "\n"
+    "With no type, remove every broadcast handler; with types, those\n"
+    "types' handlers. funcs=False / methods=False leaves that table alone.")
+EXTENSION(TGEventManager, RemoveAllBroadcastHandlers, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")
+METHOD(TGEventManager, RemoveBroadcastHandlersIf, event_bus::remove_broadcast_handlers_if, METH_FASTCALL | METH_KEYWORDS)
+DOC(TGEventManager, RemoveBroadcastHandlersIf,
+    "RemoveBroadcastHandlersIf(funcs=None, methods=None)\n"
+    "\n"
+    "Remove every func handler for which funcs(dest, qualified_name) is\n"
+    "true and every method handler for which methods(wrapper, method_name)\n"
+    "is true, in place (a dispatch in progress keeps its snapshot).")
+EXTENSION(TGEventManager, RemoveBroadcastHandlersIf, "ours: an engine/test entry point; not BC surface; Ruling T20-1 D3")

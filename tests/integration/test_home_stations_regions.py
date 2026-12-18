@@ -18,6 +18,7 @@ from engine.appc.math import TGPoint3
 from engine.systems import home_stations as hs
 from tests.helpers.fresh_world import _fresh_world
 from tests.helpers.mapped_regions import load_region
+from tests.helpers.death_throes import MAX_THROES_DURATION
 
 REGIONS = [
     ("TauCeti", "Starbase12"),
@@ -78,7 +79,7 @@ def _named(pSet, name):
 
 def _destroy(ship):
     ship_death.begin(ship)
-    ship_death.advance(ship_death.MAX_THROES_DURATION + 0.1)
+    ship_death.advance(MAX_THROES_DURATION + 0.1)
 
 
 @pytest.mark.parametrize("system, region", REGIONS, ids=_IDS)

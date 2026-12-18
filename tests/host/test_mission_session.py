@@ -5,14 +5,15 @@ import sys
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 
 
-def test_reset_sdk_globals_clears_state():
+def test_reset_sdk_globals_clears_state(monkeypatch):
     """After reset, SDK-mutable globals are cleared/reset to engine defaults.
 
     reset_sdk_globals() clears all broadcast handlers and then immediately
     re-registers the engine's own keyboard-dispatch handler, so after reset
     exactly one broadcast entry exists (ET_KEYBOARD_EVENT → keyboard binding).
-    _next_event_type_id resets to 1200, just above the stable ET_INPUT_*
-    block (1001–1053) defined in App.py.
+    _next_event_type_id is NOT reset: the counter counts up for the whole
+    process, so a number an SDK module took at import is never issued again
+    (SDK lifetime fixes, 2026-11-17).
     """
     sys.path.insert(0, str(PROJECT_ROOT))
     from tools import mission_harness
@@ -23,12 +24,18 @@ def test_reset_sdk_globals_clears_state():
     from engine.appc.placement import _waypoint_registry
     from engine.host_loop import reset_sdk_globals
 
-    App.g_kTimerManager._timers["x"] = object()
-    App.g_kRealtimeTimerManager._timers["y"] = object()
-    App.g_kEventManager._broadcast_handlers["t"] = [object()]
-    App.g_kSetManager._sets["s"] = object()
+    # The managers' _timers are read views of native tables (Stage 8a):
+    # a timer goes in through AddTimer.
+    App.g_kTimerManager.AddTimer(App.TGTimer_Create())
+    App.g_kRealtimeTimerManager.AddTimer(App.TGTimer_Create())
+    # An int type: a non-int key would be recorded as an undefined type.
+    App.g_kEventManager.AddBroadcastPythonFuncHandler(987654, object(), "m.f")
+    # A real set: DeleteAllSets releases each deleted set's objects.
+    App.g_kSetManager._sets["s"] = App.SetClass_Create()
     _waypoint_registry["w"] = object()
-    App._next_event_type_id = 999
+    # monkeypatch: put back after, or a later test is handed a number an
+    # imported module holds (the counter is never reset between tests).
+    monkeypatch.setattr(App, "_next_event_type_id", 999)
 
     reset_sdk_globals()
 
@@ -37,10 +44,11 @@ def test_reset_sdk_globals_clears_state():
     assert App.g_kRealtimeTimerManager._time == 0.0
     assert App.g_kRealtimeTimerManager._timers == {}
     # SDK-owned handlers are cleared; the engine re-registers one entry.
-    assert list(App.g_kEventManager._broadcast_handlers.keys()) == [ET_KEYBOARD_EVENT]
+    assert list(App.g_kEventManager.GetBroadcastHandlers()) == [ET_KEYBOARD_EVENT]
     assert App.g_kSetManager._sets == {}
     assert _waypoint_registry == {}
-    assert App._next_event_type_id == 1200
+    # Never reset: SDK modules keep the numbers they took at import.
+    assert App._next_event_type_id == 999
 
 
 def test_mission_session_teardown_drops_instances():

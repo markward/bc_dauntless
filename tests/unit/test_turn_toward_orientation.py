@@ -6,7 +6,7 @@ this (PhysicsObjectClass.TurnTowardOrientation was a no-op)."""
 from engine.appc.math import TGMatrix3, TGPoint3
 from engine.appc.ships import ShipClass
 from engine.appc.subsystems import ImpulseEngineSubsystem
-from engine.appc.ship_motion import _step_ship_motion
+from tests.helpers.motion_stage import step_motion
 
 _DT = 1.0 / 60.0
 
@@ -43,7 +43,7 @@ def test_turn_toward_orientation_converges_off_axis():
     history = []
     for _ in range(int(20.0 * 60)):
         ship.TurnTowardOrientation(target_fwd, target_up)
-        _step_ship_motion(ship, _DT)
+        step_motion(ship, _DT)
         history.append(_fwd_dot(ship, target_fwd))
 
     assert history[-1] > 0.999, f"never converged: {history[-1]:.3f}"

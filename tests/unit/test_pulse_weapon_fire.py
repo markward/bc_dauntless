@@ -17,6 +17,7 @@ Task 4b: no per-shot battery debit.  Firing always succeeds when CanFire is
 true (charge >= MinFiringCharge and no cooldown active), regardless of battery
 level.  The main battery is NOT touched by Fire().
 """
+from tests.helpers import sub_members as _sm
 from unittest.mock import patch
 
 import pytest
@@ -29,6 +30,7 @@ from engine.appc.properties import (
     PulseWeaponProperty, WeaponSystemProperty, PowerProperty,
 )
 from engine.appc.projectiles import _active
+from tests.helpers import ship_members
 
 _MODULE = "Tactical.Projectiles.PulseDisruptor"
 
@@ -48,8 +50,8 @@ def _pulse_weapon(*, module_name=_MODULE, with_power_property=False,
     parent.TurnOn()
     parent_prop = WeaponSystemProperty("Pulse")
     parent.SetProperty(parent_prop)
-    parent._parent_ship = ship
-    ship._pulse_weapon_system = parent
+    _sm.put(parent, _parent_ship=ship)
+    ship_members.put(ship, _pulse_weapon_system=parent)
 
     cannon = PulseWeapon("Port Cannon")
     prop = PulseWeaponProperty("Port Cannon")
@@ -62,12 +64,12 @@ def _pulse_weapon(*, module_name=_MODULE, with_power_property=False,
     prop.SetModuleName(module_name)
     cannon.SetProperty(prop)
     # Pass-4 copies property values onto runtime fields; do it explicitly here.
-    cannon._max_charge = 3.8
-    cannon._min_firing_charge = 3.6
-    cannon._recharge_rate = 0.4
-    cannon._normal_discharge_rate = 1.0
-    cannon._cooldown_time = 0.2
-    cannon._charge_level = 3.8  # MaxCharge -> CanFire true
+    _sm.put(cannon, _max_charge=3.8)
+    _sm.put(cannon, _min_firing_charge=3.6)
+    _sm.put(cannon, _recharge_rate=0.4)
+    _sm.put(cannon, _normal_discharge_rate=1.0)
+    _sm.put(cannon, _cooldown_time=0.2)
+    _sm.put(cannon, _charge_level=3.8)  # MaxCharge -> CanFire true
     parent.AddChildSubsystem(cannon)
 
     if with_power_property:
@@ -100,9 +102,9 @@ def test_fire_spawns_one_bolt_with_module_payload():
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))
     assert len(_active) == 1
     bolt = _active[-1]
-    assert bolt._damage == 110.0      # script 220 × GetDamageScale 0.5 at the default setting
-    assert bolt._guidance_lifetime == 0.0
-    assert bolt._ttl == 8.0
+    assert _sm.get(bolt, '_damage') == 110.0      # script 220 × GetDamageScale 0.5 at the default setting
+    assert _sm.get(bolt, '_guidance_lifetime') == 0.0
+    assert _sm.get(bolt, '_ttl') == 8.0
     _active.clear()
 
 
@@ -112,8 +114,8 @@ def test_fire_charges_one_shot_and_starts_cooldown():
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))
     # 3.8 - (1.0 × MED 1.0): one bolt's cost, not the whole tank.
-    assert cannon._charge_level == pytest.approx(2.8)
-    assert cannon._cooldown_remaining == 0.2
+    assert _sm.get(cannon, '_charge_level') == pytest.approx(2.8)
+    assert _sm.get(cannon, '_cooldown_remaining') == 0.2
     assert cannon.CanFire() == 0
     _active.clear()
 
@@ -136,7 +138,7 @@ def test_fire_does_not_set_firing_or_loop_handle():
     cannon = _pulse_weapon()
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))
-    assert cannon._firing is False
+    assert _sm.get(cannon, '_firing') is False
     assert cannon._loop_handle is None
     _active.clear()
 
@@ -148,10 +150,10 @@ def test_update_charge_decrements_cooldown():
     cannon = _pulse_weapon()
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))
-    cannon.UpdateCharge(dt=0.1)
-    assert abs(cannon._cooldown_remaining - 0.1) < 1e-9
-    cannon.UpdateCharge(dt=0.2)  # past the 0.2 cooldown total
-    assert cannon._cooldown_remaining == 0.0
+    cannon.UpdateCharge(0.1)
+    assert abs(_sm.get(cannon, '_cooldown_remaining') - 0.1) < 1e-9
+    cannon.UpdateCharge(0.2)  # past the 0.2 cooldown total
+    assert _sm.get(cannon, '_cooldown_remaining') == 0.0
     _active.clear()
 
 
@@ -162,8 +164,8 @@ def test_update_charge_recharges_never_discharges():
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))
     # One shot's cost taken (3.8 -> 2.8); recharge refills it (firing stays
     # False, so UpdateCharge never takes the drain branch).
-    cannon.UpdateCharge(dt=1.0)
-    assert cannon._charge_level == pytest.approx(3.2)  # 2.8 + 0.4/s * 1.0s
+    cannon.UpdateCharge(1.0)
+    assert _sm.get(cannon, '_charge_level') == pytest.approx(3.2)  # 2.8 + 0.4/s * 1.0s
     _active.clear()
 
 
@@ -176,8 +178,8 @@ def test_fire_empty_module_name_silent_no_op():
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))  # must not raise
     assert len(_active) == 0
     # Charge not dumped, no cooldown started.
-    assert cannon._charge_level == 3.8
-    assert cannon._cooldown_remaining == 0.0
+    assert _sm.get(cannon, '_charge_level') == 3.8
+    assert _sm.get(cannon, '_cooldown_remaining') == 0.0
     _active.clear()
 
 
@@ -267,7 +269,7 @@ def test_stock_values_re_arm_and_refire_after_recharge():
     with patch("engine.audio.tg_sound.TGSoundManager.instance"):
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))
         assert len(_active) == 1                      # first shot
-        assert cannon._charge_level == pytest.approx(2.8)
+        assert _sm.get(cannon, '_charge_level') == pytest.approx(2.8)
         assert cannon.CanFire() == 0                  # on cooldown + below min
 
         # Recharge 2.8 -> 3.6: 0.8 / 0.4 per-sec = 2.0s. Step in 0.5s ticks
@@ -275,7 +277,7 @@ def test_stock_values_re_arm_and_refire_after_recharge():
         for _ in range(8):
             cannon.UpdateCharge(0.5)
 
-        assert cannon._charge_level >= cannon._min_firing_charge
+        assert _sm.get(cannon, '_charge_level') >= _sm.get(cannon, '_min_firing_charge')
         assert cannon.CanFire() == 1                  # re-armed at MinFiringCharge
         cannon.Fire(target=_enemy(), offset=TGPoint3(0, 0, 0))
         assert len(_active) == 2                      # second shot fired

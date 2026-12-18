@@ -12,6 +12,7 @@ DAUNTLESS_BUILD_TESTS:BOOL=ON
 DAUNTLESS_ENABLE_CEF:BOOL=ON
 FETCHCONTENT_SOURCE_DIR_CEF:PATH=/main/build/_deps/cef-src
 FETCHCONTENT_SOURCE_DIR_FREETYPE:UNINITIALIZED=/main/build/_deps/freetype-src
+PYTHON_EXECUTABLE:FILEPATH=/v/bin/python3
 Python3_EXECUTABLE:UNINITIALIZED=/v/bin/python3
 Python3_FIND_FRAMEWORK:UNINITIALIZED=NEVER
 Python3_ROOT_DIR:UNINITIALIZED=/py
@@ -30,6 +31,7 @@ def test_cache_options_copies_build_type_python_and_deps(tmp_path):
         "-DPython3_EXECUTABLE=/v/bin/python3",
         "-DPython3_ROOT_DIR=/py",
         "-DPython3_FIND_FRAMEWORK=NEVER",
+        "-DPYTHON_EXECUTABLE=/v/bin/python3",
         "-DDAUNTLESS_BUILD_TESTS=OFF",
         "-DFETCHCONTENT_SOURCE_DIR_CEF=/main/build/_deps/cef-src",
         "-DFETCHCONTENT_SOURCE_DIR_FREETYPE=/main/build/_deps/freetype-src",
@@ -236,7 +238,7 @@ def test_cli_rejects_head_root_that_is_not_the_tools_tree(monkeypatch, capsys):
 
 
 def test_cli_header_lists_inherited_env(monkeypatch, capsys):
-    monkeypatch.setenv("DAUNTLESS_PASSIVE_STATE", "0")
+    monkeypatch.setenv("DAUNTLESS_WINGS", "0")
     monkeypatch.setattr(golden_ab, "_default_base", lambda: "a" * 40)
     monkeypatch.setattr(golden_ab.build, "head_root",
                         lambda: golden_ab.side.PROJECT_ROOT)
@@ -360,3 +362,61 @@ def test_prune_skips_loose_names_branches_and_locked(monkeypatch):
     monkeypatch.setattr(subprocess, "run", fake)
     assert build.prune_bases(Path("/m")) == [Path(base + "golden-ab-base-cccccccccccc")]
     assert removed == [base + "golden-ab-base-cccccccccccc"]
+
+
+def test_ensure_base_builds_fresh_tree_with_bounded_jobs(monkeypatch, tmp_path):
+    from tools import golden_ab_side as side
+    calls = []
+    tree = _fake_base(monkeypatch, tmp_path, lambda t: t, "a" * 40, False, calls)
+    tree.rmdir()
+    monkeypatch.setattr(side, "install_child", lambda t: None)
+    monkeypatch.setattr(side, "check_base_usable", lambda t: None)
+    (tmp_path / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Debug\n")
+    build.ensure_base("a" * 40, tmp_path)
+    builds = [c for c in calls if c[:2] == ["cmake", "--build"]]
+    assert builds == [["cmake", "--build", "build", "--target",
+                       "_dauntless_host", "-j", build.BUILD_JOBS]]
+
+
+def test_build_head_uses_bounded_jobs(monkeypatch, tmp_path):
+    calls = []
+    (tmp_path / "build").mkdir()
+    (tmp_path / "build/CMakeCache.txt").write_text(
+        "CMAKE_HOME_DIRECTORY:INTERNAL=%s\n" % tmp_path)
+    monkeypatch.setattr(build, "_checked", lambda cmd, cwd=None: calls.append(cmd))
+    build.build_head(tmp_path)
+    assert calls == [["cmake", "--build", str(tmp_path / "build"), "--target",
+                      "_dauntless_host", "-j", build.BUILD_JOBS]]
+    assert build.BUILD_JOBS.isdigit() and int(build.BUILD_JOBS) > 0
+
+
+def test_ensure_base_rejects_reused_tree_with_other_module_suffix(monkeypatch, tmp_path):
+    import pytest
+    calls = []
+    tree = _fake_base(monkeypatch, tmp_path, lambda t: t, "a" * 40, True, calls)
+    (tree / "build").mkdir()
+    (tree / "build/CMakeCache.txt").write_text(
+        "CMAKE_BUILD_TYPE:STRING=Debug\n"
+        "PYTHON_MODULE_EXTENSION:INTERNAL=.cpython-314-darwin.so\n")
+    (tmp_path / "CMakeCache.txt").write_text(
+        "CMAKE_BUILD_TYPE:STRING=Debug\n"
+        "PYTHON_MODULE_EXTENSION:INTERNAL=.cpython-311-darwin.so\n")
+    with pytest.raises(RuntimeError) as e:
+        build.ensure_base("a" * 40, tmp_path)
+    assert "cpython-314" in str(e.value) and "cpython-311" in str(e.value)
+    assert str(tree) in str(e.value) and "--prune" in str(e.value)
+    assert not any(c and c[0] == "cmake" for c in calls)
+
+
+def test_cache_options_treats_empty_fetch_entries_as_unset(tmp_path):
+    """HEAD's cache holds FETCHCONTENT_SOURCE_DIR_<DEP>= (empty): that is
+    not a source dir, so the build/_deps/<dep>-src fallback applies and the
+    base never clones from the network."""
+    cache = ("CMAKE_BUILD_TYPE:STRING=Debug\n"
+             "FETCHCONTENT_SOURCE_DIR_PYBIND11:PATH=\n"
+             "FETCHCONTENT_SOURCE_DIR_CEF:UNINITIALIZED=\n")
+    (tmp_path / "_deps/pybind11-src").mkdir(parents=True)
+    got = build.cache_options(cache, tmp_path)
+    assert "-DFETCHCONTENT_SOURCE_DIR_PYBIND11=%s" % (
+        tmp_path / "_deps/pybind11-src") in got
+    assert not any(o.endswith("=") for o in got), got

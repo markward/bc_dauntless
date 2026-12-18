@@ -1,4 +1,6 @@
 """ContactIndex buckets ShipClass objects by the set that contains them."""
+import _dauntless_host as _h
+
 from engine.appc import contact_index
 from engine.appc.sets import SetClass
 from engine.appc.ships import ShipClass
@@ -22,7 +24,7 @@ def test_added_ship_appears_in_its_set_bucket():
 
     _add(pSet, ship)
 
-    assert contact_index.ships_in(pSet) == (ship,)
+    assert _h.set_index_ships(pSet) == (ship,)
 
 
 def test_removed_ship_leaves_the_bucket():
@@ -33,7 +35,7 @@ def test_removed_ship_leaves_the_bucket():
 
     pSet.RemoveObjectFromSet("Dauntless")
 
-    assert contact_index.ships_in(pSet) == ()
+    assert _h.set_index_ships(pSet) == ()
 
 
 def test_buckets_are_independent():
@@ -45,8 +47,8 @@ def test_buckets_are_independent():
     _add(deep_space, a)
     _add(vesuvi, b)
 
-    assert contact_index.ships_in(deep_space) == (a,)
-    assert contact_index.ships_in(vesuvi) == (b,)
+    assert _h.set_index_ships(deep_space) == (a,)
+    assert _h.set_index_ships(vesuvi) == (b,)
 
 
 def test_insertion_order_is_preserved():
@@ -57,7 +59,7 @@ def test_insertion_order_is_preserved():
     for s in (a, b, c):
         _add(pSet, s)
 
-    assert contact_index.ships_in(pSet) == (a, b, c)
+    assert _h.set_index_ships(pSet) == (a, b, c)
 
 
 def test_non_ships_never_enter_a_bucket():
@@ -70,12 +72,12 @@ def test_non_ships_never_enter_a_bucket():
 
     pSet.AddObjectToSet(not_a_ship, "Waypoint")
 
-    assert contact_index.ships_in(pSet) == ()
+    assert _h.set_index_ships(pSet) == ()
 
 
 def test_unknown_set_reads_empty():
     contact_index.reset()
-    assert contact_index.ships_in(SetClass()) == ()
+    assert _h.set_index_ships(SetClass()) == ()
 
 
 def test_double_add_does_not_duplicate():
@@ -88,14 +90,14 @@ def test_double_add_does_not_duplicate():
     _add(pSet, ship)
     _add(pSet, ship)
 
-    assert contact_index.ships_in(pSet) == (ship,)
+    assert _h.set_index_ships(pSet) == (ship,)
 
 
 def test_remove_of_absent_ship_is_silent():
     contact_index.reset()
     pSet = SetClass()
     pSet.RemoveObjectFromSet("Ghost")  # must not raise
-    assert contact_index.ships_in(pSet) == ()
+    assert _h.set_index_ships(pSet) == ()
 
 
 def test_reset_clears_every_bucket():
@@ -105,7 +107,7 @@ def test_reset_clears_every_bucket():
 
     contact_index.reset()
 
-    assert contact_index.ships_in(pSet) == ()
+    assert _h.set_index_ships(pSet) == ()
 
 
 def test_ship_positions_in_matches_individual_reads_in_order():
@@ -118,7 +120,7 @@ def test_ship_positions_in_matches_individual_reads_in_order():
     for s in (a, b, c):
         _add(pSet, s)
 
-    result = contact_index.ship_positions_in(pSet)
+    result = _h.set_index_ship_positions(pSet)
 
     assert tuple(ship for ship, _ in result) == (a, b, c)
     for ship, pos in result:
@@ -128,7 +130,7 @@ def test_ship_positions_in_matches_individual_reads_in_order():
 
 def test_ship_positions_in_empty_set_is_empty():
     contact_index.reset()
-    assert contact_index.ship_positions_in(SetClass()) == ()
+    assert _h.set_index_ship_positions(SetClass()) == ()
 
 
 def test_ship_positions_in_is_one_native_call_with_unchanged_values(monkeypatch):
@@ -148,20 +150,21 @@ def test_ship_positions_in_is_one_native_call_with_unchanged_values(monkeypatch)
         raise AssertionError("the Python get_positions was called")
 
     monkeypatch.setattr(type(store), "get_positions", boom)
-    got = contact_index.ship_positions_in(pSet)
+    got = _h.set_index_ship_positions(pSet)
 
     assert got == reference
     assert all(type(p) is tuple and all(type(v) is float for v in p)
                for _, p in got)
 
 
-def test_ship_positions_in_stale_handle_raises_like_get_positions():
-    from engine.appc.transform_store import StaleHandleError, get_store
+def test_ship_positions_in_stale_handle_raises():
+    from engine.appc.transform_store import get_store
     contact_index.reset()
     pSet = SetClass()
     s = _ship("Stale")
     _add(pSet, s)
     get_store().free(*s._xform)
     import pytest
-    with pytest.raises(StaleHandleError):
-        contact_index.ship_positions_in(pSet)
+    with pytest.raises(RuntimeError,
+                       match=r"^transform handle \(\d+, \d+\) is stale$"):
+        _h.set_index_ship_positions(pSet)

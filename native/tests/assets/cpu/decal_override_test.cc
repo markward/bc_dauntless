@@ -3,7 +3,7 @@
 // Per-instance decal override (spec 2026-09-28-spv-decal-editing-design.md
 // §2.5): build_decal_override turns a set_instance_decals request list into
 // the list the opaque pass draws INSTEAD of Model::decals, with its own
-// per-mesh enable masks and GL mask ids. DecalMaskCache is the host-side
+// per-mesh enable masks and mask textures. DecalMaskCache is the host-side
 // once-per-path mask loader it resolves through. No GL: masks resolve through
 // a lambda / a stub uploader.
 #include <gtest/gtest.h>
@@ -16,6 +16,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 #ifdef _WIN32
@@ -60,10 +62,18 @@ assets::DecalRequest request(const std::string& shape, const std::string& mask) 
     return r;
 }
 
-// Every path resolves to a distinct non-zero id, except "missing.png".
-std::uint32_t fake_ids(const fs::path& p) {
-    if (p == "missing.png") return 0;
-    return 100u + static_cast<std::uint32_t>(p.string().size());
+// Every path resolves to its own texture (one per path, so a slot's ref
+// compares equal to fake_ids(path)), except "missing.png".
+assets::TextureRef fake_ids(const fs::path& p) {
+    if (p == "missing.png") return nullptr;
+    static std::map<std::string, assets::TextureRef> refs;
+    auto& ref = refs[p.string()];
+    if (!ref) {
+        auto names = std::make_shared<assets::GpuNames>();
+        names->tex = 100u + static_cast<std::uint32_t>(p.string().size());
+        ref = names;
+    }
+    return ref;
 }
 
 }  // namespace
@@ -89,8 +99,8 @@ TEST(DecalOverrideTest, DecalGeometryAndTextureIdsMatchTheBakedPath) {
     ASSERT_EQ(ov.decals.size(), 1u);
     const auto& d = ov.decals[0];
     ASSERT_GE(d.mask_slot, 0);
-    ASSERT_LT(d.mask_slot, static_cast<int>(ov.texture_ids.size()));
-    EXPECT_EQ(ov.texture_ids[static_cast<std::size_t>(d.mask_slot)],
+    ASSERT_LT(d.mask_slot, static_cast<int>(ov.textures.size()));
+    EXPECT_EQ(ov.textures[static_cast<std::size_t>(d.mask_slot)],
               fake_ids("x.png"));
     // origin -> mask (0,0,0); origin + u_axis -> (1,0,0); origin + v_axis -> (0,1,0).
     const glm::vec4 o = d.body_to_mask * glm::vec4(1.0f, 2.0f, 3.0f, 1.0f);
@@ -117,9 +127,9 @@ TEST(DecalOverrideTest, BadEntriesAreSkippedAndSurvivorsPacked) {
         fake_ids);
 
     ASSERT_EQ(ov.decals.size(), 1u);
-    EXPECT_EQ(ov.texture_ids[static_cast<std::size_t>(ov.decals[0].mask_slot)],
+    EXPECT_EQ(ov.textures[static_cast<std::size_t>(ov.decals[0].mask_slot)],
               fake_ids("bbbb.png"));
-    EXPECT_EQ(ov.texture_ids.size(), 1u) << "a skipped entry takes no mask slot";
+    EXPECT_EQ(ov.textures.size(), 1u) << "a skipped entry takes no mask slot";
     ASSERT_EQ(ov.mesh_masks.size(), 3u);
     EXPECT_EQ(ov.mesh_masks[0], 0x0);
     EXPECT_EQ(ov.mesh_masks[1], 0x1);
@@ -134,7 +144,7 @@ TEST(DecalOverrideTest, AtMostSixteenDecals) {
     const auto ov = assets::build_decal_override(model, reqs, fake_ids);
     EXPECT_EQ(assets::kMaxDecals, 16);
     EXPECT_EQ(ov.decals.size(), 16u);
-    EXPECT_EQ(ov.texture_ids.size(), 2u);
+    EXPECT_EQ(ov.textures.size(), 2u);
 }
 
 // Review Focus 1, override side: entries naming the same mask resolve it
@@ -150,7 +160,7 @@ TEST(DecalOverrideTest, SharedMaskResolvesOnceAndSharesASlot) {
 
     ASSERT_EQ(ov.decals.size(), 4u);
     EXPECT_EQ(resolves, 2) << "each distinct mask resolves once";
-    ASSERT_EQ(ov.texture_ids.size(), 2u);
+    ASSERT_EQ(ov.textures.size(), 2u);
     EXPECT_EQ(ov.decals[0].mask_slot, 0);
     EXPECT_EQ(ov.decals[1].mask_slot, 1);
     EXPECT_EQ(ov.decals[2].mask_slot, 0);
@@ -172,7 +182,7 @@ TEST(DecalOverrideTest, FifthDistinctMaskIsSkippedUnresolved) {
 
     EXPECT_EQ(assets::kMaxDecalMasks, 4);
     ASSERT_EQ(ov.decals.size(), 5u);
-    EXPECT_EQ(ov.texture_ids.size(), 4u);
+    EXPECT_EQ(ov.textures.size(), 4u);
     EXPECT_EQ(resolved.size(), 4u);
     EXPECT_EQ(ov.decals[4].mask_slot, 2);
 }
@@ -279,7 +289,7 @@ TEST_F(DecalMaskCacheTest, LoadsEachPathOncePremultipliedAndMipmapped) {
 
 TEST_F(DecalMaskCacheTest, MissingFileResolvesToZeroAndIsNotCached) {
     auto cache = make_cache();
-    EXPECT_EQ(cache.get(tmp_dir / "nope.png"), 0u);
+    EXPECT_EQ(cache.get(tmp_dir / "nope.png"), nullptr);
     EXPECT_EQ(cache.size(), 0u);
     EXPECT_TRUE(uploaded.empty());
 }
