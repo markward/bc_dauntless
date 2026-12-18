@@ -9407,10 +9407,11 @@ PYBIND11_MODULE(_dauntless_host, m) {
     // thread for window calls, so off it this raises and touches nothing.
     m.def("window_content_scale",
           []() {
+              // The thread check first (the off-main refusal's one shape).
+              dauntless::host::store_offmain::require_main("window_content_scale");
               if (!g_window) {
                   throw std::runtime_error("window_content_scale: init must be called first");
               }
-              dauntless::host::store_offmain::require_main("window_content_scale");
               float sx = 1.0f, sy = 1.0f;
               g_window->content_scale(&sx, &sy);
               return std::make_tuple(sx, sy);

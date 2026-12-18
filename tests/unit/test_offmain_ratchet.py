@@ -561,6 +561,7 @@ REFUSES = {
     'watcher_set_members': (),
     'weapon_init': (S, 0),
     'weapon_tractor_sync': (None,),
+    'window_content_scale': (),
 }
 
 READ = (
