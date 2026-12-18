@@ -39,6 +39,12 @@ public:
     /// recover the device-pixel ratio.
     void window_size(int* w, int* h) const noexcept;
 
+    /// The desktop's UI scale for the monitor the window is on
+    /// (glfwGetWindowContentScale): 1.5 at Windows' 150%, Xft.dpi / 96 on
+    /// Linux X11, 2 on a Retina Mac. 1 x 1 with no window. GLFW requires the
+    /// main thread: the render thread never calls it.
+    void content_scale(float* x, float* y) const noexcept;
+
     /// State of a GLFW keyboard key AS THE GAME SEES IT: the raw GLFW level
     /// filtered through the KeyGate (all keys up while a CEF text field holds
     /// the keyboard; a key held across release stays up until released).

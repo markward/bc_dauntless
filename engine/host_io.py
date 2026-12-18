@@ -85,7 +85,7 @@ _OPTIONAL_BINDINGS = frozenset({
     "profiler_set_gpu_focus",
     "profiler_scopes", "profiler_frame", "profiler_last_frame_raw",
     "set_swap_interval", "swap_interval",
-    "set_cursor_shape",
+    "set_cursor_shape", "window_content_scale",
     "ray_trace_mesh_pick", "model_identity", "set_bridge_highlight",
     "set_bridge_material_overrides", "set_bridge_pbr_enabled",
     "set_bridge_shadow",
@@ -237,6 +237,23 @@ def window_size() -> Tuple[int, int]:
     if _h is None:
         return (0, 0)
     return _h.window_size()
+
+
+def window_content_scale() -> Optional[float]:
+    """The desktop's UI scale for the window's monitor (GLFW's
+    glfwGetWindowContentScale; the vertical axis): 1.5 at Windows' 150%,
+    Xft.dpi / 96 on Linux X11, 2 on a Retina Mac. None when headless, on a
+    stale build without the binding, or if it raises -- the caller then
+    keeps the old scale-1 behaviour (engine/ui/ui_scale.py)."""
+    fn = getattr(_h, "window_content_scale", None)
+    if fn is None:
+        return None
+    try:
+        _sx, sy = fn()
+        return float(sy)
+    except Exception as exc:
+        _logger.debug("window_content_scale failed: %s", exc)
+        return None
 
 
 def set_cursor_shape(shape: str) -> None:

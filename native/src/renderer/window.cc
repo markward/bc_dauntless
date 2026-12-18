@@ -254,6 +254,12 @@ void Window::window_size(int* w, int* h) const noexcept {
     else { *w = 0; *h = 0; }
 }
 
+void Window::content_scale(float* x, float* y) const noexcept {
+    *x = 1.0f;
+    *y = 1.0f;
+    if (handle_) glfwGetWindowContentScale(handle_, x, y);
+}
+
 bool Window::key_state(int glfw_key) noexcept {
     if (!handle_) return false;
     polled_keys_.insert(glfw_key);

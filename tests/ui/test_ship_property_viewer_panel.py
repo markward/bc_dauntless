@@ -1175,3 +1175,62 @@ def test_every_boolean_setting_reaches_the_ui():
                  "show_arcs": "show_weapon_arcs",
                  "show_hull": "show_hull_texture"},
     )
+
+
+# ── CEF chrome uses the CEF dsf; pin picks use the GL scale (#46) ─────────
+
+class _ScaledHost(_FakeHost):
+    def __init__(self, fb, win):
+        super().__init__()
+        self._fb = fb
+        self._win = win
+
+    def window_size(self):
+        return self._win
+
+
+def _scales_seen(monkeypatch, p, h):
+    """Click once at screen centre; return (chrome dsf, pick dsf)."""
+    seen = {}
+    real_chrome = p._cursor_over_chrome
+
+    def _chrome(x, y, dsf):
+        seen["chrome"] = dsf
+        return real_chrome(x, y, dsf)
+    monkeypatch.setattr(p, "_cursor_over_chrome", _chrome)
+    monkeypatch.setattr(p, "pick_at",
+                        lambda x, y, fb, dsf: seen.__setitem__("pick", dsf))
+    h._cursor = (h._fb[0] / 2.0, h._fb[1] / 2.0)
+    h._down = True
+    p.handle_input(h)
+    h._down = False
+    p.handle_input(h)
+    return seen["chrome"], seen["pick"]
+
+
+def test_windows_150_chrome_uses_the_cef_dsf_and_picks_the_gl_scale(monkeypatch):
+    # Windows 150%: framebuffer == window, CEF lays out at 1.5. The CEF
+    # chrome hit-tests at 1.5; the GL-drawn pins are still sized by
+    # framebuffer / window (frame_prepare.cc), so the pick radius stays 1.
+    from engine.ui import ui_scale
+    monkeypatch.setattr(ui_scale, "_cef_view", (1067, 800, 1.5))
+    p = _open_panel(monkeypatch)
+    assert _scales_seen(monkeypatch, p,
+                        _ScaledHost((1600, 1200), (1600, 1200))) == (1.5, 1.0)
+
+
+def test_windows_150_titlebar_band_is_scaled(monkeypatch):
+    from engine.ui import ui_scale
+    monkeypatch.setattr(ui_scale, "_cef_view", (1067, 800, 1.5))
+    # y = 45 fb px = 30 CSS px: inside the 34 pt title bar only at 1.5.
+    assert _mod.ShipPropertyViewerPanel._cursor_over_chrome(
+        800.0, 45.0, ui_scale.cef_px_per_css(None, (1600, 1200)))
+    assert not _mod.ShipPropertyViewerPanel._cursor_over_chrome(800.0, 45.0, 1.0)
+
+
+def test_retina_scales_are_unchanged(monkeypatch):
+    from engine.ui import ui_scale
+    monkeypatch.setattr(ui_scale, "_cef_view", (800, 600, 2.0))
+    p = _open_panel(monkeypatch)
+    assert _scales_seen(monkeypatch, p,
+                        _ScaledHost((1600, 1200), (800, 600))) == (2.0, 2.0)

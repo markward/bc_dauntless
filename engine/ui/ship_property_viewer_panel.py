@@ -2500,26 +2500,24 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         except AttributeError:
             return
 
-        # Device-pixel ratio = framebuffer / logical window height, so the
-        # pin click radius (logical points) matches the GL-rendered disc on
-        # HiDPI displays. Degrades to 1.0 if window_size is unavailable.
-        dsf = 1.0
+        # Two scales (engine/ui/ui_scale.py). `ui_dsf` = framebuffer pixels
+        # per CSS pixel, for the panel's CEF chrome (title bar, tool strip,
+        # coord panel, left column): the dsf CEF really rasterises at, which
+        # is NOT framebuffer / window once the desktop's scale is applied
+        # (#46). `dsf` = the native passes' device scale, so the pin and
+        # gizmo pick radii (points) match the GL-drawn discs and handles.
+        # Both degrade to 1.0 if the window is unavailable.
+        from engine.ui import ui_scale as _ui_scale
         fb_w = fb_h = 0.0
         try:
             fb_w, fb_h = fb_size()
         except (TypeError, ValueError):
             fb_w = fb_h = 0.0
-        win_size = getattr(h, "window_size", None)
-        if win_size is not None and fb_h > 0:
-            try:
-                _win_w, win_h = win_size()
-                if win_h > 0:
-                    dsf = float(fb_h) / float(win_h)
-            except (TypeError, ValueError, ZeroDivisionError):
-                dsf = 1.0
+        dsf = _ui_scale.gl_px_per_point(h, (fb_w, fb_h))
+        ui_dsf = _ui_scale.cef_px_per_css(h, (fb_w, fb_h))
 
         x, y = cursor_pos()
-        over_tools = self._cursor_over_tools(x, y, dsf, fb_w, fb_h)
+        over_tools = self._cursor_over_tools(x, y, ui_dsf, fb_w, fb_h)
         # Only guard the coord-panel region while the panel is actually
         # visible (Transform tool active + a target selected) — otherwise the
         # top-right rectangle would be a dead zone that swallows orbit-drag
@@ -2527,10 +2525,10 @@ class ShipPropertyViewerPanel(RunningLightsPaneMixin, DecalsPaneMixin, Panel):
         over_coords = ((self.transform_coords() is not None
                         or self.scale_values() is not None
                         or self.rotate_values() is not None)
-                       and self._cursor_over_coords(x, y, dsf, fb_w, fb_h))
-        over_chrome = (self._cursor_over_chrome(x, y, dsf) or over_tools
+                       and self._cursor_over_coords(x, y, ui_dsf, fb_w, fb_h))
+        over_chrome = (self._cursor_over_chrome(x, y, ui_dsf) or over_tools
                        or over_coords)
-        over_left_col = self._cursor_over_left_column(x, y, dsf)
+        over_left_col = self._cursor_over_left_column(x, y, ui_dsf)
 
         # Zoom: drain the wheel accumulator even when no other input so a
         # later open doesn't inherit stale scroll — EXCEPT over the left

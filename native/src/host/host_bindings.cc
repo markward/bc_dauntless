@@ -66,6 +66,7 @@
 #include "presentation_rng.h"
 #include "game_rng.h"
 #include "offmain_queue.h"
+#include "store_offmain.h"
 #include "collision_doors.h"
 #include "combat_drain.h"
 #include "row_register.h"
@@ -9396,6 +9397,24 @@ PYBIND11_MODULE(_dauntless_host, m) {
               int ww = 0, wh = 0;
               g_window->window_size(&ww, &wh);
               return std::make_tuple(ww, wh);
+          });
+
+    // The desktop's UI scale for the window's monitor, (x, y):
+    // glfwGetWindowContentScale. Where GLFW reports the window in physical
+    // pixels (Windows, Linux X11) framebuffer / window is 1 at every desktop
+    // scale, so this is the only place the scale shows; engine/ui/ui_scale.py
+    // decides how the CEF UI uses it (#46, #51, #38). GLFW requires the main
+    // thread for window calls, so off it this raises and touches nothing.
+    m.def("window_content_scale",
+          []() {
+              // The thread check first (the off-main refusal's one shape).
+              dauntless::host::store_offmain::require_main("window_content_scale");
+              if (!g_window) {
+                  throw std::runtime_error("window_content_scale: init must be called first");
+              }
+              float sx = 1.0f, sy = 1.0f;
+              g_window->content_scale(&sx, &sy);
+              return std::make_tuple(sx, sy);
           });
 
 #ifdef DAUNTLESS_ENABLE_CEF

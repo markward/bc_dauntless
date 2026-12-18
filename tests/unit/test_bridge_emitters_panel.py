@@ -1673,3 +1673,35 @@ def test_no_shadow_keeps_the_objects_lights_and_saves_valid(env_rt):
     p.dispatch_event("save")
     assert p._status.startswith("Saved")
     assert ld.load(HASH, INFO["source"]).doc == p._doc
+
+
+# ── The dock follows the CEF dsf, not framebuffer / window (#46) ──────────
+
+def test_dock_hit_test_uses_the_published_cef_scale_on_windows_150(env, monkeypatch):
+    # Windows at 150%: framebuffer == window (FakeHDsf1), so framebuffer /
+    # window says 1, but CEF lays the page out at 1.5 (engine/ui/ui_scale).
+    # The dock covers DOCK_CSS_PX * 1.5 = 540 px (x >= 1060).
+    from engine.ui import ui_scale
+    p, io, _h, *_ = env
+    h = FakeHDsf1()
+    p.open()
+    click(p, h, (400.0, 300.0))                       # select: the dock shows
+    io.layers = [0]
+    monkeypatch.setattr(ui_scale, "_cef_view", (1067, 800, 1.5))
+    click(p, h, (1100.0, 300.0))                      # inside the scaled dock
+    assert payload(p)["selected"]["key"] == "7:redalertpanel"
+    monkeypatch.setattr(ui_scale, "_cef_view", None)  # the old ratio: 360 px
+    click(p, h, (1100.0, 300.0))
+    assert payload(p)["selected"]["key"] == "3:floor"
+
+
+def test_dock_hit_test_on_retina_is_unchanged(env, monkeypatch):
+    # Retina: CEF's published dsf is framebuffer / window (2), as before.
+    from engine.ui import ui_scale
+    p, io, h, *_ = env
+    monkeypatch.setattr(ui_scale, "_cef_view", (800, 600, 2.0))
+    p.open()
+    click(p, h, (400.0, 300.0))
+    io.layers = [0]
+    click(p, h, (1000.0, 300.0))                      # inside the 720 px dock
+    assert payload(p)["selected"]["key"] == "7:redalertpanel"

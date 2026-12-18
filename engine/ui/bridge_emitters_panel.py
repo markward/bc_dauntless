@@ -268,11 +268,11 @@ class BridgeEmittersPanel(Panel):
 
     @staticmethod
     def _dsf(h, fb):
-        try:
-            _w, win_h = h.window_size()
-            return float(fb[1]) / float(win_h) if win_h > 0 else 1.0
-        except (AttributeError, TypeError, ValueError, ZeroDivisionError):
-            return 1.0
+        """Framebuffer pixels per CSS pixel of the editor's CEF chrome: the
+        dsf CEF really rasterises at (engine/ui/ui_scale.py), which is NOT
+        framebuffer / window once the desktop's scale is applied (#46)."""
+        from engine.ui import ui_scale
+        return ui_scale.cef_px_per_css(h, fb)
 
     def _attach(self, iid):
         self._attached_iid = iid

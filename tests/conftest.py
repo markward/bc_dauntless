@@ -1154,6 +1154,10 @@ def _reset_leakable_engine_globals_body():
     from engine.core import gc_freeze as _gc_freeze
     _gc_freeze.disarm()
     _gc_freeze.thaw()
+    # The live CEF view (engine/ui/ui_scale.py) is published by run(); a
+    # test that boots it must not leave its dsf to a later panel test.
+    from engine.ui import ui_scale as _ui_scale
+    _ui_scale._cef_view = None
     # Mod index: engine.mods._INDEX is exactly the kind of module global this
     # fixture exists for -- a test that configures a fake mods tree would
     # otherwise leave every later test resolving assets through it. Harmless
