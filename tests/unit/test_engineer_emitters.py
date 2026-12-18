@@ -250,6 +250,38 @@ def test_report_speaks_hull_and_shield_status(engineer_world):
     assert any(k.startswith("Shields") for k in spoken), spoken
 
 
+def test_reattach_keeps_one_report_handler_and_one_report(engineer_world):
+    """Issue #39: Brex said "Shields are at 100 percent" several times.
+
+    Every new player (each Quick Battle battle) re-runs the officers'
+    ConfigureForShip on the SAME menus. AttachMenuToEngineer detaches first,
+    but the SDK's DetachMenuFromEngineer removes "EngineerCharacterHandlers.
+    Report" while the attach registered __name__ + ".Report", i.e.
+    "Bridge.EngineerCharacterHandlers.Report": the removal never matched and
+    one more Report handler stacked up per battle."""
+    ship, engineer, spoken = engineer_world
+    from engine.appc.events import instance_handlers
+    bridge = App.g_kSetManager.GetSet("bridge")
+    for _battle in range(2):                     # two more battles
+        assert configure_bridge_officers(bridge, ship)["Brex"] is None
+    menu = engineer.GetMenu()
+    for event_type, name in (
+            (App.ET_REPORT, "Bridge.EngineerCharacterHandlers.Report"),
+            (App.ET_COMMUNICATE,
+             "Bridge.EngineerCharacterHandlers.Communicate")):
+        names = instance_handlers(menu, event_type)
+        assert names.count(name) == 1, names
+
+    evt = App.TGIntEvent_Create()
+    evt.SetEventType(App.ET_REPORT)
+    evt.SetInt(0)
+    evt.SetDestination(menu)
+    App.g_kEventManager.AddEvent(evt)
+    _advance(0.5)
+    assert [k for k in spoken if k.startswith("Shields")] == ["Shields100"], (
+        spoken)
+
+
 def test_communicate_routes_to_report(engineer_world):
     ship, engineer, spoken = engineer_world
     menu = engineer.GetMenu()
