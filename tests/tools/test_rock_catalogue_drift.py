@@ -4,8 +4,10 @@ Regenerates two rocks (one major, one fragment) with --only and compares bytes. 
 generator change that alters output fails here; the fix is to regenerate and commit the
 catalogue deliberately (see native/assets/rocks/README.md).
 """
-import json, subprocess
+import json, subprocess, sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "build" / "native" / "tools" / "rock_catalogue" / "rock_catalogue"
@@ -39,6 +41,10 @@ def test_impostors_are_64_views_at_the_old_atlas_size():
         assert r["impostor"]["grid"] == 8, r["id"]
         assert r["impostor"]["grid"] * r["impostor"]["view_size"] == 512, r["id"]
 
+@pytest.mark.skipif(sys.platform != "darwin", reason=(
+    "macOS only: the catalogue is generated on the Mac and other compilers' "
+    "float output differs byte-wise (MSVC lod*.bin and base.png); the full "
+    "gate before a version bump runs on macOS (ruled 2026-12-18)"))
 def test_samples_regenerate_byte_identical(tmp_path):
     args = [str(BIN), "--recipe", str(ROCKS / "recipe.json"), "--out", str(tmp_path)]
     for s in SAMPLES: args += ["--only", s]
