@@ -53,6 +53,10 @@ Tests: `tests/unit/test_py15_source.py` (no BC content).
 - **32-bit literals.** A plain (not `L`) hex or octal literal from 2³¹ to 2³² is a negative C long in 1.5: `0xFFFFFFFF` is -1. Stock `QuickBattle/QuickBattle.py` sets its unlock masks to `0xFFFFFFFF` and defines `TRANSPORT = 0x80000000`; the retail bytecode holds -1 and -2147483648. The source path now writes `(-1)`. Nothing in the engine relied on the positive values; the Quick Battle tests pass.
 - **Floats are deliberately NOT rounded.** 1.5's marshal writes floats as `%.12g` text, so the retail `.pyc` holds 12 significant digits where some SDK sources carry more. Rounding source floats would shift hardpoint values and the bit-exact A/B baselines for a 1e-12 difference. The oracle compares floats at 12 digits instead (§3.3); a lifted mod `.pyc` keeps exactly the values BC ran with.
 
+### 2.2 String exceptions (added 2026-12-18, #43)
+
+Python 1.5 raised and caught strings, matched by identity, with `raise S, v` / `except S, e` carrying and binding the value. Python 3 raises a TypeError at both. This is semantics, not syntax, so it is an AST transform (`engine/py15/string_exceptions.py`) that both SDK loaders run after their other transforms, on parsed and lifted trees alike. Narrow by design: only a `raise`/`except` whose expression is (or, in a tuple, contains) a string literal or a name assigned a string literal in the same function/class body or at module level is rewritten, to a helper reached through `__import__` at the site (nothing enters the script's namespace); the helpers pass non-strings through. Not covered: a string exception reached through an attribute or another module. The only stock site is `AI/PlainAI/FollowThroughWarp.py:145-161`; a test over every retail `.pyc` pins that it is the only module the transform changes, so no stock preprocessor moves.
+
 ## 3. Part 2: bytecode control flow (`engine/py15/lift.py`)
 
 ### 3.1 Approach

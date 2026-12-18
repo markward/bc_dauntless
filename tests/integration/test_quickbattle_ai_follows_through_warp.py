@@ -83,13 +83,11 @@ def test_an_enemy_follows_a_player_in_transit_to_the_destination(world, capfd):
     _assert_no_logged_failures(capfd)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "#43 follow-up: SDK FollowThroughWarp.py:145-161 raises and catches a "
-    "Python 1.5 string exception (NoPlacementException), a TypeError under "
-    "Python 3; the SDK loaders have no transform for it"))
 def test_an_enemy_follows_the_player_after_it_arrives(world, capfd):
     """The arrived route: a headless warp is a hard cut, so the player is
-    already in the destination when the follower next decides."""
+    already in the destination when the follower next decides. It needs
+    the Python 1.5 string exception NoPlacementException to raise and be
+    caught (engine/py15/string_exceptions.py)."""
     hl, _c, panel, QB = world
     import App
     player, galor = _start_battle(hl, panel, QB)
