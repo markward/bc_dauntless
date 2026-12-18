@@ -385,7 +385,9 @@ def generate_gtest(case_ms: dict, target_s=GTEST_TARGET_S):
 
 def write_pytest(entries, remaining, path=DEEP_PYTEST):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    # newline="\n": the lists are committed with LF; text mode on Windows
+    # would write CRLF.
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(_HEADER.format(what="pytest: files, or path::function (all its parametrize cases). "
                                      "Merge tier measured at %.0f s of test time." % remaining))
         for e in entries:
@@ -394,7 +396,7 @@ def write_pytest(entries, remaining, path=DEEP_PYTEST):
 
 def write_gtest(chosen, remaining, path=DEEP_GTEST):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(_HEADER.format(what="gtest: '<binary> <full gtest name>'. "
                                      "Merge tier measured at %.0f s of test time." % remaining))
         for b in sorted(chosen):
