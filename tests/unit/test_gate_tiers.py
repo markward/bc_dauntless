@@ -25,6 +25,21 @@ def _gtest_binaries():
     return found
 
 
+def test_binary_name_drops_only_a_windows_exe():
+    assert gt.binary_name("/b/renderer_tests") == "renderer_tests"
+    assert gt.binary_name("C:\\b\\renderer_tests.exe") == "renderer_tests"
+    assert gt.binary_name("C:/b/renderer_tests.EXE") == "renderer_tests"
+    assert gt.binary_name("/b/exe_tests") == "exe_tests"
+
+
+def test_windows_artefacts_load_under_the_lists_binary_names(tmp_path):
+    (tmp_path / "pytest_durations.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "inproc_renderer_tests.exe.log").write_text(
+        "[       OK ] R.one (12 ms)\n", encoding="utf-8")
+    _durations, case_ms = gt.load_artefacts(str(tmp_path))
+    assert case_ms == {"renderer_tests": {"R.one": 12}}
+
+
 def test_every_deep_pytest_entry_names_a_real_test():
     stale = [e for e in gt.load_deep_pytest() if not gt.pytest_entry_exists(e)]
     assert not stale, ("deep_pytest.txt names tests that no longer exist -- "
