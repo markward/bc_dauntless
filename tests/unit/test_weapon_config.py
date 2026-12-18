@@ -291,6 +291,29 @@ def test_cycle_torpedo_type_single_type_no_op():
     assert weapon_config.read_weapon_config(ship)["torp_type"] == "Photon"
 
 
+def test_spent_type_can_switch_back_to_the_type_with_rounds_left():
+    """Issue #49: a Sovereign that fires every quantum is left with photons
+    as the ONLY selectable type while still sitting on the empty quantum slot.
+    The Type control must stay live and switch it back to photons."""
+    ship = _bare_ship()
+    torps = _sovereign_torpedoes(ship)
+    weapon_config.cycle_torpedo_type(ship)               # -> Quantum
+    torps.GetAmmoType(1).SetAvailable(0)                 # every quantum fired
+    cfg = weapon_config.read_weapon_config(ship)
+    assert cfg["torp_type"] == "Quantum"
+    assert cfg["torp_count"] == 0
+    assert cfg["torp_types_cyclable"] is True
+
+    weapon_config.cycle_torpedo_type(ship)
+    cfg = weapon_config.read_weapon_config(ship)
+    assert cfg["torp_type"] == "Photon"
+    assert cfg["torp_count"] == 200
+    # Back on the only type with rounds: nothing left to switch to.
+    assert cfg["torp_types_cyclable"] is False
+    weapon_config.cycle_torpedo_type(ship)               # no-op, stays put
+    assert weapon_config.read_weapon_config(ship)["torp_type"] == "Photon"
+
+
 def test_cycle_torpedo_type_absent_no_crash():
     weapon_config.cycle_torpedo_type(_bare_ship())  # must not raise
     weapon_config.cycle_torpedo_type(None)

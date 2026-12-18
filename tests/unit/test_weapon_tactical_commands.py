@@ -42,7 +42,8 @@ def _bare_ship():
 
 
 def _attach_torpedoes(ship, *, num_tubes=2, ammo_names=("Photon", "Quantum"),
-                      ready_per_tube=100, firing_chain_string=None):
+                      ready_per_tube=100, firing_chain_string=None,
+                      ammo_maxes=None):
     parent = TorpedoSystem("Torpedoes")
     parent.TurnOn()
     prop = WeaponSystemProperty("Torpedoes")
@@ -51,7 +52,9 @@ def _attach_torpedoes(ship, *, num_tubes=2, ammo_names=("Photon", "Quantum"),
         prop.SetFiringChainString(firing_chain_string)
     _sm.put(parent, _parent_ship=ship)
     for i, name in enumerate(ammo_names):
-        parent.AddAmmoType(TorpedoAmmoType(name, power_cost=20.0 + i))
+        parent.AddAmmoType(TorpedoAmmoType(
+            name, power_cost=20.0 + i,
+            max_torpedoes=None if ammo_maxes is None else ammo_maxes[i]))
     for i in range(num_tubes):
         tube = TorpedoTube(f"Tube {i}")
         _sm.put(tube, _max_ready=ready_per_tube)
@@ -275,6 +278,28 @@ def test_type_label_shows_next_ammo_name():
     weapon_config.cycle_torpedo_type(ship)  # current == Quantum, next == Photon
     wtc.sync(ship)
     assert _find_button(menu, "Torpedoes").GetLabel() == "Use Photon Torpedoes"
+
+
+def test_type_row_offers_photons_once_the_quantums_are_spent():
+    """Issue #49: with every quantum fired, photons are the only selectable
+    type while the ship still sits on the empty quantum slot. The F2 row must
+    stay and offer photons; once on photons there is nothing to switch to."""
+    ship = _bare_ship()
+    torps = _attach_torpedoes(ship, num_tubes=2, ammo_names=("Photon", "Quantum"),
+                              ammo_maxes=(200, 60))
+    _tcw, menu = _make_tactical_menu()
+    weapon_config.cycle_torpedo_type(ship)       # -> Quantum
+    torps.GetAmmoType(1).SetAvailable(0)         # every quantum fired
+
+    assert wtc._next_torpedo_type_name(ship) == "Photon"
+    wtc.sync(ship)
+    assert _find_button(menu, "Torpedoes").GetLabel() == "Use Photon Torpedoes"
+
+    weapon_config.cycle_torpedo_type(ship)
+    assert weapon_config.read_weapon_config(ship)["torp_type"] == "Photon"
+    assert wtc._next_torpedo_type_name(ship) == ""
+    wtc.sync(ship)
+    assert _find_button(menu, "Use ") is None
 
 
 # ── Clicking a command drives the shared mutator ─────────────────────────────
