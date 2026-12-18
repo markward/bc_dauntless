@@ -75,14 +75,54 @@ def test_meter_publishes_per_window_not_cumulatively():
     assert m.fps == pytest.approx(30.0)
 
 
-def test_meter_ignores_non_positive_deltas():
+def test_meter_ignores_negative_deltas():
     from engine.dev_perf_monitor import FrameRateMeter
     m = FrameRateMeter(window_s=0.5)
-    m.record(0.0)
     m.record(-1.0)
     for _ in range(30):
         m.record(1 / 60)
     assert m.fps == pytest.approx(60.0)
+
+
+def test_meter_counts_frames_a_coarse_clock_measures_as_zero():
+    """144 fps on a 15.625 ms clock (Windows' GetTickCount64): most frames
+    read 0 s and a few read one tick. The meter must still report ~144, not
+    the clock's 64 Hz tick rate."""
+    from engine.dev_perf_monitor import FrameRateMeter
+    tick = 0.015625
+    m = FrameRateMeter(window_s=0.5)
+    last_q = 0.0
+    for n in range(1, 145):
+        t = n / 144
+        q = (t // tick) * tick
+        m.record(q - last_q)
+        last_q = q
+    assert m.fps == pytest.approx(144.0, rel=0.05)
+
+
+def test_frame_clock_is_high_resolution(monkeypatch):
+    """The real frame clock must resolve well under a 144 Hz frame. On
+    Windows + Python 3.12, time.monotonic is 15.625 ms (the 64 fps cap)."""
+    import time
+    from engine import host_loop as hl
+    monkeypatch.delenv("DAUNTLESS_FIXED_CLOCK_STEP", raising=False)
+    monkeypatch.delenv("DAUNTLESS_FRAME_CLOCK", raising=False)
+    monkeypatch.setattr(hl, "_fixed_clock_step", None)
+    monkeypatch.setattr(hl, "_real_frame_clock", None)
+    hl._frame_clock()
+    assert hl._real_frame_clock is time.perf_counter
+    assert time.get_clock_info("perf_counter").resolution < 1e-3
+
+
+def test_frame_clock_override_restores_monotonic_for_ab(monkeypatch):
+    import time
+    from engine import host_loop as hl
+    monkeypatch.delenv("DAUNTLESS_FIXED_CLOCK_STEP", raising=False)
+    monkeypatch.setenv("DAUNTLESS_FRAME_CLOCK", "monotonic")
+    monkeypatch.setattr(hl, "_fixed_clock_step", None)
+    monkeypatch.setattr(hl, "_real_frame_clock", None)
+    hl._frame_clock()
+    assert hl._real_frame_clock is time.monotonic
 
 
 # ---- overlay panel ----------------------------------------------------------

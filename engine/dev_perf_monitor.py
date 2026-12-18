@@ -53,7 +53,11 @@ class FrameRateMeter:
         self.frame_ms: Optional[float] = None
 
     def record(self, wall_dt: float) -> None:
-        if wall_dt <= 0.0:
+        # A zero-length frame is still a frame drawn: it counts. Dropping it
+        # capped the readout at the clock's tick rate (64 fps on a 15.625 ms
+        # Windows clock) however fast the game really ran. Negative = a clock
+        # step backwards: ignored.
+        if wall_dt < 0.0:
             return
         self._frames += 1
         self._elapsed += wall_dt

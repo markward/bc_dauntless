@@ -262,8 +262,16 @@ def _frame_clock() -> float:
     (tests/host/test_frame_rate_independence.py). With
     DAUNTLESS_FIXED_CLOCK_STEP=<seconds> it returns n * step on its n-th call,
     the Python half of the render clock's fixed step. The switch is read at
-    the first call, never at import, and kept for the process."""
-    global _fixed_clock_calls, _fixed_clock_step
+    the first call, never at import, and kept for the process.
+
+    The real clock is time.perf_counter, NEVER time.monotonic: before Python
+    3.13, monotonic on Windows is GetTickCount64 and only advances in
+    15.625 ms steps, so every frame between two ticks measured 0 s. Past 64 fps
+    most frames then moved nothing (no input, no sim, frozen interpolation)
+    and the FPS meter, which dropped zero-length frames, read exactly 64.
+    DAUNTLESS_FRAME_CLOCK=monotonic brings the old clock back for an A/B run
+    (diagnosis only); the clock in use is logged once to stderr."""
+    global _fixed_clock_calls, _fixed_clock_step, _real_frame_clock
     step = _fixed_clock_step
     if step is None:
         raw = _os_mod.environ.get("DAUNTLESS_FIXED_CLOCK_STEP")
@@ -271,13 +279,31 @@ def _frame_clock() -> float:
     if step:
         _fixed_clock_calls += 1
         return _fixed_clock_calls * step
-    return _time_mod.monotonic()
+    clock = _real_frame_clock
+    if clock is None:
+        clock = _real_frame_clock = _pick_real_frame_clock()
+    return clock()
+
+
+def _pick_real_frame_clock():
+    """The real frame clock: perf_counter, or the A/B override. Logs which,
+    with the OS implementation and resolution Python reports for it."""
+    name = _os_mod.environ.get("DAUNTLESS_FRAME_CLOCK", "").strip().lower()
+    if name not in ("monotonic", "perf_counter"):
+        name = "perf_counter"
+    info = _time_mod.get_clock_info(name)
+    print("[frame-clock] %s (%s, resolution %.3g s)"
+          % (name, info.implementation, info.resolution),
+          file=sys.stderr, flush=True)
+    return getattr(_time_mod, name)
 
 
 _fixed_clock_calls = 0
 # DAUNTLESS_FIXED_CLOCK_STEP as _frame_clock read it at its first call: None
 # until then, 0.0 for the real clock.
 _fixed_clock_step = None
+# The real clock function _frame_clock chose at its first real call.
+_real_frame_clock = None
 
 
 def tick_audio(*, camera_position, camera_forward, camera_up, dt, player,
@@ -13951,9 +13977,9 @@ def run(mission_name: Optional[str] = None,
             frame_profiler.mark("r.frame")
             r.frame()
             if _notice_ended_at is not None:
-                import time as _time
+                # _notice_ended_at is a _frame_clock() reading: same clock.
                 print("[boot-notice] first game frame %.2f s after the notice "
-                      "ended" % (_time.monotonic() - _notice_ended_at),
+                      "ended" % (_frame_clock() - _notice_ended_at),
                       file=sys.stderr, flush=True)
                 _notice_ended_at = None
             if motion_trace.enabled():
