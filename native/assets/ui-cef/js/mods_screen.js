@@ -140,9 +140,19 @@ function msShowMenu(anchor, html) {
     var menu = document.getElementById('ms-menu');
     menu.innerHTML = html;
     menu.style.display = 'block';
-    var r = anchor.getBoundingClientRect(), h = Math.min(480, menu.scrollHeight);
-    menu.style.top = (r.bottom + h + 8 > window.innerHeight ? r.top - h - 4 : r.bottom + 4) + 'px';
-    menu.style.left = Math.min(r.left, window.innerWidth - menu.offsetWidth - 8) + 'px';
+    // Fit the menu to the window (#45): below the row if it fits, else above
+    // it, else pinned inside the window (scrolling). The "above" branch was
+    // never clamped, so a row mid-screen pushed the menu off the top and its
+    // first options could not be reached.
+    var r = anchor.getBoundingClientRect(), pad = 8;
+    var maxH = Math.max(120, window.innerHeight - 2 * pad);
+    menu.style.maxHeight = maxH + 'px';
+    var h = Math.min(maxH, menu.scrollHeight);
+    var below = window.innerHeight - r.bottom - pad, above = r.top - pad;
+    var top = h <= below ? r.bottom + 4
+            : (h <= above ? r.top - h - 4 : window.innerHeight - h - pad);
+    menu.style.top = Math.max(pad, top) + 'px';
+    menu.style.left = Math.max(pad, Math.min(r.left, window.innerWidth - menu.offsetWidth - pad)) + 'px';
 }
 
 function msItem(label, onclick, on) {
