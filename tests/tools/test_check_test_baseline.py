@@ -394,6 +394,26 @@ def test_ctest_to_gtest_maps_a_ctest_name_to_its_binary_and_case():
         "combat_K.one": ("combat_tests", "K.one"), "A.one": ("nif_tests", "A.one")}
 
 
+def test_a_windows_exe_maps_to_the_tier_lists_binary_name():
+    """The tier lists say 'renderer_tests'; on Windows the binary is
+    renderer_tests.exe. Keyed by the raw basename, the merge gate there
+    matched no deep case and ran every one."""
+    doc = _CTEST_JSON_PREFIXED.replace("/b/combat_tests", "C:/b/combat_tests.exe")
+    assert gate.ctest_to_gtest(doc)["combat_K.one"] == ("combat_tests", "K.one")
+
+
+def test_a_long_gtest_filter_goes_through_a_flagfile(tmp_path):
+    short = "--gtest_filter=-A.one"
+    assert gate.gtest_filter_arg(short, "x_tests", str(tmp_path)) == short
+    long_filter = "--gtest_filter=-" + ":".join(
+        "Suite.Case%05d" % i for i in range(gate.FILTER_ARG_MAX // 10))
+    arg = gate.gtest_filter_arg(long_filter, "x_tests", str(tmp_path))
+    assert arg.startswith("--gtest_flagfile=")
+    flagfile = Path(arg[len("--gtest_flagfile="):])
+    assert flagfile.parent == tmp_path
+    assert flagfile.read_text(encoding="utf-8").strip() == long_filter
+
+
 def test_parse_gtest_skips_reads_only_the_per_case_lines():
     out = ("[ RUN      ] M.Skipped\n[  SKIPPED ] M.Skipped (0 ms)\n"
            "[  SKIPPED ] 1 test, listed below:\n[  SKIPPED ] M.Skipped\n")

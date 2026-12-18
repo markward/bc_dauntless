@@ -100,6 +100,16 @@ def deep_matcher(entries):
 # ── gtest ─────────────────────────────────────────────────────────────────
 
 
+def binary_name(path: str) -> str:
+    """A gtest binary's name as the tier lists spell it: the basename, with a
+    Windows ``.exe`` dropped. The lists say ``renderer_tests``; on Windows the
+    executable is ``renderer_tests.exe``, and keying by the raw basename there
+    matched no deep case, so the merge gate ran every case (532 deep renderer
+    cases included)."""
+    base = os.path.basename(path)
+    return base[:-4] if base.lower().endswith(".exe") else base
+
+
 def load_deep_gtest(path=DEEP_GTEST) -> dict:
     """{binary name: set of gtest full names ('Suite.Case', 'P/Suite.Case/3')}."""
     out = defaultdict(set)
@@ -375,7 +385,9 @@ def generate_gtest(case_ms: dict, target_s=GTEST_TARGET_S):
 
 def write_pytest(entries, remaining, path=DEEP_PYTEST):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    # newline="\n": the lists are committed with LF; text mode on Windows
+    # would write CRLF.
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(_HEADER.format(what="pytest: files, or path::function (all its parametrize cases). "
                                      "Merge tier measured at %.0f s of test time." % remaining))
         for e in entries:
@@ -384,7 +396,7 @@ def write_pytest(entries, remaining, path=DEEP_PYTEST):
 
 def write_gtest(chosen, remaining, path=DEEP_GTEST):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(_HEADER.format(what="gtest: '<binary> <full gtest name>'. "
                                      "Merge tier measured at %.0f s of test time." % remaining))
         for b in sorted(chosen):
@@ -411,5 +423,5 @@ def load_artefacts(artefact_dir):
     for f in sorted(os.listdir(artefact_dir)):
         if f.startswith("inproc_") and f.endswith(".log"):
             with open(os.path.join(artefact_dir, f), encoding="utf-8", errors="replace") as fh:
-                case_ms[f[len("inproc_"):-len(".log")]] = gtest_case_ms(fh.read())
+                case_ms[binary_name(f[len("inproc_"):-len(".log")])] = gtest_case_ms(fh.read())
     return durations, case_ms
