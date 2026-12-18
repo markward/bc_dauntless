@@ -41,6 +41,7 @@ HEADLESS_STANDINS = {
     "engine.host_loop:_sync_instance_transforms":
         "pushes poses to render instances (GL)",
     "engine.host_loop:_poll_function_keys": "reads the window's keys",
+    "engine.host_loop:_poll_target_keys": "reads the window's keys",
     "engine.host_loop:_poll_raw_keyboard": "reads the window's keys",
     "engine.host_loop:_poll_skip_dialogue": "reads the window's keys",
     "engine.host_loop:_poll_mouse_buttons": "reads the window's mouse",

@@ -44,10 +44,29 @@ def test_action_for_detects_conflict():
     im = InputMap()
     # F is the stock primary-fire key.
     assert im.action_for("F") == "fire_primary"
-    # An unbound key has no owner.
-    assert im.action_for("J") is None
-    im.set("fire_secondary", "J")
-    assert im.action_for("J") == "fire_secondary"
+    # An unbound key has no owner. (J is the stock Target My Attacker key;
+    # K is free in stock BC and in the input map.)
+    assert im.action_for("K") is None
+    im.set("fire_secondary", "K")
+    assert im.action_for("K") == "fire_secondary"
+
+
+def test_default_keys_are_unique():
+    """No two actions share a default key: two pollers polling one key would
+    share _fn_key_prev and one of them would never see an edge."""
+    defaults = [a[3] for a in ACTIONS]
+    assert len(defaults) == len(set(defaults))
+
+
+def test_target_keys_default_to_stock_bc():
+    # DefaultKeyboardBinding.py:129-133.
+    im = InputMap()
+    assert im.name("target_next") == "T"
+    assert im.name("target_prev") == "Y"
+    assert im.name("target_nearest") == "U"
+    assert im.name("target_next_enemy") == "I"
+    assert im.name("target_attacker") == "J"
+    assert "Targeting" in im.categories()
 
 
 def test_reserved_keys_not_bindable():

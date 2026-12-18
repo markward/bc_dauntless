@@ -51,13 +51,14 @@ def test_bind_applies_and_persists(tmp_path):
     p, im = _make(tmp_path)
     p.open()
     p.dispatch_event("rebind:fire_primary")
-    assert p.dispatch_event("bind:fire_primary:J") is True
-    assert im.name("fire_primary") == "J"
+    # K: free in stock BC and in the input map (J is Target My Attacker).
+    assert p.dispatch_event("bind:fire_primary:K") is True
+    assert im.name("fire_primary") == "K"
     assert p.capturing_action is None
     # Persisted to disk: a fresh map loading the same file sees it.
     im2 = InputMap(config_mapping=TGConfigMapping(), filename=im._filename)
     im2.load()
-    assert im2.name("fire_primary") == "J"
+    assert im2.name("fire_primary") == "K"
 
 
 def test_conflict_blocks_and_warns(tmp_path):
@@ -94,8 +95,8 @@ def test_controls_reset_restores_defaults(tmp_path):
     p, im = _make(tmp_path)
     p.open()
     p.dispatch_event("rebind:fire_primary")
-    p.dispatch_event("bind:fire_primary:J")
-    assert im.name("fire_primary") == "J"
+    p.dispatch_event("bind:fire_primary:K")
+    assert im.name("fire_primary") == "K"
     assert p.dispatch_event("controls_reset") is True
     assert im.name("fire_primary") == "F"
 

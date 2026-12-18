@@ -409,8 +409,8 @@ class TGInputManager(TGObject):
         moves onto the SDK binding path, the general poller delivers only the
         raw window event, which is the half no other consumer duplicates.
 
-        The four special-cased host pollers (mouse buttons, crew-talk F-keys,
-        fire keys, ALT/CTRL/CAPS chords) keep using _emit and therefore keep
+        The special-cased host pollers (mouse buttons, crew-talk F-keys,
+        fire keys, target keys, ALT/CTRL/CAPS chords) keep using _emit and therefore keep
         BOTH halves; their ET_INPUT_* consumers are live and wanted.
         """
         if wc_code not in self._registered_codes:
