@@ -26,6 +26,7 @@ add_executable(nif_tests
     nif/animation_parse_test.cc
     nif/legacy_rng_test.cc
     nif/voxel_data_test.cc
+    nif/texture_effect_test.cc
 )
 
 target_link_libraries(nif_tests

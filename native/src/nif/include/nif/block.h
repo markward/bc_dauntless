@@ -76,6 +76,27 @@ struct DynamicEffectBase {
     std::vector<std::uint32_t> affected_node_pointers;
 };
 
+/// NiTextureEffect (v3.1): a projected / environment-map texture effect. Parsed
+/// only so the block walk continues past it (#53); the renderer does not use
+/// it. Layout per niflib / OpenMW for v3.x, verified byte-exact by the issue's
+/// reporter on a Kobayashi Maru NIF (Shrike.NIF: the next block's type string
+/// starts right after unknown_short).
+struct NiTextureEffect {
+    DynamicEffectBase dyn;
+    Mat3x3 model_projection_matrix{};
+    Vec3 model_projection_translation{};
+    std::uint32_t texture_filtering = 0;
+    std::uint32_t texture_clamping = 0;
+    std::uint32_t texture_type = 0;          // 0 projected light, 1 projected shadow, 2 env map, 3 fog
+    std::uint32_t coordinate_generation = 0; // 0 world parallel, 1 world perspective, 2 sphere map, ...
+    std::uint32_t image_link = 0;
+    std::uint8_t  enable_clipping_plane = 0; // a single byte in BC's v3.1 files
+    float clipping_plane[4]{};
+    std::int16_t  ps2_l = 0;
+    std::int16_t  ps2_k = 0;
+    std::uint16_t unknown_short = 0;
+};
+
 /// Light common fields: dimmer + 3 colors.
 struct LightCommon {
     DynamicEffectBase dyn;
@@ -476,7 +497,8 @@ using Block = std::variant<
     NiVisData,
     NiLookAtController,
     NiRollController,
-    NiFloatData
+    NiFloatData,
+    NiTextureEffect
 >;
 
 struct BlockHandle {
