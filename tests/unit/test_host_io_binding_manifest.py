@@ -123,7 +123,7 @@ def test_optional_holds_exactly_the_soft_guarded_bindings():
         "profiler_set_gpu_focus",
         "profiler_scopes", "profiler_frame", "profiler_last_frame_raw",
         "set_swap_interval", "swap_interval",
-        "set_cursor_shape",
+        "set_cursor_shape", "window_content_scale",
         "ray_trace_mesh_pick", "model_identity", "set_bridge_highlight",
         "set_bridge_material_overrides", "set_bridge_pbr_enabled",
         "set_bridge_shadow",

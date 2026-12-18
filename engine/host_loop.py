@@ -3462,7 +3462,7 @@ def _forward_mouse_to_cef(h, send_mouse_move, view_w, view_h) -> tuple:
 
 
 def _compute_cef_resize(fb_w, fb_h, win_w, win_h,
-                        cur_view_w, cur_view_h, cur_dsf):
+                        cur_view_w, cur_view_h, cur_dsf, ui_scale=1.0):
     """Decide whether the windowless CEF browser must be resized to track
     the host window, and to what logical size + device-scale-factor.
 
@@ -3471,22 +3471,31 @@ def _compute_cef_resize(fb_w, fb_h, win_w, win_h,
     with the framebuffer — no bilinear stretch, DPI-correct text — the
     logical view must equal the window size in **points** (NOT the
     framebuffer pixels, which would re-introduce the 2x stretch on
-    Retina) and dsf must equal framebuffer/window.
+    Retina) and dsf must equal framebuffer/view.
+
+    `ui_scale` is engine.ui.ui_scale.layout_scale's answer: where the
+    platform reports the window in physical pixels (Windows, Linux X11)
+    it carries the desktop's scale, and the view shrinks by it while the
+    dsf rises by it, so the raster stays 1:1 with the framebuffer and the
+    layout is the intended size (#46, #51, #38). 1.0 is the old rule.
 
     Returns (new_view_w, new_view_h, new_dsf) when a change is needed,
     else None. A zero-size window (minimised) is ignored.
     """
     if win_w <= 0 or win_h <= 0:
         return None
-    new_dsf = (float(fb_w) / float(win_w)) if fb_w > 0 else cur_dsf
+    scale = float(ui_scale) if ui_scale and ui_scale > 0 else 1.0
+    view_w = max(1, int(round(win_w / scale)))
+    view_h = max(1, int(round(win_h / scale)))
+    new_dsf = (float(fb_w) / float(view_w)) if fb_w > 0 else cur_dsf
     unchanged = (
-        win_w == cur_view_w
-        and win_h == cur_view_h
+        view_w == cur_view_w
+        and view_h == cur_view_h
         and abs(new_dsf - cur_dsf) < 1e-3
     )
     if unchanged:
         return None
-    return (win_w, win_h, new_dsf)
+    return (view_w, view_h, new_dsf)
 
 
 class _BridgeCamera:
@@ -10136,8 +10145,9 @@ def _drive_star_map(star_map_panel, framebuffer_size, cef_view_h) -> None:
     wrong draws the map mirrored up the screen.
 
     The logical->framebuffer scale is read off the height alone because the
-    CEF view is kept at the window size in POINTS with dsf = framebuffer /
-    window (see _compute_cef_resize), so both axes share one factor: the
+    CEF view is kept at the window size in POINTS, divided by the desktop
+    UI scale where the window is in physical pixels, with dsf = framebuffer
+    / view (see _compute_cef_resize), so both axes share one factor: the
     device-scale-factor.
     """
     is_open = star_map_panel.is_open()
@@ -11559,13 +11569,25 @@ def run(mission_name: Optional[str] = None,
     # Detect the framebuffer's device-pixel ratio so CEF renders at
     # high-DPI density on Retina. Without this, the composite pass
     # bilinear-upscales a 1280x720 bitmap to the 2560x1440 framebuffer
-    # and text reads as soft/blurry.
+    # and text reads as soft/blurry. The same call applies the desktop's
+    # UI scale where the window is reported in physical pixels (Windows,
+    # Linux X11; engine/ui/ui_scale.py), here at boot so the first-run and
+    # Mods screens and the boot notice get it too (#46, #51, #38).
+    # `[graphics] ui_scale` is read ONCE, here: a settings.json edit takes
+    # effect at the next launch.
     _cef_dsf = 1.0
+    from engine.ui import ui_scale as _ui_scale
+    _ui_scale_override = _ui_scale.read_override()
     try:
         _fb_w, _fb_h = host_io.framebuffer_size()
         _win_w, _win_h = host_io.window_size()
-        if _win_w > 0:
-            _cef_dsf = float(_fb_w) / float(_win_w)
+        _sized = _compute_cef_resize(
+            _fb_w, _fb_h, _win_w, _win_h, 0, 0, 0.0,
+            ui_scale=_ui_scale.layout_scale(
+                _fb_w, _fb_h, _win_w, _win_h,
+                host_io.window_content_scale(), _ui_scale_override))
+        if _sized is not None and _fb_w > 0:
+            _CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf = _sized
     except Exception as _e:
         dev_mode.log_swallowed("CEF device-pixel-ratio probe", _e)
     _cef_ready = r.cef_initialize(_CEF_VIEW_W, _CEF_VIEW_H, str(_cef_html),
@@ -12813,9 +12835,15 @@ def run(mission_name: Optional[str] = None,
                 try:
                     _fbw, _fbh = host_io.framebuffer_size()
                     _wnw, _wnh = host_io.window_size()
+                    # The desktop scale is re-read with the size, so a
+                    # move to a monitor at another scale re-lays the UI out.
                     _delta = _compute_cef_resize(
                         _fbw, _fbh, _wnw, _wnh,
-                        _CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf)
+                        _CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf,
+                        ui_scale=_ui_scale.layout_scale(
+                            _fbw, _fbh, _wnw, _wnh,
+                            host_io.window_content_scale(),
+                            _ui_scale_override))
                     if _delta is not None:
                         _CEF_VIEW_W, _CEF_VIEW_H, _cef_dsf = _delta
                         _cef_resize(_CEF_VIEW_W, _CEF_VIEW_H,
