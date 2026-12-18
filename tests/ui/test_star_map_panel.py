@@ -1162,3 +1162,29 @@ def test_loaded_sets_never_replace_a_charted_systems_rows():
     finally:
         App.g_kSetManager.RemoveSet("Vesuvi4")
         App.g_kSetManager.RemoveSet("warp")
+
+
+def test_the_sdk_deep_space_set_adds_no_deep_space_row():
+    """Campaign missions (E7M1 and others) load the SDK's own DeepSpace set.
+    Only Quick Battle's arena stands in for Deep Space's missing destinations,
+    so a mission gets no destination it never offered, and the arena never
+    shares the system with a second "Deep Space" row."""
+    import App
+    deep = App.SetClass_Create()
+    App.g_kSetManager.AddSet(deep, "DeepSpace")
+    deep.SetRegionModule("Systems.DeepSpace.DeepSpace")
+    try:
+        p = StarMapPanel()
+        p.open(set_name="Starbase12")
+        p.dispatch_event("select-system:deepspace")
+        assert _available_rows(p)[0] == []
+        assert p._outermost_module("deepspace") is None
+        arena = App.SetClass_Create()
+        App.g_kSetManager.AddSet(arena, "QuickBattleRegion")
+        arena.SetRegionModule("Systems.QuickBattle.QuickBattleRegion")
+        p.invalidate()
+        assert [w["id"] for w in _available_rows(p)[0]] == [
+            "Systems.QuickBattle.QuickBattleRegion"]
+    finally:
+        App.g_kSetManager.RemoveSet("DeepSpace")
+        App.g_kSetManager.RemoveSet("QuickBattleRegion")

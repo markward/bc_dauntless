@@ -29,6 +29,10 @@ SEARCH_MAX_RESULTS = 8
 # normal path: the label comes from the same database the Helm menu reads.
 _WARP_FALLBACK = "Warp"
 
+# Region-module prefix of the only loaded sets that may stand in for a system
+# with no destinations of its own (see StarMapPanel._loaded_set_rows).
+_QUICK_BATTLE_MODULES = "Systems.QuickBattle."
+
 # Map geometry in CEF logical pixels. The modal is the shared large modal
 # (engine/ui/modal_geometry.py, `.cp-modal--large`), so its size tracks the
 # view; only the header and footer strips are fixed. The map fills the WHOLE
@@ -482,6 +486,12 @@ class StarMapPanel(Panel):
         Space on the map and could never set a course back (#44). Warping
         out does not delete the origin set, so the arena stays listed. The
         transit set ("warp") never counts.
+
+        Only Quick Battle's own region modules count. Campaign missions load
+        the SDK's Systems.DeepSpace.DeepSpace set too, and a destination the
+        mission never offered is not this fallback's business; it would also
+        list a second, identically labelled "Deep Space" row when Quick
+        Battle's region change loads that set beside the arena.
         """
         if sm.warp_points_for(sid) or sm.system_module(sid) is not None:
             return []
@@ -499,6 +509,7 @@ class StarMapPanel(Panel):
                     continue
                 mod = pset.GetRegionModule()
                 if (not mod or mod in seen
+                        or not str(mod).startswith(_QUICK_BATTLE_MODULES)
                         or sm.system_id_for_set(name) != sid):
                     continue
                 seen.add(mod)
