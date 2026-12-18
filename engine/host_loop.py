@@ -5588,9 +5588,14 @@ def _ship_texture_search(nif_path, ship) -> list[str]:
         nif_rel = nif_dir.relative_to(_paths.game_root()).as_posix()
     except ValueError:
         nif_rel = None
+    # Then the installed mods' copies of that folder (#57: a texture or glow
+    # pack for a stock ship), in game_asset_dirs' order: project
+    # replacements, then mods, then stock. --disable-mods leaves current()
+    # empty.
     own_replacements = [] if nif_rel is None else [
         str(p) for rel in (f"{nif_rel}/{tier}", nif_rel)
-        for p in _mods.replacements().dirs_for(rel)]
+        for p in (*_mods.replacements().dirs_for(rel),
+                  *_mods.current().dirs_for(rel))]
     return [
         *own_replacements,
         str(Path(nif_path).parent / tier),
