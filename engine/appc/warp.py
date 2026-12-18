@@ -1057,6 +1057,20 @@ class WarpSequence(TGSequence):
     def GetDestination(self):   return self._dest_module
     def GetPlacementName(self):  return self._placement
 
+    def GetDestinationSet(self):
+        """The destination SetClass, or None while it is not loaded (and for
+        a destination-less warp).
+
+        SDK AI/PlainAI/FollowThroughWarp.py:125 and :151 read it to find
+        where a target IN TRANSIT (containing set "warp") is going, and the
+        arrival placement inside that set. It is on BC's generated surface,
+        so undefined it answered a truthy _Stub: the follower took the stub
+        for the destination set and never pursued (#43). A real None makes
+        the script's `if not pSet: return 0` retry on its next update."""
+        import App
+        name = _set_name_from_module(self._dest_module)
+        return App.g_kSetManager.GetSet(name) if name else None
+
     def _warp_engine(self):
         ship = self._ship
         get = getattr(ship, "GetWarpEngineSubsystem", None)
