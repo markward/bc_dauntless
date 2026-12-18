@@ -47,7 +47,21 @@ def _scripts_in(index, subdir):
             continue
         if ext == "py" or stem not in found:
             found[stem] = (key, mf)
-    return [found[stem] for stem in sorted(found)]
+    return [found[stem] for stem in sorted(found, key=_load_order)]
+
+
+# The Mods screen's answers files (ship_catalog/gate_writer.py) must run
+# after the ship plugin they update: each one is guarded by
+# `if hasattr(Foundation.ShipDef, <attr>)`, so running first is a silent
+# no-op and the screen asks again on every launch (#40). gate_writer names
+# them zz_Dauntless_<shipFile>.py to sort last, but this loader sorts on the
+# FOLDED key, and folded "zz_dauntless_zz..." sorts BEFORE the common
+# "ZZ"-prefixed plugins ("_" < "s"). So they go in a final band explicitly.
+_GATE_PREFIX = "zz_dauntless_"
+
+
+def _load_order(stem):
+    return (stem.rpartition("/")[2].startswith(_GATE_PREFIX), stem)
 
 
 def _sdk_loader_class():
