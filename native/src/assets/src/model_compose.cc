@@ -76,16 +76,34 @@ fs::path head_infix_variant(const fs::path& p) {
 // SDK characters register: try each face_texture_candidates() path in order
 // (literal, spelling variants, "_head"-infix variant of each). Throws
 // (propagating the failure) only when none resolves.
+//
+// Each candidate is opened under its ON-DISK spelling. The candidates are
+// rebuilt from the name the SDK registered ("Felix_blink1.tga" ->
+// "Felix_head_blink1.tga"), while the shipped file is "felix_head_blink1.tga":
+// only a case-insensitive filesystem opens that as spelled, so on Linux Felix
+// lost his blink frames.
+fs::path on_disk_spelling(PathResolver& resolver, const fs::path& p) {
+    std::error_code ec;
+    if (fs::exists(p, ec)) return p;
+    try {
+        return resolver.resolve(p.filename().string(), p.parent_path());
+    } catch (const std::exception&) {
+        return p;  // missing under any case: fail under the name asked for
+    }
+}
+
 Texture load_face_texture(const fs::path& path) {
     const std::vector<fs::path> candidates = face_texture_candidates(path);
+    PathResolver resolver;
     for (std::size_t i = 0; i + 1 < candidates.size(); ++i) {
         try {
-            return default_tga_loader(candidates[i]);
+            return default_tga_loader(on_disk_spelling(resolver, candidates[i]));
         } catch (const std::exception&) {
             // fall through to the next candidate
         }
     }
-    return default_tga_loader(candidates.back());  // last one may throw
+    // last one may throw
+    return default_tga_loader(on_disk_spelling(resolver, candidates.back()));
 }
 
 int find_bone(const Skeleton& sk, std::string_view name) {
@@ -126,8 +144,8 @@ std::vector<fs::path> face_texture_candidates(const fs::path& path) {
     // Korbus) register "*_eyes_closed.tga", which ships nowhere under
     // game/data — the on-disk convention is "*_eyesclosed.tga" (28 heads) or
     // "*_eyes_close.tga" (Brex). Match case-insensitively; splice the fix into
-    // the original stem (the surrounding case doesn't matter on the
-    // case-insensitive game-data filesystems we target).
+    // the original stem (the surrounding case doesn't matter: the loader
+    // opens each candidate under its on-disk spelling, see on_disk_spelling).
     const std::string stem = path.stem().string();
     std::string lower = stem;
     std::transform(lower.begin(), lower.end(), lower.begin(),
