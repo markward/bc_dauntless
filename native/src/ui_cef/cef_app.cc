@@ -1,6 +1,10 @@
 // native/src/ui_cef/cef_app.cc
 #include "cef_app.h"
 
+#include <cstdlib>
+
+#include "cef_ozone_policy.h"
+
 namespace dauntless::ui_cef {
 
 void DauntlessCefApp::OnBeforeCommandLineProcessing(
@@ -39,6 +43,15 @@ void DauntlessCefApp::OnBeforeCommandLineProcessing(
     // host page. Safe here because we never load remote content into
     // this browser instance.
     command_line->AppendSwitch("allow-file-access-from-files");
+
+#if defined(__linux__)
+    // Never let Chromium pick its Wayland backend: it throws away the device
+    // scale factor an off-screen page reports and paints the UI at 1x, which
+    // the composite then stretches (blurred at every desktop scale above
+    // 100%). See cef_ozone_policy.h.
+    command_line->AppendSwitchWithValue(
+        "ozone-platform", ozone_platform_for(std::getenv("DISPLAY")));
+#endif
 }
 
 }  // namespace dauntless::ui_cef
