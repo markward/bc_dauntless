@@ -16,7 +16,10 @@ constexpr double kInf = 1e20;
 void dt1d(const double* f, int n, double s, double* d, int* v, double* z) {
     int k = 0;
     v[0] = 0;
-    z[0] = -kInf;
+    // A true infinity, not -kInf: with a spacing below 0.5 an intersection
+    // against a solid first sample goes below -1e20, and popping past parabola
+    // 0 reads v[-1] (a crash on small hulls).
+    z[0] = -std::numeric_limits<double>::infinity();
     z[1] = kInf;
     for (int q = 1; q < n; ++q) {
         double sq;

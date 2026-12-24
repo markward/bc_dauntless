@@ -38,7 +38,7 @@ namespace voxel {
 /// Bump on ANY change to the layout or to detect_structure_parts' output
 /// (its algorithm or its default StructureParams): it is in the file name,
 /// so every older cache file simply stops matching and is rebuilt.
-inline constexpr std::uint32_t kStructurePartsVersion = 1;
+inline constexpr std::uint32_t kStructurePartsVersion = 2;
 
 /// Write `seg` to `path` through a temp file of its own (`<path>.<pid>-<n>.tmp`)
 /// + rename, so a crash mid-write never leaves a half file where a whole one
