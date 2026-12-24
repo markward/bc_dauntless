@@ -43,6 +43,24 @@ TEST(StructureParts, SolidDepthIsDistanceToTheNearestEmptyCell) {
     EXPECT_FLOAT_EQ(d[v.index(0, 0, 0)], 0.0f);
 }
 
+// A small hull has cells under 0.5 units, and float rounding can put its skin in
+// the grid's first cell. The distance transform then stepped before its scratch
+// arrays (a crash at spawn on a 16-unit fighter).
+TEST(StructureParts, SolidDepthSurvivesASolidFirstCellInASmallGrid) {
+    voxel::VoxelVolume v;
+    v.dims = {128, 5, 5};
+    v.cell = glm::vec3(0.125f);
+    v.occ.assign(128 * 5 * 5, 0);
+    for (int z = 1; z < 4; ++z)
+        for (int y = 1; y < 4; ++y)
+            for (int x = 0; x < 3; ++x) v.set(x, y, z, true);
+    const auto d = voxel::solid_depth(v);
+    EXPECT_FLOAT_EQ(d[v.index(0, 2, 2)], 2.0f);
+    EXPECT_FLOAT_EQ(d[v.index(1, 2, 2)], 2.0f);
+    EXPECT_FLOAT_EQ(d[v.index(2, 2, 2)], 1.0f);
+    EXPECT_FLOAT_EQ(d[v.index(3, 2, 2)], 0.0f);
+}
+
 TEST(StructureParts, FlatSlabIsADiscAndLongBarIsACylinder) {
     std::vector<voxel::Tri> tris;
     add_box(tris, {-100, -100, -8}, {100, 100, 8});      // saucer-like slab
